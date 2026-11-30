@@ -143,7 +143,7 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
   // ข้อมูลพนักงาน (เบอร์โทร ค่าแรง) — ต้องล็อกอินเสมอ API เปิดออกอินเทอร์เน็ตผ่าน Tunnel
   'getEmployees', 'saveEmployee', 'saveSchedule',
   // ส่งใบเบิกเข้าระบบเบิกของในนามร้าน — คนนอกยิงผ่าน Tunnel ไม่ได้แม้ร้านไม่ได้เปิดบังคับล็อกอิน
-  'getOrderSheet', 'saveOrderCount', 'getOrderHistory']);
+  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'saveOrderPar']);
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
@@ -157,7 +157,7 @@ const HQ_ONLY = new Set([
 const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyncMenu', 'cancelTaxInvoice', 'deleteTaxCustomer', 'savePrinters', 'saveMenuBranch', 'getMenuBranch', 'getBOM', 'nextId', 'getSalesReport', 'initSheets',
   // หลังบ้าน: พนักงาน/ตารางงาน/ปิดยอดสิ้นเดือน (ผู้จัดการสาขาขึ้นไป)
   'getEmployees', 'saveEmployee', 'saveSchedule', 'saveShiftPresets', 'getMonthClose', 'saveMonthClose',
-  'savePrepItem', 'addPrepItems', 'deletePrepItem', 'sortPrepItems']);
+  'savePrepItem', 'addPrepItems', 'deletePrepItem', 'sortPrepItems', 'saveOrderPar']);
 
 // แคชเชียร์ขึ้นไป — หน้าหลังบ้านที่แคชเชียร์เข้าได้
 const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',

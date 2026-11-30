@@ -160,5 +160,5 @@ export default function StockCount(props) {
   if (err) return <div className="bo-page"><div className="bo-notice bad">❌ {err} <button type="button" className="bo-btn ghost sm" onClick={load}>ลองใหม่</button></div></div>;
   if (!sheet) return <div className="bo-page"><div className="bo-empty">กำลังโหลด…</div></div>;
   if (!sheet.linked) return <PosStockCount {...props} />;
-  return <OrderStockCount key={branch} sheet={{ ...sheet, items: sheet.items || [] }} branchName={branchName} picker={picker} userName={props.userName || ''} onReload={load} />;
+  return <OrderStockCount key={branch} sheet={{ ...sheet, items: sheet.items || [] }} branch={branch} branchName={branchName} picker={picker} userName={props.userName || ''} onReload={load} canEditPar={!!props.canEditPar} />;
 }

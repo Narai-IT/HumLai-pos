@@ -1954,7 +1954,7 @@ function App() {
           <Route path="employees" element={isAdmin ? <Employees branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />
           <Route path="employees/new" element={isAdmin ? <Employees key="new" startNew branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />
           <Route path="schedule" element={<WorkSchedule branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} userName={currentUser?.username || ''} />} />
-          <Route path="stock-count" element={<StockCount branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
+          <Route path="stock-count" element={<StockCount branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEditPar={isAdmin} userName={currentUser?.username || ''} />} />
           <Route path="month-close" element={isAdmin ? <MonthClose branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
           <Route path="stock-waste" element={<StockWaste branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
           <Route path="receive" element={<ReceiveGoods branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />

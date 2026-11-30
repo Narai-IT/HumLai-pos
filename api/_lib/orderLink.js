@@ -9,7 +9,7 @@
 //   ORDER_SHOP_CODE=UHC                          (รหัสร้านในระบบเบิกของ)
 //   ORDER_SHOP_PASSWORD=...                       (รหัสผ่านร้านที่ตั้งในหน้าจัดการร้านของเว็บเบิกของ)
 //   ORDER_POS_BRANCH=HL01                         (ไม่ใส่ = ทุกสาขาของ POS ใช้ร้านนี้ · ใส่ = เฉพาะสาขานี้)
-import { query, insertRows } from './db.js';
+import { query, insertRows, withTransaction } from './db.js';
 import { toThaiClock } from './time.js';
 import { branchForWrite } from './branch.js';
 
@@ -104,9 +104,12 @@ export async function getOrderSheet(params = {}) {
     const lastBy = new Map(last.recordset.map(r => [r.IngId.slice(KEY_PREFIX.length), {
       qty: num(r.CountQty), at: r.TsLocal instanceof Date ? r.TsLocal.toISOString().slice(0, 16).replace('T', ' ') : '', staff: r.Staff || ''
     }]));
+    // ค่าเติมเต็มของสาขานี้ (ยังไม่ได้รัน sql:init = ไม่มีตาราง → ไม่มีค่า)
+    const pars = await query(`SELECT ItemCode, ParQty FROM dbo.OrderPar WHERE BranchId = @b`, { b: b || '' })
+      .then(r => new Map(r.recordset.map(x => [x.ItemCode, num(x.ParQty)]))).catch(() => new Map());
     const items = (res.items || []).map(it => ({
       code: str(it.code), name: str(it.name), unit: str(it.unit), requestUnit: num(it.requestUnit), price: num(it.price),
-      category: str(it.storeCat), lastCount: lastBy.get(str(it.code)) || null
+      category: str(it.storeCat), lastCount: lastBy.get(str(it.code)) || null, par: pars.get(str(it.code)) || 0
     }));
     return { success: true, linked: true, shopCode: shopCode(), itemsBranch: res.itemsBranch || null, items };
   } catch (e) {
@@ -170,4 +173,29 @@ export async function getOrderHistory(params = {}) {
   } catch (e) {
     return fail(e.message, { linked: true });
   }
+}
+
+// ── ค่าเติมเต็มต่อสาขา: pars = [{ code, par }] · par ว่าง/0 = ลบค่า ──
+export async function saveOrderPar(data) {
+  const b = str(await branchForWrite(data));
+  const list = (Array.isArray(data.pars) ? data.pars : []).filter(p => p && str(p.code));
+  if (!list.length) return fail('ไม่มีค่าที่จะบันทึก');
+  if (list.length > 2000) return fail('รายการเกิน 2,000 รายการ');
+  const by = str(data.staff).slice(0, 120) || null;
+  let saved = 0; let removed = 0;
+  await withTransaction(async (run) => {
+    for (const p of list) {
+      const code = str(p.code).slice(0, 60);
+      const par = Math.round(num(p.par) * 1000) / 1000;
+      if (!(par > 0)) {
+        const r = await run(`DELETE FROM dbo.OrderPar WHERE BranchId = @b AND ItemCode = @code`, { b, code });
+        removed += r.rowsAffected[0] || 0;
+        continue;
+      }
+      const r = await run(`UPDATE dbo.OrderPar SET ParQty = @par, UpdatedBy = @by, UpdatedAt = SYSUTCDATETIME() WHERE BranchId = @b AND ItemCode = @code`, { b, code, par, by });
+      if (!r.rowsAffected[0]) await run(`INSERT INTO dbo.OrderPar (BranchId, ItemCode, ParQty, UpdatedBy) VALUES (@b, @code, @par, @by)`, { b, code, par, by });
+      saved++;
+    }
+  }, { isolation: 'READ_COMMITTED' });
+  return { success: true, saved, removed };
 }

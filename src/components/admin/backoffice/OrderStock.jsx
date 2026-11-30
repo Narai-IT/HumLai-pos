@@ -9,7 +9,7 @@ const VEG = /ผัก/;   // ผัก/ห้องผักแยกเป็�
 const roundUp = (q, step) => (step > 0 ? Math.ceil(Math.round(q / step * 1e6) / 1e6) * step : q);
 const ddmm = (ts) => (ts ? ts.slice(5, 10).split('-').reverse().join('/') : '');
 
-export function OrderStockCount({ sheet, branchName, picker, userName, onReload }) {
+export function OrderStockCount({ sheet, branchName, picker, userName, onReload, canEditPar = false, branch = '' }) {
   const [staff, setStaff] = useState(userName);
   const [deldate, setDeldate] = useState(addDays(thaiToday(), 1));
   const [counts, setCounts] = useState({});
@@ -19,19 +19,62 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload 
   const [msg, setMsg] = useState('');
   const [results, setResults] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [info, setInfo] = useState({});          // code -> ข้อความใต้ช่องขอเบิกจากการคำนวณ
+  const [parEdit, setParEdit] = useState(false); // โหมดแก้ค่าเติมเต็ม (ผู้จัดการ/แอดมิน)
+  const [parDraft, setParDraft] = useState({});
 
   const items = sheet.items;
+  const parCount = items.filter(i => i.par > 0).length;
   const cats = useMemo(() => {
     const m = new Map();
     for (const i of items) if (i.category) m.set(i.category, (m.get(i.category) || 0) + 1);
     return [...m];
   }, [items]);
   const filled = (id) => counts[id] !== undefined && counts[id] !== '';
-  const shown = items.filter(i => (cat === '__filled' ? filled(i.code) || Number(reqs[i.code]) > 0 : !cat || i.category === cat)
+  const shown = items.filter(i => (cat === '__filled' ? filled(i.code) || Number(reqs[i.code]) > 0
+    : cat === '__par' ? i.par > 0 : cat === '__need' ? Number(reqs[i.code]) > 0 : !cat || i.category === cat)
     && (!search || (i.code + i.name).toLowerCase().includes(search.toLowerCase())));
   const reqLines = items.filter(i => Number(reqs[i.code]) > 0).map(i => ({ ...i, qty: roundUp(Number(reqs[i.code]), i.requestUnit) }));
   const vegCount = reqLines.filter(i => VEG.test(i.category)).length;
   const filledCount = Object.keys(counts).filter(filled).length;
+
+  // ── คำนวณยอดเบิกแบบเติมเต็มสต๊อก: ยอดเบิก = ค่าเติมเต็ม − คงเหลือ (กรอกวันนี้ ไม่กรอก = ยอดนับครั้งก่อน) ปัดขึ้นตามหน่วยเบิก ──
+  const calc = () => {
+    const nextReq = { ...reqs }; const nextInfo = {};
+    let filledN = 0; let enough = 0; let never = 0; let usedLast = 0;
+    for (const i of items) {
+      if (!(i.par > 0)) continue;
+      const have = filled(i.code) ? Number(counts[i.code]) : i.lastCount ? i.lastCount.qty : null;
+      if (have === null) { nextInfo[i.code] = { text: 'ยังไม่เคยนับ', warn: true }; never++; continue; }
+      const fromLast = !filled(i.code);
+      if (fromLast) usedLast++;
+      const need = Math.round((i.par - have) * 1000) / 1000;
+      if (need <= 0) { delete nextReq[i.code]; nextInfo[i.code] = { text: 'พอแล้ว' + (fromLast ? ' · ใช้ยอดนับครั้งก่อน' : '') }; enough++; continue; }
+      const q = roundUp(need, i.requestUnit);
+      nextReq[i.code] = String(q);
+      nextInfo[i.code] = { text: `ขาด ${fmt(need)}${q !== need ? ` → ปัด ${fmt(q)}` : ''}${fromLast ? ' · ใช้ยอดนับครั้งก่อน' : ''}` };
+      filledN++;
+    }
+    setReqs(nextReq); setInfo(nextInfo);
+    if (!parCount) { setMsg('❌ ยังไม่ได้ตั้งค่าเติมเต็มเลย — กด "ตั้งค่าเติมเต็ม" ก่อน'); return; }
+    setMsg(`คำนวณยอดเบิก ${filledN} รายการ · พอแล้ว ${enough}` + (never ? ` · ข้าม ${never} รายการที่ยังไม่เคยนับ` : '') + (usedLast ? ` · ใช้ยอดนับครั้งก่อน ${usedLast} รายการ` : '') + ' — แก้ได้ก่อนส่ง');
+    if (filledN) setCat('__need');
+  };
+  const clearReqs = () => { setReqs({}); setInfo({}); setMsg(''); };
+
+  const startParEdit = () => { setParDraft(Object.fromEntries(items.filter(i => i.par > 0).map(i => [i.code, String(i.par)]))); setParEdit(true); };
+  const saveParEdit = async () => {
+    const changed = items.filter(i => String(i.par > 0 ? i.par : '') !== String(parDraft[i.code] ?? ''))
+      .map(i => ({ code: i.code, par: parDraft[i.code] ?? '' }));
+    if (!changed.length) { setParEdit(false); return; }
+    setSaving(true);
+    try {
+      const r = await apiPost('saveOrderPar', { branchId: branch, staff: staff || userName, pars: changed });
+      setMsg(`✅ บันทึกค่าเติมเต็ม ${r.saved} รายการ` + (r.removed ? ` · ลบ ${r.removed} รายการ` : ''));
+      setParEdit(false); onReload();
+    } catch (e) { setMsg('❌ ' + e.message); }
+    setSaving(false);
+  };
 
   const save = async () => {
     if (!staff.trim()) { setMsg('❌ กรุณาใส่ชื่อพนักงานที่นับสต๊อก'); return; }
@@ -58,6 +101,11 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload 
       <div className="bo-notice good" style={{ display: 'block' }}>🔗 เชื่อมระบบเบิกของแล้ว · สาขานี้ = <b>&nbsp;{sheet.shopCode}&nbsp;</b> ในระบบเบิกของ · สินค้า {items.length} รายการ{sheet.itemsBranch ? ` (ตามชีท item ของ ${sheet.itemsBranch})` : ''}</div>
       <PageHead icon="📋" title="นับสต๊อกและขอเบิกสินค้า" sub={`สาขา: ${branchName || '-'} → ส่งใบเบิกในนาม ${sheet.shopCode} ไปคลังกลาง`}>
         {picker}
+        {canEditPar && !parEdit && <button type="button" className="bo-btn ghost" onClick={startParEdit}>✏️ ตั้งค่าเติมเต็ม</button>}
+        {parEdit && <>
+          <button type="button" className="bo-btn ghost" onClick={() => setParEdit(false)} disabled={saving}>ยกเลิก</button>
+          <button type="button" className="bo-btn green" onClick={saveParEdit} disabled={saving}>💾 บันทึกค่าเติมเต็ม</button>
+        </>}
         <button type="button" className="bo-btn ghost" onClick={onReload}>🔄 อัปเดต</button>
         <button type="button" className="bo-btn" onClick={save} disabled={saving}>💾 บันทึกยอดนับ{reqLines.length ? ' + ส่งใบเบิก' : ''}</button>
       </PageHead>
@@ -79,28 +127,44 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload 
         </div>
         <div className="bo-tabs" style={{ marginTop: 10 }}>
           <button type="button" className={!cat ? 'on' : ''} onClick={() => setCat('')}>ทั้งหมด {items.length}</button>
+          <button type="button" className={cat === '__par' ? 'on' : ''} onClick={() => setCat('__par')}>มีค่าเติมเต็ม {parCount}</button>
+          <button type="button" className={cat === '__need' ? 'on' : ''} onClick={() => setCat('__need')}>ต้องเบิก {reqLines.length}</button>
           <button type="button" className={cat === '__filled' ? 'on' : ''} onClick={() => setCat('__filled')}>กรอกแล้ว {new Set([...Object.keys(counts).filter(filled), ...reqLines.map(i => i.code)]).size}</button>
           {cats.map(([c, n]) => <button key={c} type="button" className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c} {n}</button>)}
         </div>
       </div>
 
+      <div className="bo-card bo-calc">
+        <div className="bo-row">
+          <span>🧮 คำนวณยอดเบิกอัตโนมัติ (แบบเติมเต็มสต๊อก)</span>
+          <button type="button" className="bo-btn orange" onClick={calc} disabled={parEdit}>คำนวณยอดเบิก</button>
+          <button type="button" className="bo-btn ghost" onClick={clearReqs}>ล้างยอดเบิก</button>
+          <span className="bo-label" style={{ marginLeft: 'auto' }}>ตั้งค่าเติมเต็มแล้ว {parCount} รายการ</span>
+        </div>
+        <div className="bo-note">ยอดเบิก = <b style={{ color: '#a21caf' }}>ค่าเติมเต็ม</b> − คงเหลือ (ที่กรอกวันนี้ ถ้าไม่ได้กรอกใช้ยอดนับครั้งก่อน) ปัดขึ้นตาม "เบิกทีละ" · คงเหลือถึงค่าเติมเต็มแล้ว = ไม่เบิก · ไม่เคยนับเลย = ข้าม · แก้ยอดเบิกเองได้ก่อนส่ง</div>
+      </div>
+
       <div className="bo-card" style={{ padding: 6 }}>
         {!items.length ? <div className="bo-empty">ระบบเบิกของยังไม่มีสินค้าที่ร้านนี้เบิกได้ — ติดต่อผู้ดูแลระบบเบิกของ</div> : (
           <div className="bo-table-wrap"><table className="bo-table">
-            <thead><tr><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th>หน่วย</th><th className="c">เบิกทีละ</th><th className="r">นับครั้งก่อน</th><th className="c">กรอกคงเหลือ</th><th className="c">ขอเบิก</th></tr></thead>
+            <thead><tr><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th>หน่วย</th><th className="c">เบิกทีละ</th><th className="c">ค่าเติมเต็ม</th><th className="r">นับครั้งก่อน</th><th className="c">กรอกคงเหลือ</th><th className="c">ขอเบิก</th></tr></thead>
             <tbody>{shown.map(i => {
               const q = Number(reqs[i.code]);
               const rounded = q > 0 ? roundUp(q, i.requestUnit) : 0;
               return (
-                <tr key={i.code}>
+                <tr key={i.code} style={q > 0 ? { background: '#fefce8' } : undefined}>
                   <td>{i.code}</td><td><b>{i.name}</b></td><td>{i.category || '-'}</td><td>{i.unit}</td>
                   <td className="c">{i.requestUnit > 1 ? fmt(i.requestUnit) : '1'}</td>
+                  <td className="c">{parEdit
+                    ? <NumInput value={parDraft[i.code] ?? ''} placeholder="-" className="par" onChange={v => setParDraft(d => ({ ...d, [i.code]: v }))} aria-label={`ค่าเติมเต็ม ${i.name}`} />
+                    : i.par > 0 ? <span className="bo-par">{fmt(i.par)}</span> : <span className="bo-mut">-</span>}</td>
                   <td className="r">{i.lastCount ? <>{fmt(i.lastCount.qty)}<span className="bo-mut">{ddmm(i.lastCount.at)} · {i.lastCount.staff}</span></> : '-'}</td>
                   <td className="c"><NumInput value={counts[i.code] ?? ''} placeholder="จำนวน" className={filled(i.code) ? 'filled' : ''}
                     onChange={v => setCounts(c => ({ ...c, [i.code]: v }))} aria-label={`คงเหลือ ${i.name}`} /></td>
                   <td className="c"><NumInput value={reqs[i.code] ?? ''} placeholder="-" className={`req ${q > 0 ? 'filled' : ''}`}
                     onChange={v => setReqs(r => ({ ...r, [i.code]: v }))} aria-label={`ขอเบิก ${i.name}`} />
-                    {rounded !== q && q > 0 && <span className="bo-mut">ส่ง {fmt(rounded)}</span>}</td>
+                    {rounded !== q && q > 0 && <span className="bo-mut">ส่ง {fmt(rounded)}</span>}
+                    {info[i.code] && <span className="bo-mut" style={info[i.code].warn ? { color: '#b45309', fontWeight: 800 } : undefined}>{info[i.code].text}</span>}</td>
                 </tr>
               );
             })}</tbody>
