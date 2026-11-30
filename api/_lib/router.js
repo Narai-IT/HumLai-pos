@@ -22,6 +22,7 @@ import { logClientActivity, getActivityLog } from './activity.js';
 import { queueIssue, queueList, queueAction, queueBoard, queueStatus } from './queue.js';
 import { queueVoice } from './tts.js';
 import * as backoffice from './backoffice.js';
+import { getOrderSheet, saveOrderCount, getOrderHistory } from './orderLink.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
 export const BUILD = '2026-11-10-print-queue';
@@ -121,6 +122,8 @@ const POST_ACTIONS = {
   cancelRequisition:       backoffice.cancelRequisition,
   saveIngredientWaste:     backoffice.saveIngredientWaste,
   saveMonthClose:          backoffice.saveMonthClose,
+  // นับสต๊อก/ส่งใบเบิกผ่านระบบเบิกของ (orderLink.js)
+  saveOrderCount,
 
   deductStock,
   stockIn:                 recordStockIn,
@@ -198,6 +201,8 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getRequisitions':   return await backoffice.getRequisitions(params);
     case 'getStockWaste':     return await backoffice.getStockWaste(params);
     case 'getMonthClose':     return await backoffice.getMonthClose(params);
+    case 'getOrderSheet':     return await getOrderSheet(params);
+    case 'getOrderHistory':   return await getOrderHistory(params);
     // resetAllSheetData / clearSalesData ไม่รับทาง GET แล้ว — ลิงก์เดียว (หรือตัวพรีวิวลิงก์ใน LINE) ไม่ควรลบข้อมูลได้ · ใช้ POST + แอดมินสำนักงานใหญ่
     // ของเดิมมี initSheets ไว้สร้างชีทที่ขาด — ตอนนี้โครงตารางสร้างด้วย db/schema.sql
     case 'initSheets':        return { success: true, message: 'โครงสร้างตารางสร้างด้วย db/schema.sql (npm run sql:init)' };

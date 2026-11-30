@@ -1,0 +1,188 @@
+// หลังบ้าน > สต๊อก — แบบเชื่อมระบบเบิกของ (เว็บ ordernaraipizzeria, ร้าน UHC)
+//   OrderStockCount: รายการสินค้าจากระบบเบิกของ · กรอกคงเหลือเอง · ขอเบิกปัดขึ้นตามหน่วยเบิก · ส่งใบเบิกเข้าระบบเบิกของ
+//   OrderHistory:    ใบเบิกของร้านย้อนหลัง 60 วันจากระบบเบิกของ (สถานะรับของมาจากระบบของคลัง)
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { PageHead, Notice, NumInput } from './shared';
+import { apiGet, apiPost, fmt, thaiToday, addDays, thDate } from './util';
+
+const VEG = /ผัก/;   // ผัก/ห้องผักแยกเป็นใบของตัวเอง (กติกาเดียวกับเว็บเบิกของ)
+const roundUp = (q, step) => (step > 0 ? Math.ceil(Math.round(q / step * 1e6) / 1e6) * step : q);
+const ddmm = (ts) => (ts ? ts.slice(5, 10).split('-').reverse().join('/') : '');
+
+export function OrderStockCount({ sheet, branchName, picker, userName, onReload }) {
+  const [staff, setStaff] = useState(userName);
+  const [deldate, setDeldate] = useState(addDays(thaiToday(), 1));
+  const [counts, setCounts] = useState({});
+  const [reqs, setReqs] = useState({});
+  const [search, setSearch] = useState('');
+  const [cat, setCat] = useState('');
+  const [msg, setMsg] = useState('');
+  const [results, setResults] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const items = sheet.items;
+  const cats = useMemo(() => {
+    const m = new Map();
+    for (const i of items) if (i.category) m.set(i.category, (m.get(i.category) || 0) + 1);
+    return [...m];
+  }, [items]);
+  const filled = (id) => counts[id] !== undefined && counts[id] !== '';
+  const shown = items.filter(i => (cat === '__filled' ? filled(i.code) || Number(reqs[i.code]) > 0 : !cat || i.category === cat)
+    && (!search || (i.code + i.name).toLowerCase().includes(search.toLowerCase())));
+  const reqLines = items.filter(i => Number(reqs[i.code]) > 0).map(i => ({ ...i, qty: roundUp(Number(reqs[i.code]), i.requestUnit) }));
+  const vegCount = reqLines.filter(i => VEG.test(i.category)).length;
+  const filledCount = Object.keys(counts).filter(filled).length;
+
+  const save = async () => {
+    if (!staff.trim()) { setMsg('❌ กรุณาใส่ชื่อพนักงานที่นับสต๊อก'); return; }
+    if (!filledCount && !reqLines.length) { setMsg('❌ ยังไม่ได้กรอกยอดนับหรือจำนวนขอเบิก'); return; }
+    if (reqLines.length && !window.confirm(`ส่งใบเบิกในนาม ${sheet.shopCode} ${reqLines.length} รายการ รับของวันที่ ${thDate(deldate)}?`)) return;
+    setSaving(true); setResults(null);
+    try {
+      const ids = new Set([...Object.keys(counts).filter(filled), ...reqLines.map(i => i.code)]);
+      const r = await apiPost('saveOrderCount', {
+        staff: staff.trim(), deldate,
+        items: [...ids].map(code => ({ code, count: counts[code] ?? '', request: reqs[code] ?? '' }))
+      });
+      setResults(r.results || null);
+      setMsg(`✅ บันทึกยอดนับ ${r.counted} รายการ` + (r.sent ? ` · ${r.message}` : ''));
+      setCounts({});
+      if (r.sent && r.status === 'success') setReqs({});
+      onReload();
+    } catch (e) { setMsg('❌ ' + e.message); }
+    setSaving(false);
+  };
+
+  return (
+    <div className="bo-page">
+      <div className="bo-notice good" style={{ display: 'block' }}>🔗 เชื่อมระบบเบิกของแล้ว · สาขานี้ = <b>&nbsp;{sheet.shopCode}&nbsp;</b> ในระบบเบิกของ · สินค้า {items.length} รายการ{sheet.itemsBranch ? ` (ตามชีท item ของ ${sheet.itemsBranch})` : ''}</div>
+      <PageHead icon="📋" title="นับสต๊อกและขอเบิกสินค้า" sub={`สาขา: ${branchName || '-'} → ส่งใบเบิกในนาม ${sheet.shopCode} ไปคลังกลาง`}>
+        {picker}
+        <button type="button" className="bo-btn ghost" onClick={onReload}>🔄 อัปเดต</button>
+        <button type="button" className="bo-btn" onClick={save} disabled={saving}>💾 บันทึกยอดนับ{reqLines.length ? ' + ส่งใบเบิก' : ''}</button>
+      </PageHead>
+      <Notice msg={msg} onClose={() => { setMsg(''); setResults(null); }} />
+      {results && results.length > 0 && (
+        <div className="bo-card bo-row">{results.map((r, i) => (
+          <span key={i} className={`bo-pill ${r.ok ? 'ok' : 'out'}`}>{r.label}: {r.ok ? `เลขที่ ${r.no} · ${r.count} รายการ` : `ไม่สำเร็จ — ${r.message}`}</span>
+        ))}</div>
+      )}
+
+      <div className="bo-card">
+        <div className="bo-row">
+          <span className="bo-label">👤 พนักงานนับสต๊อก *</span>
+          <input className="bo-input" value={staff} onChange={e => setStaff(e.target.value)} placeholder="ชื่อพนักงาน" />
+          <span className="bo-label">📅 วันที่รับสินค้า *</span>
+          <input type="date" className="bo-input" value={deldate} min={thaiToday()} max={addDays(thaiToday(), 30)} onChange={e => setDeldate(e.target.value)} />
+          <span style={{ flex: 1 }} />
+          <input className="bo-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 ค้นหารหัส / ชื่อสินค้า" />
+        </div>
+        <div className="bo-tabs" style={{ marginTop: 10 }}>
+          <button type="button" className={!cat ? 'on' : ''} onClick={() => setCat('')}>ทั้งหมด {items.length}</button>
+          <button type="button" className={cat === '__filled' ? 'on' : ''} onClick={() => setCat('__filled')}>กรอกแล้ว {new Set([...Object.keys(counts).filter(filled), ...reqLines.map(i => i.code)]).size}</button>
+          {cats.map(([c, n]) => <button key={c} type="button" className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c} {n}</button>)}
+        </div>
+      </div>
+
+      <div className="bo-card" style={{ padding: 6 }}>
+        {!items.length ? <div className="bo-empty">ระบบเบิกของยังไม่มีสินค้าที่ร้านนี้เบิกได้ — ติดต่อผู้ดูแลระบบเบิกของ</div> : (
+          <div className="bo-table-wrap"><table className="bo-table">
+            <thead><tr><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th>หน่วย</th><th className="c">เบิกทีละ</th><th className="r">นับครั้งก่อน</th><th className="c">กรอกคงเหลือ</th><th className="c">ขอเบิก</th></tr></thead>
+            <tbody>{shown.map(i => {
+              const q = Number(reqs[i.code]);
+              const rounded = q > 0 ? roundUp(q, i.requestUnit) : 0;
+              return (
+                <tr key={i.code}>
+                  <td>{i.code}</td><td><b>{i.name}</b></td><td>{i.category || '-'}</td><td>{i.unit}</td>
+                  <td className="c">{i.requestUnit > 1 ? fmt(i.requestUnit) : '1'}</td>
+                  <td className="r">{i.lastCount ? <>{fmt(i.lastCount.qty)}<span className="bo-mut">{ddmm(i.lastCount.at)} · {i.lastCount.staff}</span></> : '-'}</td>
+                  <td className="c"><NumInput value={counts[i.code] ?? ''} placeholder="จำนวน" className={filled(i.code) ? 'filled' : ''}
+                    onChange={v => setCounts(c => ({ ...c, [i.code]: v }))} aria-label={`คงเหลือ ${i.name}`} /></td>
+                  <td className="c"><NumInput value={reqs[i.code] ?? ''} placeholder="-" className={`req ${q > 0 ? 'filled' : ''}`}
+                    onChange={v => setReqs(r => ({ ...r, [i.code]: v }))} aria-label={`ขอเบิก ${i.name}`} />
+                    {rounded !== q && q > 0 && <span className="bo-mut">ส่ง {fmt(rounded)}</span>}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table></div>
+        )}
+      </div>
+      <div className="bo-card bo-row">
+        <b>สรุปก่อนส่ง:</b> กรอกคงเหลือ {filledCount} รายการ · ขอเบิก {reqLines.length} รายการ
+        {reqLines.length > 0 && <>
+          {reqLines.length - vegCount > 0 && <span className="bo-pill low">ใบเบิกทั่วไป {reqLines.length - vegCount} รายการ</span>}
+          {vegCount > 0 && <span className="bo-pill ok">ใบเบิก ผัก {vegCount} รายการ</span>}
+        </>}
+        <span style={{ flex: 1 }} />
+        <button type="button" className="bo-btn" onClick={save} disabled={saving}>💾 บันทึกยอดนับ{reqLines.length ? ' + ส่งใบเบิก' : ''}</button>
+      </div>
+      <div className="bo-note">ผัก/ห้องผักแยกเป็นใบของตัวเองตามกติกาเดิมของระบบเบิกของ · ยอดนับเก็บใน POS ไว้ดู "นับครั้งก่อน" · ส่งใบเบิกไม่ผ่าน ยอดนับยังบันทึก แล้วกดส่งซ้ำได้ (จำนวนขอเบิกยังค้างอยู่)</div>
+    </div>
+  );
+}
+
+export function OrderHistory({ branchName, picker, shopCode, branch }) {
+  const [data, setData] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [open, setOpen] = useState(null);
+
+  const load = useCallback(async () => {
+    try { setData(await apiGet('getOrderHistory', { branch })); } catch (e) { setMsg('❌ ' + e.message); }
+  }, [branch]);
+  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
+  const view = async (no) => {
+    setOpen({ no, items: null });
+    try { setOpen({ no, items: (await apiGet('getOrderHistory', { branch, no })).items }); }
+    catch (e) { setOpen(null); setMsg('❌ ' + e.message); }
+  };
+  const list = data ? data.orders : [];
+  const waiting = list.filter(o => !o.received).length;
+
+  return (
+    <div className="bo-page">
+      <PageHead icon="📦" title="รับสินค้า / ใบเบิก" sub={`สาขา: ${branchName || '-'} · ใบเบิกของ ${shopCode} จากระบบเบิกของ ย้อนหลัง 60 วัน`}>
+        {picker}
+        <button type="button" className="bo-btn ghost" onClick={load}>🔄 อัปเดต</button>
+      </PageHead>
+      <Notice msg={msg} onClose={() => setMsg('')} />
+      {data && <div className="bo-stats">
+        <div className="bo-stat"><span>รอรับของ</span><b style={{ color: '#b45309' }}>{waiting} ใบ</b></div>
+        <div className="bo-stat"><span>ใบเบิกทั้งหมด</span><b>{list.length} ใบ</b></div>
+      </div>}
+      <div className="bo-card" style={{ padding: 6 }}>
+        {!data ? <div className="bo-empty">กำลังโหลด…</div> : !list.length ? <div className="bo-empty">ยังไม่มีใบเบิกใน 60 วันที่ผ่านมา</div> : (
+          <div className="bo-table-wrap"><table className="bo-table">
+            <thead><tr><th>เลขที่</th><th>วันที่สั่ง</th><th>วันที่รับ</th><th className="r">รายการ</th><th className="r">จำนวนรวม</th><th className="c">สถานะ</th><th></th></tr></thead>
+            <tbody>{list.map(o => (
+              <tr key={o.no}>
+                <td><b>#{o.no}</b></td><td>{thDate(o.orderDate)}</td><td>{thDate(o.deldate)}</td>
+                <td className="r">{fmt(o.itemCount)}</td><td className="r">{fmt(o.totalQty)}</td>
+                <td className="c"><span className={`bo-pill ${o.received ? 'ok' : 'low'}`}>{o.status || (o.received ? 'รับของแล้ว' : 'รอรับของ')}</span></td>
+                <td className="r"><button type="button" className="bo-btn ghost sm" onClick={() => view(o.no)}>ดูรายการ</button></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+      <div className="bo-note">สถานะรับของมาจากระบบของคลัง (แก้ที่นี่ไม่ได้) · ใบที่ส่งจากเว็บเบิกของในนาม {shopCode} ก็ขึ้นที่นี่ด้วย</div>
+
+      {open && (
+        <div className="bo-modal-back" onClick={() => setOpen(null)}>
+          <div className="bo-modal" style={{ width: 'min(720px, 100%)' }} onClick={e => e.stopPropagation()} role="dialog" aria-label={`ใบเบิก ${open.no}`}>
+            <h3>📄 ใบเบิก #{open.no}</h3>
+            {!open.items ? <div className="bo-empty">กำลังโหลด…</div> : (
+              <div className="bo-table-wrap"><table className="bo-table">
+                <thead><tr><th>#</th><th>รหัส</th><th>สินค้า</th><th className="r">สั่ง</th><th className="r">รับแล้ว</th><th>หน่วย</th></tr></thead>
+                <tbody>{open.items.map(it => (
+                  <tr key={it.seq}><td>{it.seq}</td><td>{it.itemCode}</td><td>{it.itemName}</td><td className="r">{fmt(it.qty)}</td>
+                    <td className="r">{it.received === null || it.received === undefined ? '-' : fmt(it.received)}</td><td>{it.unit}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+            <div className="bo-modal-actions"><button type="button" className="bo-btn ghost" onClick={() => setOpen(null)}>ปิด</button></div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
