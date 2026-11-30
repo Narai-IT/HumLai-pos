@@ -47,7 +47,7 @@
 
 /* หน้าต่างบันทึก */
 .wr-back-drop { position: fixed; inset: 0; background: rgba(67, 20, 7, 0.35); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 12px; }
-.wr-modal { background: #fff; border: 1.5px solid var(--o-line, #fed7aa); border-radius: 18px; padding: 18px; width: 100%; max-width: 460px; max-height: 94vh; overflow-y: auto; box-shadow: 0 20px 50px #0003; color: #1f2937; }
+.wr-modal { background: #fff; border: 1.5px solid var(--o-line, #fed7aa); border-radius: 18px; padding: 20px 24px; width: 100%; max-width: 760px; max-height: 94vh; overflow-y: auto; box-shadow: 0 20px 50px #0003; color: #1f2937; }
 .wr-modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .wr-modal-head h2 { margin: 0; font-size: 1.1rem; color: #9a3412; display: flex; align-items: center; gap: 8px; }
 .wr-modal-head button { background: none; border: none; color: #9a3412; cursor: pointer; }
@@ -55,12 +55,12 @@
 .wr-input { width: 100%; box-sizing: border-box; border: 1.5px solid #fdba74; border-radius: 10px; padding: 9px 11px; font: inherit; font-weight: 600; background: #fff; color: #1f2937; }
 .wr-input:focus { outline: 2px solid #fed7aa; border-color: #f97316; }
 .wr-two { display: flex; gap: 8px; }
-.wr-two .wr-time { width: 120px; flex-shrink: 0; }
+.wr-two .wr-time { width: 150px; flex-shrink: 0; }
 .wr-quick { display: flex; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
 .wr-quick button { border: 1.5px solid #fed7aa; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 0.8rem; font-weight: 800; color: #9a3412; background: #fff; cursor: pointer; }
 .wr-quick button.on { background: #f97316; color: #fff; border-color: #f97316; }
 .wr-hint { font-size: 0.74rem; color: #64748b; margin: 5px 0 0; }
-.wr-chips-box { max-height: 34vh; overflow-y: auto; }
+.wr-chips-box { max-height: 42vh; overflow-y: auto; }
 .wr-chip-cat { font-size: 0.72rem; font-weight: 800; color: #9a3412; margin: 6px 0 2px; }
 .wr-chip { display: inline-flex; flex-direction: column; text-align: left; border: 1.5px solid #fed7aa; border-radius: 10px; padding: 6px 10px; margin: 3px 4px 0 0; font: inherit; font-size: 0.86rem; font-weight: 700; background: #fff; color: #1f2937; cursor: pointer; }
 .wr-chip small { font-size: 0.68rem; color: #9a3412; font-weight: 600; }
