@@ -15,7 +15,7 @@ import { branchForWrite } from './branch.js';
 
 const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-const base = () => str(process.env.ORDER_API_URL).replace(/\/+$/, '');
+const base = () => str(process.env.ORDER_API_URL).replace(/^['"]|['"]$/g, '').trim().replace(/\/api\/?$/i, '').replace(/\/+$/, '');
 const shopCode = () => str(process.env.ORDER_SHOP_CODE || 'UHC').toUpperCase();
 const KEY_PREFIX = 'ORD:';   // StockCounts.IngId ของสินค้าจากระบบเบิกของ (ไม่ชนกับรหัสวัตถุดิบของ POS)
 
@@ -25,6 +25,29 @@ async function notLinked(data) {
   const only = str(process.env.ORDER_POS_BRANCH).toLowerCase();
   if (only && str(await branchForWrite(data)).toLowerCase() !== only) return `สาขานี้ไม่ได้เชื่อมระบบเบิกของ (เชื่อมเฉพาะสาขา ${process.env.ORDER_POS_BRANCH})`;
   return '';
+}
+
+// fetch ของ Node บอกแค่ "fetch failed" — เหตุผลจริงอยู่ใน e.cause (หาโดเมนไม่เจอ / ปลายทางปิด / SSL)
+const CAUSE_HINTS = {
+  ENOTFOUND: 'หาโดเมนไม่เจอ — ที่อยู่สะกดผิด',
+  EAI_AGAIN: 'หาโดเมนไม่เจอชั่วคราว (DNS / อินเทอร์เน็ต)',
+  ECONNREFUSED: 'ปลายทางไม่รับการเชื่อมต่อ — พอร์ต/ที่อยู่ผิด',
+  ECONNRESET: 'ปลายทางตัดการเชื่อมต่อ',
+  ETIMEDOUT: 'ต่อไม่ติดภายในเวลา — ไฟร์วอลล์/อินเทอร์เน็ต',
+  UND_ERR_CONNECT_TIMEOUT: 'ต่อไม่ติดภายในเวลา — ไฟร์วอลล์/อินเทอร์เน็ต',
+  CERT_HAS_EXPIRED: 'ใบรับรอง SSL หมดอายุ',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'ตรวจใบรับรอง SSL ไม่ผ่าน',
+  SELF_SIGNED_CERT_IN_CHAIN: 'ตรวจใบรับรอง SSL ไม่ผ่าน (มีโปรแกรมดักเน็ต/แอนตี้ไวรัส?)',
+  EPROTO: 'คุย SSL ไม่ได้ — ที่อยู่อาจต้องเป็น http ไม่ใช่ https',
+};
+function describeFetchError(e) {
+  if (!/^https?:\/\/[^\s/<>"']+/i.test(base())) return `ที่อยู่ไม่ถูกต้อง: "${base()}" ต้องขึ้นต้นด้วย https://`;
+  let cause = e && e.cause;
+  if (cause && cause.errors && cause.errors.length) cause = cause.errors[0];
+  const code = (cause && cause.code) || (e && e.code) || '';
+  let host = '';
+  try { host = new URL(base()).host; } catch { host = base(); }
+  return [code ? `${code}${CAUSE_HINTS[code] ? ' ' + CAUSE_HINTS[code] : ''}` : ((cause && cause.message) || (e && e.message) || 'ไม่ทราบสาเหตุ'), host].filter(Boolean).join(' · ');
 }
 
 class OrderError extends Error {
@@ -38,7 +61,8 @@ async function http(path, { method = 'GET', body, token, timeoutMs = 30000 } = {
   try {
     r = await fetch(base() + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
-    throw new OrderError(e && e.name === 'TimeoutError' ? 'ระบบเบิกของตอบช้าเกินไป ลองใหม่อีกครั้ง' : 'ติดต่อระบบเบิกของไม่ได้ ตรวจอินเทอร์เน็ต/ที่อยู่ ORDER_API_URL', 504);
+    if (e && e.name === 'TimeoutError') throw new OrderError('ระบบเบิกของตอบช้าเกินไป ลองใหม่อีกครั้ง', 504);
+    throw new OrderError(`ติดต่อระบบเบิกของไม่ได้ (${describeFetchError(e)}) — ตรวจ ORDER_API_URL ในไฟล์ .env`, 504);
   }
   const data = await r.json().catch(() => null);
   if (!data) throw new OrderError(`ระบบเบิกของตอบกลับผิดรูปแบบ (HTTP ${r.status})`, r.status);
