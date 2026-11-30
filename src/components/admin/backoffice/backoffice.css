@@ -83,3 +83,7 @@
   .bo-form { grid-template-columns: 1fr; }
   .bo-head-text h1 { font-size: 1.1rem; }
 }
+
+/* ค่าเติมเต็ม (นับสต๊อกและขอเบิก) */
+.bo-par { display: inline-block; min-width: 46px; border: 1.5px solid #f0abfc; background: #fdf4ff; color: #a21caf; border-radius: 7px; padding: 3px 8px; font-weight: 800; }
+.bo-num.par { border-color: #f0abfc; background: #fdf4ff; color: #a21caf; }

@@ -22,7 +22,7 @@ import { logClientActivity, getActivityLog } from './activity.js';
 import { queueIssue, queueList, queueAction, queueBoard, queueStatus } from './queue.js';
 import { queueVoice } from './tts.js';
 import * as backoffice from './backoffice.js';
-import { getOrderSheet, saveOrderCount, getOrderHistory } from './orderLink.js';
+import { getOrderSheet, saveOrderCount, getOrderHistory, saveOrderPar } from './orderLink.js';
 import { getPrepItems, savePrepItem, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
@@ -125,6 +125,7 @@ const POST_ACTIONS = {
   saveMonthClose:          backoffice.saveMonthClose,
   // นับสต๊อก/ส่งใบเบิกผ่านระบบเบิกของ (orderLink.js)
   saveOrderCount,
+  saveOrderPar,
   // รายการเตรียม (prep.js)
   savePrepItem,
   addPrepItems,

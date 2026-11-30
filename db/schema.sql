@@ -1044,3 +1044,18 @@ GO
 IF COL_LENGTH('dbo.Waste', 'CreatedAt') IS NULL
   ALTER TABLE dbo.Waste ADD CreatedAt DATETIME2(0) NULL CONSTRAINT DF_Waste_CreatedAt DEFAULT SYSUTCDATETIME();
 GO
+
+-- ─────────────────────────────────────────
+-- ค่าเติมเต็มของสินค้าจากระบบเบิกของ (หลังบ้าน > นับสต๊อกและขอเบิก · api/_lib/orderLink.js)
+-- ยอดเบิกแนะนำ = ค่าเติมเต็ม − คงเหลือ (กรอกวันนี้ หรือยอดนับครั้งก่อน) ปัดขึ้นตามหน่วยเบิก
+-- ─────────────────────────────────────────
+IF OBJECT_ID('dbo.OrderPar', 'U') IS NULL
+CREATE TABLE dbo.OrderPar (
+  BranchId  NVARCHAR(60)  NOT NULL,
+  ItemCode  NVARCHAR(60)  NOT NULL,
+  ParQty    DECIMAL(18,3) NOT NULL,
+  UpdatedBy NVARCHAR(120) NULL,
+  UpdatedAt DATETIME2(0)  NOT NULL DEFAULT SYSUTCDATETIME(),
+  CONSTRAINT PK_OrderPar PRIMARY KEY (BranchId, ItemCode)
+);
+GO
