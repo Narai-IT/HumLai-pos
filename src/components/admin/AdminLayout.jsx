@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, UtensilsCrossed, Tag, LogOut, Store, Layers, FileSpreadsheet, Globe, Users, Settings, Package,
   FlaskConical, BarChart2, Building2, Images, Receipt, Crown, Printer, LayoutGrid, ListChecks, Menu, X, History,
-  UserPlus, CalendarDays, ClipboardList, CalendarCheck, Trash2, PackageCheck, KeyRound } from 'lucide-react';
+  UserPlus, CalendarDays, ClipboardList, CalendarCheck, Trash2, PackageCheck, KeyRound, ChefHat, FileChartColumn } from 'lucide-react';
 import './Admin.css';
 
 // เมนูหลังบ้านจัดเป็นหมวด — admin = เห็นเฉพาะแอดมิน (แคชเชียร์ไม่เห็น) · สิทธิ์ตรงกับ Route ใน App.jsx
@@ -34,6 +34,8 @@ const NAV_GROUPS = [
     { to: '/admin/month-close', icon: CalendarCheck, th: 'ปิดยอดสิ้นเดือน', en: 'Month-end close', admin: true },
     { to: '/admin/stock-waste', icon: Trash2, th: 'WASTE', en: 'Waste' },
     { to: '/admin/receive', icon: PackageCheck, th: 'รับสินค้า', en: 'Receive goods' },
+    { to: '/admin/prep-items', icon: ChefHat, th: 'รายการเตรียม (Prep)', en: 'Prep items', admin: true },
+    { to: '/admin/prep-report', icon: FileChartColumn, th: 'รายงานการเตรียม', en: 'Prep report' },
     { to: '/admin/stock', icon: Package, th: 'สต็อกวัตถุดิบ', en: 'Stock levels' },
     { to: '/admin/bom', icon: FlaskConical, th: 'สูตรอาหาร (BOM)', en: 'Recipes (BOM)', admin: true }
   ] },

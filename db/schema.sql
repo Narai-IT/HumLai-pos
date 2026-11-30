@@ -1001,3 +1001,41 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_StockMonthClose' AND object_id = OBJECT_ID('dbo.StockMonthClose'))
   CREATE UNIQUE INDEX UX_StockMonthClose ON dbo.StockMonthClose (BranchId, Month, IngId);
 GO
+
+-- ─────────────────────────────────────────
+-- รายการเตรียม (หลังบ้าน > สต๊อก > รายการเตรียม · api/_lib/prep.js)
+-- รายการที่หน้า "บันทึกการเตรียม" ให้เลือก · SourceType: custom (สร้างเอง) / menu / ingredient · SourceId = รหัสเมนู/วัตถุดิบ
+-- ยังไม่มีรายการที่เปิดใช้เลย = หน้าเตรียมแสดงทุกเมนูและวัตถุดิบแบบเดิม
+-- ─────────────────────────────────────────
+IF OBJECT_ID('dbo.PrepItems', 'U') IS NULL
+CREATE TABLE dbo.PrepItems (
+  Id          INT IDENTITY(1,1) PRIMARY KEY,
+  Name        NVARCHAR(200) NOT NULL,
+  Category    NVARCHAR(100) NULL,
+  Unit        NVARCHAR(40)  NOT NULL,
+  BatchSize   NVARCHAR(60)  NULL,              -- ขนาดต่อรอบ เช่น 20 ลิตร (ข้อความ แสดงให้พนักงานเห็น)
+  Description NVARCHAR(300) NULL,
+  SourceType  NVARCHAR(20)  NOT NULL DEFAULT 'custom',
+  SourceId    NVARCHAR(60)  NULL,
+  Sort        INT           NOT NULL DEFAULT 0,
+  IsActive    BIT           NOT NULL DEFAULT 1,
+  CreatedAt   DATETIME2(0)  NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+-- รายการตั้งต้นของร้านข้าวมันไก่ (ใส่ครั้งเดียว — ลบ/แก้ในหลังบ้านได้ รัน sql:init ซ้ำก็ไม่ใส่กลับ)
+IF NOT EXISTS (SELECT 1 FROM dbo.Settings WHERE [key] = 'prep_seeded')
+BEGIN
+  INSERT INTO dbo.PrepItems (Name, Category, Unit, BatchSize, Description, Sort) VALUES
+    (N'น้ำซุปไก่',              N'น้ำซุป / ซอส',  N'หม้อ',   N'20 ลิตร',        N'ต้มจากโครงไก่',              10),
+    (N'น้ำจิ้มเต้าเจี้ยว',       N'น้ำซุป / ซอส',  N'กระปุก', N'1 ลิตร',          NULL,                           20),
+    (N'ซอสพริกข้าวมันไก่',      N'น้ำซุป / ซอส',  N'กระปุก', N'500 กรัม',        NULL,                           30),
+    (N'ไก่ต้มทั้งตัว',           N'ไก่',           N'ตัว',     NULL,               NULL,                           40),
+    (N'ไก่ทอด (หมักแล้ว)',      N'ไก่',           N'กก.',     NULL,               NULL,                           50),
+    (N'ไก่ต้มสับ',               N'ไก่',           N'กก.',     NULL,               N'สับพร้อมเสิร์ฟ',              60),
+    (N'ข้าวมันไก่ (หุงแล้ว)',   N'ข้าว',          N'หม้อ',   N'ข้าวสาร 5 กก.',  NULL,                           70),
+    (N'แตงกวาหั่น',              N'ผัก',           N'กก.',     NULL,               NULL,                           80),
+    (N'ข้าวมันไก่ต้ม',          N'เมนูพร้อมขาย',  N'จาน',    NULL,               NULL,                           90),
+    (N'ไข่ต้มยางมะตูม',         N'เมนูพร้อมขาย',  N'ฟอง',    NULL,               NULL,                          100);
+  INSERT INTO dbo.Settings ([key], [value]) VALUES ('prep_seeded', '1');
+END
+GO

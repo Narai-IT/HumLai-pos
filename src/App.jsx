@@ -43,6 +43,8 @@ const StockCount = lazy(() => import('./components/admin/backoffice/StockCount')
 const MonthClose = lazy(() => import('./components/admin/backoffice/MonthClose'));
 const StockWaste = lazy(() => import('./components/admin/backoffice/StockWaste'));
 const ReceiveGoods = lazy(() => import('./components/admin/backoffice/ReceiveGoods'));
+const PrepItems = lazy(() => import('./components/admin/backoffice/PrepItems'));
+const PrepReport = lazy(() => import('./components/admin/backoffice/PrepReport'));
 const OutstandingBills = lazy(() => import('./components/OutstandingBills'));
 const LiquorStorage = lazy(() => import('./components/LiquorStorage'));
 const WasteRecord = lazy(() => import('./components/WasteRecord'));
@@ -1956,6 +1958,8 @@ function App() {
           <Route path="month-close" element={isAdmin ? <MonthClose branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
           <Route path="stock-waste" element={<StockWaste branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
           <Route path="receive" element={<ReceiveGoods branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
+          <Route path="prep-items" element={isAdmin ? <PrepItems menu={allMenu} /> : <Navigate to="/admin" replace />} />
+          <Route path="prep-report" element={<PrepReport />} />
           <Route path="reports" element={(isAdmin || isCashier) ? <Reports allMenu={allMenu} isAdmin={isAdmin} branch={branch} users={users} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
         </Route>
 
