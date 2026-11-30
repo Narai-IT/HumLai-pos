@@ -1,7 +1,9 @@
 // หลังบ้าน > สต๊อก > รับสินค้า
+// เครื่องที่เชื่อมระบบเบิกของ = ใบเบิกของร้านจากระบบเบิกของ (OrderStock.jsx) · ไม่ได้เชื่อม = ใบเบิกใน POS (ด้านล่าง)
 // เปิดใบเบิกที่ส่งไป → กรอกจำนวนที่มาถึงจริง (ตั้งต้น = ที่ขอ) → ของเข้าสต๊อกสาขาทันที · ยอดไม่ครบใส่หมายเหตุ
 import React, { useCallback, useEffect, useState } from 'react';
 import { PageHead, Notice, NumInput } from './shared';
+import { OrderHistory } from './OrderStock';
 import { apiGet, apiPost, useBranch, fmt, thDate, baht } from './util';
 
 const STATUS = {
@@ -9,7 +11,7 @@ const STATUS = {
   received: { label: 'รับครบแล้ว', cls: 'ok' }, cancelled: { label: 'ยกเลิก', cls: 'gray' }
 };
 
-export default function ReceiveGoods({ branchId, branches, canPickBranch, userName = '' }) {
+function PosReceiveGoods({ branchId, branches, canPickBranch, userName = '' }) {
   const { branch, branchName, picker } = useBranch(branchId, branches, canPickBranch);
   const [tab, setTab] = useState('open');
   const [list, setList] = useState([]);
@@ -119,4 +121,19 @@ export default function ReceiveGoods({ branchId, branches, canPickBranch, userNa
       )}
     </div>
   );
+}
+
+export default function ReceiveGoods(props) {
+  const { branch, branchName, picker } = useBranch(props.branchId, props.branches, props.canPickBranch);
+  const [link, setLink] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    apiGet('getOrderSheet', { branch })
+      .then(r => { if (alive) setLink(r); })
+      .catch(() => { if (alive) setLink({ linked: false }); });
+    return () => { alive = false; };
+  }, [branch]);
+  if (!link) return <div className="bo-page"><div className="bo-empty">กำลังโหลด…</div></div>;
+  if (!link.linked) return <PosReceiveGoods {...props} />;
+  return <OrderHistory key={branch} branch={branch} branchName={branchName} picker={picker} shopCode={link.shopCode || 'UHC'} />;
 }

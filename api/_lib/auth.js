@@ -141,7 +141,9 @@ const PUBLIC = new Set(['ping', 'login', 'logActivity', 'getStatic', 'getKitchen
 // kioskPaidOrder = ออกบิลทันทีไม่ผ่านพนักงาน (หน้าลูกค้ารุ่นปัจจุบันไม่ใช้แล้ว ใช้ kioskPaymentRequest) — ห้ามคนนอกยิงตรงแม้ไม่ได้เปิดบังคับล็อกอิน
 const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoidableBills', 'kioskPaidOrder', 'staffMemberQuota', 'getMemberMenuToday', 'crmCancelRedeem', 'crmMemberLookup', 'crmRetry', 'crmSyncMenu', 'getCrmStatus', 'crmWallet', 'crmReserveCoupon', 'crmReleaseCoupon', 'crmRedeem',
   // ข้อมูลพนักงาน (เบอร์โทร ค่าแรง) — ต้องล็อกอินเสมอ API เปิดออกอินเทอร์เน็ตผ่าน Tunnel
-  'getEmployees', 'saveEmployee', 'saveSchedule']);
+  'getEmployees', 'saveEmployee', 'saveSchedule',
+  // ส่งใบเบิกเข้าระบบเบิกของในนามร้าน — คนนอกยิงผ่าน Tunnel ไม่ได้แม้ร้านไม่ได้เปิดบังคับล็อกอิน
+  'getOrderSheet', 'saveOrderCount', 'getOrderHistory']);
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
@@ -159,7 +161,8 @@ const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyn
 // แคชเชียร์ขึ้นไป — หน้าหลังบ้านที่แคชเชียร์เข้าได้
 const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',
   // หลังบ้าน: ดูตารางงาน · นับสต๊อก/ขอเบิก · รับสินค้า · WASTE วัตถุดิบ
-  'getSchedule', 'getStockCountSheet', 'saveStockCountSheet', 'getRequisitions', 'receiveRequisition', 'cancelRequisition', 'saveIngredientWaste', 'getStockWaste']);
+  'getSchedule', 'getStockCountSheet', 'saveStockCountSheet', 'getRequisitions', 'receiveRequisition', 'cancelRequisition', 'saveIngredientWaste', 'getStockWaste',
+  'getOrderSheet', 'saveOrderCount', 'getOrderHistory']);
 
 // ของอันตราย — ต้องเป็นแอดมินสำนักงานใหญ่เสมอ แม้ร้านยังไม่ได้เปิด "บังคับล็อกอินทุกเครื่อง"
 // (API เปิดออกอินเทอร์เน็ตผ่าน Tunnel: เดิมเรียก ?action=clearSalesData ลอย ๆ ก็ลบยอดขายทั้งร้าน / ?action=getUsers ก็ได้รหัสพนักงานทุกคน)
@@ -174,7 +177,7 @@ async function noPinYet() {
 }
 
 // อ่านข้อมูลรายสาขาของหลังบ้าน — พนักงานสาขาเห็นเฉพาะสาขาตัวเองเสมอ (แม้ไม่ได้ส่ง ?branch= มา)
-const BRANCH_READS = new Set(['getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose']);
+const BRANCH_READS = new Set(['getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
 
 const RANK = { staff: 1, cashier: 2, admin: 3 };
 const need = (action) => {
@@ -205,7 +208,7 @@ export async function authorize(action, token, data, params) {
   if (ALWAYS_HQ.has(action) && !hq && !(SETUP_OK.has(action) && await noPinYet())) {
     return user ? deny('forbidden', 'คำสั่งนี้ใช้ได้เฉพาะแอดมินสำนักงานใหญ่') : deny('required', 'ต้องล็อกอินแอดมินสำนักงานใหญ่ก่อน');
   }
-  if (ALWAYS_LOGIN.has(action) && !user) return deny('required', 'ต้องล็อกอินพนักงานก่อนใช้ระบบสมาชิก');
+  if (ALWAYS_LOGIN.has(action) && !user) return deny('required', 'ต้องล็อกอินพนักงานก่อน (หรือหมดเวลาใช้งาน กรุณาล็อกอินใหม่)');
   if (PUBLIC.has(action) || !(await loginEnforced())) return { ok: true, user };
   if (!user) return deny('required', 'ต้องล็อกอินก่อน (หรือหมดเวลาใช้งาน กรุณาล็อกอินใหม่)');
 

@@ -1,13 +1,16 @@
 // หลังบ้าน > สต๊อก > นับสต๊อกและขอเบิก
+// เครื่องที่ตั้งค่าเชื่อมระบบเบิกของ (ORDER_API_URL) = รายการสินค้า/ใบเบิกของระบบเบิกของ (OrderStock.jsx)
+// ไม่ได้เชื่อม = วัตถุดิบในสูตร BOM ของ POS (ด้านล่าง)
 // กรอกคงเหลือที่นับได้ → กด "คำนวณยอดเบิก" ระบบเสนอจำนวนจากยอดใช้จริง (ยอดขาย × สูตร BOM เฉลี่ย 14 วัน) → แก้ได้ → บันทึก
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHead, Notice, NumInput } from './shared';
+import { OrderStockCount } from './OrderStock';
 import { apiGet, apiPost, useBranch, STATUS, fmt, thaiToday, addDays, thDate } from './util';
 
 const daysBetween = (from, to) => Math.max(0, Math.round((new Date(to + 'T00:00:00Z') - new Date(from + 'T00:00:00Z')) / 86400e3));
 
-export default function StockCount({ branchId, branches, canPickBranch, userName = '' }) {
+function PosStockCount({ branchId, branches, canPickBranch, userName = '' }) {
   const navigate = useNavigate();
   const { branch, branchName, picker } = useBranch(branchId, branches, canPickBranch);
   const [data, setData] = useState(null);
@@ -142,4 +145,20 @@ export default function StockCount({ branchId, branches, canPickBranch, userName
       <div className="bo-note">กรอกแล้ว {filledCount} รายการ · ขอเบิก {reqCount} รายการ{useUntil ? ` · ใช้ถึง ${thDate(useUntil)}` : ''}</div>
     </div>
   );
+}
+
+export default function StockCount(props) {
+  const { branch, branchName, picker } = useBranch(props.branchId, props.branches, props.canPickBranch);
+  const [sheet, setSheet] = useState(null);
+  const [err, setErr] = useState('');
+  const load = useCallback(async () => {
+    setErr('');
+    try { setSheet(await apiGet('getOrderSheet', { branch })); }
+    catch (e) { setErr(e.message); }
+  }, [branch]);
+  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
+  if (err) return <div className="bo-page"><div className="bo-notice bad">❌ {err} <button type="button" className="bo-btn ghost sm" onClick={load}>ลองใหม่</button></div></div>;
+  if (!sheet) return <div className="bo-page"><div className="bo-empty">กำลังโหลด…</div></div>;
+  if (!sheet.linked) return <PosStockCount {...props} />;
+  return <OrderStockCount key={branch} sheet={{ ...sheet, items: sheet.items || [] }} branchName={branchName} picker={picker} userName={props.userName || ''} onReload={load} />;
 }
