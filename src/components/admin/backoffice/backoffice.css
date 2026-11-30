@@ -1,0 +1,85 @@
+/* หน้าหลังบ้าน: พนักงาน / ตารางงาน / สต๊อก */
+.bo-page { display: flex; flex-direction: column; gap: 12px; max-width: 1400px; }
+.bo-card { background: #fff; border: 1px solid #eef0f3; border-radius: 14px; padding: 14px 16px; }
+.bo-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bo-head-ic { width: 42px; height: 42px; border-radius: 12px; background: #fef9c3; display: grid; place-items: center; font-size: 21px; flex-shrink: 0; }
+.bo-head-text { min-width: 200px; flex: 1; }
+.bo-head-text h1 { margin: 0; font-size: 1.3rem; color: var(--text-main); }
+.bo-head-text p { margin: 2px 0 0; font-size: 0.82rem; color: #64748b; font-weight: 600; }
+.bo-head-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.bo-btn { border: none; border-radius: 10px; padding: 9px 14px; font-weight: 800; font-size: 0.86rem; cursor: pointer; font-family: inherit;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: #fff; background: #7c3aed; }
+.bo-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.bo-btn.blue { background: #2563eb; } .bo-btn.green { background: #059669; } .bo-btn.orange { background: #f59e0b; }
+.bo-btn.red { background: #dc2626; } .bo-btn.ghost { background: #f1f5f9; color: #334155; }
+.bo-btn.sm { padding: 6px 10px; font-size: 0.8rem; border-radius: 8px; }
+
+.bo-select, .bo-input, .bo-num { border: 1.5px solid #cbd5e1; border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 0.88rem; background: #fff; color: var(--text-main); }
+.bo-select { font-weight: 700; }
+.bo-num { width: 84px; text-align: center; font-weight: 700; }
+.bo-num.filled { border-color: #22c55e; background: #f0fdf4; }
+.bo-num.req { border-color: #ddd6fe; background: #f5f3ff; color: #6d28d9; }
+.bo-num.req.filled { border-color: #8b5cf6; background: #ede9fe; }
+.bo-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 0.88rem; font-weight: 700; }
+.bo-label { color: #475569; font-weight: 700; }
+.bo-note { font-size: 0.78rem; color: #64748b; margin-top: 6px; line-height: 1.5; }
+.bo-calc { background: #fffbeb; border-color: #fde68a; }
+
+.bo-tabs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.bo-tabs button { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 999px; padding: 5px 12px; font: inherit; font-weight: 700; font-size: 0.82rem; cursor: pointer; color: #475569; }
+.bo-tabs button.on { background: #0f172a; color: #fff; border-color: #0f172a; }
+
+.bo-table-wrap { overflow-x: auto; }
+.bo-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.bo-table th { background: #f8fafc; color: #475569; font-size: 0.76rem; text-align: left; padding: 9px 8px; border-bottom: 1px solid #e5e7eb; font-weight: 800; white-space: nowrap; }
+.bo-table td { padding: 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+.bo-table .r { text-align: right; } .bo-table .c { text-align: center; }
+.bo-table tr.dim td { color: #94a3b8; }
+.bo-table tfoot td { font-weight: 800; background: #f8fafc; }
+.bo-mut { display: block; color: #94a3b8; font-size: 0.72rem; font-weight: 600; }
+.bo-pill { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 0.72rem; font-weight: 800; white-space: nowrap; }
+.bo-pill.ok { background: #dcfce7; color: #15803d; } .bo-pill.low { background: #fef3c7; color: #b45309; }
+.bo-pill.out { background: #fee2e2; color: #b91c1c; } .bo-pill.gray { background: #f1f5f9; color: #64748b; }
+.bo-pill.blue { background: #dbeafe; color: #1d4ed8; } .bo-pill.violet { background: #ede9fe; color: #6d28d9; }
+
+.bo-notice { display: flex; justify-content: space-between; gap: 10px; border-radius: 10px; padding: 9px 12px; font-weight: 700; font-size: 0.88rem; }
+.bo-notice.good { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+.bo-notice.bad { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+.bo-notice button { background: none; border: none; cursor: pointer; font-weight: 800; color: inherit; }
+.bo-empty { text-align: center; color: #94a3b8; padding: 28px 10px; font-weight: 700; }
+
+.bo-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.bo-stat { background: #fff; border: 1px solid #eef0f3; border-radius: 12px; padding: 10px 12px; }
+.bo-stat span { display: block; font-size: 0.76rem; color: #64748b; font-weight: 700; }
+.bo-stat b { font-size: 1.15rem; }
+
+/* หน้าต่างแก้ไข */
+.bo-modal-back { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: grid; place-items: center; z-index: 2000; padding: 16px; }
+.bo-modal { background: #fff; border-radius: 16px; width: min(560px, 100%); max-height: 92vh; overflow: auto; padding: 18px; box-shadow: 0 20px 40px #0004; }
+.bo-modal h3 { margin: 0 0 12px; font-size: 1.1rem; }
+.bo-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.bo-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; font-weight: 700; color: #475569; }
+.bo-form label.full { grid-column: 1 / -1; }
+.bo-form .bo-input, .bo-form .bo-select { width: 100%; box-sizing: border-box; }
+.bo-modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
+
+/* ตารางงาน */
+.bo-sch td, .bo-sch th { text-align: center; }
+.bo-sch td:first-child, .bo-sch th:first-child { text-align: left; }
+.bo-cell { border: 1.5px dashed #cbd5e1; background: #fff; border-radius: 8px; padding: 4px 4px; min-width: 86px; min-height: 38px; font: inherit; cursor: pointer; width: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.bo-cell:disabled { cursor: default; }
+.bo-cell.work { border: none; background: #eff6ff; color: #1e3a8a; }
+.bo-cell.off { border: none; background: #f1f5f9; color: #94a3b8; }
+.bo-cell.leave { border: none; background: #fee2e2; color: #b91c1c; }
+.bo-cell b { font-size: 0.78rem; } .bo-cell small { font-size: 0.66rem; font-weight: 700; color: #64748b; }
+.bo-cell .ot { color: #059669; font-weight: 800; }
+.bo-emp { display: flex; align-items: center; gap: 8px; }
+.bo-av { width: 30px; height: 30px; border-radius: 50%; background: #fde68a; display: grid; place-items: center; font-weight: 800; font-size: 0.8rem; flex-shrink: 0; }
+.bo-quick { display: flex; gap: 6px; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  .bo-form { grid-template-columns: 1fr; }
+  .bo-head-text h1 { font-size: 1.1rem; }
+}

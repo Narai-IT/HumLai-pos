@@ -139,7 +139,9 @@ const PUBLIC = new Set(['ping', 'login', 'logActivity', 'getStatic', 'getKitchen
 
 // ข้อมูลสมาชิก (ชื่อ เบอร์ แต้ม) ต้องล็อกอินพนักงานเสมอ แม้ร้านไม่ได้เปิด "บังคับล็อกอิน" — กันคนนอกไล่ค้นข้อมูลลูกค้าจากเบอร์
 // kioskPaidOrder = ออกบิลทันทีไม่ผ่านพนักงาน (หน้าลูกค้ารุ่นปัจจุบันไม่ใช้แล้ว ใช้ kioskPaymentRequest) — ห้ามคนนอกยิงตรงแม้ไม่ได้เปิดบังคับล็อกอิน
-const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoidableBills', 'kioskPaidOrder', 'staffMemberQuota', 'getMemberMenuToday', 'crmCancelRedeem', 'crmMemberLookup', 'crmRetry', 'crmSyncMenu', 'getCrmStatus', 'crmWallet', 'crmReserveCoupon', 'crmReleaseCoupon', 'crmRedeem']);
+const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoidableBills', 'kioskPaidOrder', 'staffMemberQuota', 'getMemberMenuToday', 'crmCancelRedeem', 'crmMemberLookup', 'crmRetry', 'crmSyncMenu', 'getCrmStatus', 'crmWallet', 'crmReserveCoupon', 'crmReleaseCoupon', 'crmRedeem',
+  // ข้อมูลพนักงาน (เบอร์โทร ค่าแรง) — ต้องล็อกอินเสมอ API เปิดออกอินเทอร์เน็ตผ่าน Tunnel
+  'getEmployees', 'saveEmployee', 'saveSchedule']);
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
@@ -150,10 +152,14 @@ const HQ_ONLY = new Set([
 ]);
 
 // แอดมิน (รวมผู้จัดการสาขา) — ตั้งค่าของสาขาตัวเอง
-const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyncMenu', 'cancelTaxInvoice', 'deleteTaxCustomer', 'savePrinters', 'saveMenuBranch', 'getMenuBranch', 'getBOM', 'nextId', 'getSalesReport', 'initSheets']);
+const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyncMenu', 'cancelTaxInvoice', 'deleteTaxCustomer', 'savePrinters', 'saveMenuBranch', 'getMenuBranch', 'getBOM', 'nextId', 'getSalesReport', 'initSheets',
+  // หลังบ้าน: พนักงาน/ตารางงาน/ปิดยอดสิ้นเดือน (ผู้จัดการสาขาขึ้นไป)
+  'getEmployees', 'saveEmployee', 'saveSchedule', 'saveShiftPresets', 'getMonthClose', 'saveMonthClose']);
 
 // แคชเชียร์ขึ้นไป — หน้าหลังบ้านที่แคชเชียร์เข้าได้
-const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients']);
+const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',
+  // หลังบ้าน: ดูตารางงาน · นับสต๊อก/ขอเบิก · รับสินค้า · WASTE วัตถุดิบ
+  'getSchedule', 'getStockCountSheet', 'saveStockCountSheet', 'getRequisitions', 'receiveRequisition', 'cancelRequisition', 'saveIngredientWaste', 'getStockWaste']);
 
 // ของอันตราย — ต้องเป็นแอดมินสำนักงานใหญ่เสมอ แม้ร้านยังไม่ได้เปิด "บังคับล็อกอินทุกเครื่อง"
 // (API เปิดออกอินเทอร์เน็ตผ่าน Tunnel: เดิมเรียก ?action=clearSalesData ลอย ๆ ก็ลบยอดขายทั้งร้าน / ?action=getUsers ก็ได้รหัสพนักงานทุกคน)
@@ -166,6 +172,9 @@ async function noPinYet() {
     return res.recordset.length === 0;
   } catch { return false; }
 }
+
+// อ่านข้อมูลรายสาขาของหลังบ้าน — พนักงานสาขาเห็นเฉพาะสาขาตัวเองเสมอ (แม้ไม่ได้ส่ง ?branch= มา)
+const BRANCH_READS = new Set(['getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose']);
 
 const RANK = { staff: 1, cashier: 2, admin: 3 };
 const need = (action) => {
@@ -189,7 +198,7 @@ export async function authorize(action, token, data, params) {
     // สาขาใน token ที่ไม่มีในหน้าตั้งค่าสาขา (พิมพ์ผิด/สาขาถูกลบ) → ไม่บังคับ ให้ลงสาขาหลักแบบเดิม
     if (!hq && user.branch && user.branch !== ALL_BRANCHES && await isKnownBranch(user.branch)) {
       if (data && typeof data === 'object') data.branchId = user.branch;
-      if (params && typeof params === 'object' && ('branch' in params || action === 'getLive' || action === 'getMenuBranch' || action === 'getStock')) params.branch = user.branch;
+      if (params && typeof params === 'object' && ('branch' in params || action === 'getLive' || action === 'getMenuBranch' || action === 'getStock' || BRANCH_READS.has(action))) params.branch = user.branch;
     }
   }
 

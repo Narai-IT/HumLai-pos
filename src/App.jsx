@@ -37,6 +37,12 @@ const ManageBanner = lazy(() => import('./components/admin/ManageBanner'));
 const ManageStock = lazy(() => import('./components/admin/ManageStock'));
 const ManageBOM = lazy(() => import('./components/admin/ManageBOM'));
 const Reports = lazy(() => import('./components/admin/Reports'));
+const Employees = lazy(() => import('./components/admin/backoffice/Employees'));
+const WorkSchedule = lazy(() => import('./components/admin/backoffice/WorkSchedule'));
+const StockCount = lazy(() => import('./components/admin/backoffice/StockCount'));
+const MonthClose = lazy(() => import('./components/admin/backoffice/MonthClose'));
+const StockWaste = lazy(() => import('./components/admin/backoffice/StockWaste'));
+const ReceiveGoods = lazy(() => import('./components/admin/backoffice/ReceiveGoods'));
 const OutstandingBills = lazy(() => import('./components/OutstandingBills'));
 const LiquorStorage = lazy(() => import('./components/LiquorStorage'));
 const WasteRecord = lazy(() => import('./components/WasteRecord'));
@@ -1942,6 +1948,14 @@ function App() {
           <Route path="banner" element={isAdmin ? <ManageBanner categories={allCategories.length > 0 ? allCategories : categories} /> : <Navigate to="/admin" replace />} />
           <Route path="bom" element={isAdmin ? <ManageBOM /> : <Navigate to="/admin" replace />} />
           <Route path="stock" element={<ManageStock branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} />} />
+          {/* หลังบ้าน > พนักงาน / สต๊อก (components/admin/backoffice) */}
+          <Route path="employees" element={isAdmin ? <Employees branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />
+          <Route path="employees/new" element={isAdmin ? <Employees key="new" startNew branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />
+          <Route path="schedule" element={<WorkSchedule branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} userName={currentUser?.username || ''} />} />
+          <Route path="stock-count" element={<StockCount branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
+          <Route path="month-close" element={isAdmin ? <MonthClose branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
+          <Route path="stock-waste" element={<StockWaste branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
+          <Route path="receive" element={<ReceiveGoods branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
           <Route path="reports" element={(isAdmin || isCashier) ? <Reports allMenu={allMenu} isAdmin={isAdmin} branch={branch} users={users} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
         </Route>
 
