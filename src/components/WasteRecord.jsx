@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Trash2, RefreshCw, X, Save, ChevronLeft, Clock, Building2, ChefHat, ClipboardList } from 'lucide-react';
 import { API_URL } from '../utils/api';
 
-const WASTE_UNITS = ['จาน', 'แก้ว', 'ขวด', 'ชิ้น', 'ถ้วย', 'ที่', 'กรัม', 'กิโลกรัม', 'มล.', 'ลิตร', 'ถุง', 'แพ็ค', 'ฟอง', 'หม้อ', 'รายการ'];
+const WASTE_UNITS = ['จาน', 'แก้ว', 'ขวด', 'ชิ้น', 'ถ้วย', 'ที่', 'กรัม', 'กิโลกรัม', 'กก.', 'มล.', 'ลิตร', 'ถุง', 'แพ็ค', 'ฟอง', 'หม้อ', 'กระปุก', 'ตัว', 'แกลลอน', 'ถาด', 'กล่อง', 'รายการ'];
 
 // หน้าเดียวใช้ 3 แบบ: บันทึกการทิ้ง (waste) / การเตรียม (prep) / การนับสต็อก (count) — เลือกได้ทั้งเมนูและวัตถุดิบ
 const MODES = {
@@ -43,6 +43,20 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   // สาขา = ใช้สาขาของผู้ใช้ที่ล็อกอิน ถ้ามี ไม่งั้น fallback เป็นค่าล่าสุดที่จำไว้ของเครื่องนี้
   const [branch, setBranch] = useState(() => loginBranch || localStorage.getItem('waste_branch') || '');
   const [form, setForm] = useState({ itemType: 'menu', itemName: '', category: '', qty: '', unit: 'จาน', note: '' });
+  // หน้าเตรียม: รายการที่ตั้งในหลังบ้าน > รายการเตรียม (ยังไม่ได้ตั้ง = เลือกจากเมนู/วัตถุดิบแบบเดิม)
+  const [prepItems, setPrepItems] = useState([]);
+  useEffect(() => {
+    if (mode !== 'prep') return;
+    fetch(`${API_URL}?action=getPrepItems`).then(r => r.json())
+      .then(d => setPrepItems(d && d.success && Array.isArray(d.items) ? d.items : []))
+      .catch(() => setPrepItems([]));
+  }, [mode]);
+  const usePrepList = mode === 'prep' && prepItems.length > 0;
+  const prepGroups = useMemo(() => {
+    const m = new Map();
+    for (const it of prepItems) { const c = it.category || 'อื่น ๆ'; if (!m.has(c)) m.set(c, []); m.get(c).push(it); }
+    return [...m];
+  }, [prepItems]);
 
   const fetchRecords = useCallback(async () => {
     setLoading(true);
@@ -111,6 +125,10 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
 
   // หาชื่อหมวดของไอเทมที่เลือก เพื่อเก็บลงคอลัมน์ category
   const findCategoryName = (itemName, itemType = form.itemType) => {
+    if (itemType === 'prep') {
+      const it = prepItems.find(i => i.name === itemName);
+      return it ? (it.category || '') : '';
+    }
     if (itemType === 'ingredient') {
       const ing = (ingredients || []).find(i => i.name === itemName);
       return ing ? (ing.category || 'วัตถุดิบ') : 'วัตถุดิบ';
@@ -122,7 +140,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   };
 
   const openModal = () => {
-    setForm({ itemType: 'menu', itemName: '', category: '', qty: '', unit: 'จาน', note: '' });
+    setForm({ itemType: usePrepList ? 'prep' : 'menu', itemName: '', category: '', qty: '', unit: usePrepList ? '' : 'จาน', note: '' });
     setSaveMsg('');
     setModal(true);
     loadIngredients();
@@ -131,6 +149,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const handleSave = async () => {
     if (!branch.trim()) { setSaveMsg('กรุณากรอกชื่อสาขา'); return; }
     if (!form.itemName.trim() || !form.qty) { setSaveMsg('กรุณาเลือกไอเทมและกรอกจำนวน'); return; }
+    if (!form.unit) { setSaveMsg('กรุณาเลือกหน่วย'); return; }
 
     const timestamp = getThaiTimeISO();
     const category = findCategoryName(form.itemName);
@@ -265,7 +284,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                         </span>
                       </td>
                       <td style={{ padding: '0.7rem 1rem', fontWeight: 600, color: M.text }}>{r.itemName}</td>
-                      <td style={{ padding: '0.7rem 1rem', fontSize: '0.78rem', whiteSpace: 'nowrap', color: r.itemType === 'ingredient' ? '#fbbf24' : 'rgba(255,255,255,0.6)' }}>{r.itemType === 'ingredient' ? '🥬 วัตถุดิบ' : '🍽️ เมนู'}</td>
+                      <td style={{ padding: '0.7rem 1rem', fontSize: '0.78rem', whiteSpace: 'nowrap', color: r.itemType === 'ingredient' ? '#fbbf24' : 'rgba(255,255,255,0.6)' }}>{r.itemType === 'ingredient' ? '🥬 วัตถุดิบ' : r.itemType === 'prep' ? '🧑‍🍳 รายการเตรียม' : '🍽️ เมนู'}</td>
                       <td style={{ padding: '0.7rem 1rem', color: 'rgba(255,255,255,0.5)', fontSize: '0.8rem' }}>{r.category || '—'}</td>
                       <td style={{ padding: '0.7rem 1rem', fontWeight: 700, textAlign: 'center', color: M.color, whiteSpace: 'nowrap' }}>{r.qty} {r.unit || ''}</td>
                       <td style={{ padding: '0.7rem 1rem', color: 'rgba(255,255,255,0.5)', fontSize: '0.82rem' }}>{r.note || '—'}</td>
@@ -298,6 +317,28 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
 
               <div>
                 <label style={labelStyle}>{lang === 'th' ? `เลือกรายการที่${M.verb} *` : 'Select item *'}</label>
+                {usePrepList ? (
+                  <div style={{ maxHeight: '38vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    {prepGroups.map(([cat, list]) => (
+                      <div key={cat}>
+                        <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.75rem', fontWeight: 700, margin: '0.1rem 0 0.3rem' }}>{cat}</div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                          {list.map(it => {
+                            const on = form.itemName === it.name;
+                            return (
+                              <button key={it.id} type="button" onClick={() => setForm(f => ({ ...f, itemType: 'prep', itemName: it.name, category: it.category || '', unit: it.unit }))}
+                                style={{ padding: '0.45rem 0.7rem', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+                                  border: `1.5px solid ${on ? M.color : 'rgba(255,255,255,0.15)'}`, background: on ? `${M.soft}0.2)` : 'transparent', color: 'white' }}>
+                                <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{it.name}</div>
+                                <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.5)' }}>{it.unit}{it.batchSize ? ` · ${it.batchSize}` : ''}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (<>
                 <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem' }}>
                   {[['menu', '🍽️ เมนู'], ['ingredient', '🥬 วัตถุดิบ']].map(([key, label]) => {
                     const on = form.itemType === key;
@@ -350,6 +391,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                     {lang === 'th' ? 'ยังไม่มีวัตถุดิบ — เพิ่มได้ที่ หลังบ้าน > สต็อก (หรือ API ยังไม่ได้อัปเดต)' : 'No ingredients yet'}
                   </p>
                 )}
+                </>)}
               </div>
 
               <div>
@@ -357,7 +399,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                 <div style={{ display: 'flex', gap: '0.6rem' }}>
                   <input type="number" min="0" step="any" style={{ ...inputStyle, flex: 1 }} placeholder="0" value={form.qty} onChange={e => setForm(f => ({ ...f, qty: e.target.value }))} />
                   <select value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))} style={{ ...inputStyle, width: 110, flexShrink: 0, cursor: 'pointer' }}>
-                    {WASTE_UNITS.map(u => <option key={u} value={u} style={{ color: '#000' }}>{u}</option>)}
+                    {(form.unit && !WASTE_UNITS.includes(form.unit) ? [form.unit, ...WASTE_UNITS] : WASTE_UNITS).map(u => <option key={u} value={u} style={{ color: '#000' }}>{u}</option>)}
                   </select>
                 </div>
               </div>

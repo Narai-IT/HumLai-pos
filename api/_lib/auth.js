@@ -156,13 +156,14 @@ const HQ_ONLY = new Set([
 // แอดมิน (รวมผู้จัดการสาขา) — ตั้งค่าของสาขาตัวเอง
 const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyncMenu', 'cancelTaxInvoice', 'deleteTaxCustomer', 'savePrinters', 'saveMenuBranch', 'getMenuBranch', 'getBOM', 'nextId', 'getSalesReport', 'initSheets',
   // หลังบ้าน: พนักงาน/ตารางงาน/ปิดยอดสิ้นเดือน (ผู้จัดการสาขาขึ้นไป)
-  'getEmployees', 'saveEmployee', 'saveSchedule', 'saveShiftPresets', 'getMonthClose', 'saveMonthClose']);
+  'getEmployees', 'saveEmployee', 'saveSchedule', 'saveShiftPresets', 'getMonthClose', 'saveMonthClose',
+  'savePrepItem', 'addPrepItems', 'deletePrepItem', 'sortPrepItems']);
 
 // แคชเชียร์ขึ้นไป — หน้าหลังบ้านที่แคชเชียร์เข้าได้
 const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',
   // หลังบ้าน: ดูตารางงาน · นับสต๊อก/ขอเบิก · รับสินค้า · WASTE วัตถุดิบ
   'getSchedule', 'getStockCountSheet', 'saveStockCountSheet', 'getRequisitions', 'receiveRequisition', 'cancelRequisition', 'saveIngredientWaste', 'getStockWaste',
-  'getOrderSheet', 'saveOrderCount', 'getOrderHistory']);
+  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'getPrepReport']);
 
 // ของอันตราย — ต้องเป็นแอดมินสำนักงานใหญ่เสมอ แม้ร้านยังไม่ได้เปิด "บังคับล็อกอินทุกเครื่อง"
 // (API เปิดออกอินเทอร์เน็ตผ่าน Tunnel: เดิมเรียก ?action=clearSalesData ลอย ๆ ก็ลบยอดขายทั้งร้าน / ?action=getUsers ก็ได้รหัสพนักงานทุกคน)

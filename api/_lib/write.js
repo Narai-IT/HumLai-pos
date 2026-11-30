@@ -592,7 +592,7 @@ export async function saveLiquorRecord(data) {
 // itemType: 'menu' (เมนูที่ขาย) / 'ingredient' (วัตถุดิบในระบบสต็อก)
 async function saveKitchenLog(data, kind) {
   const ts = data.timestamp || thaiTimeISO();
-  const itemType = data.itemType === 'ingredient' ? 'ingredient' : 'menu';
+  const itemType = ['ingredient', 'prep'].includes(data.itemType) ? data.itemType : 'menu';   // prep = รายการเตรียมที่ตั้งในหลังบ้าน
   await insertRows('Waste', ['timestamp','branch','itemName','category','qty','unit','note','staff','TsLocal','kind','itemType'], [[
     ts, toText(data.branch), toText(data.itemName), toText(data.category),
     Number(data.qty) || 0, toText(data.unit), toText(data.note), toText(data.staff), toThaiClock(ts), kind, itemType
