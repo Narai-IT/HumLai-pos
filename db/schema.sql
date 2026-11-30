@@ -1039,3 +1039,8 @@ BEGIN
   INSERT INTO dbo.Settings ([key], [value]) VALUES ('prep_seeded', '1');
 END
 GO
+
+-- เวลาที่กดบันทึกจริง (UTC) — หน้าทิ้ง/เตรียม/นับเลือกวันที่ย้อนหลังได้ จึงต้องรู้ว่าบันทึกเมื่อไหร่ (แถวเก่า = NULL)
+IF COL_LENGTH('dbo.Waste', 'CreatedAt') IS NULL
+  ALTER TABLE dbo.Waste ADD CreatedAt DATETIME2(0) NULL CONSTRAINT DF_Waste_CreatedAt DEFAULT SYSUTCDATETIME();
+GO

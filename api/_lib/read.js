@@ -184,11 +184,13 @@ export async function handleGet(action, params) {
       const kind = ['prep', 'count'].includes(String(params.kind || '')) ? String(params.kind) : 'waste';
       const prep = kind !== 'waste';
       try {
-        const res = await query(
-          `SELECT ${WASTE_COLS_KIND} FROM (SELECT TOP (1000) RowId, ${WASTE_COLS_KIND} FROM dbo.Waste
+        // CreatedAt = เวลาที่กดบันทึกจริง (หน้าเว็บบอกว่ารายการไหนลงย้อนหลัง) · ยังไม่ได้รัน sql:init = ไม่มีคอลัมน์นี้
+        const sel = (extra) => query(
+          `SELECT RowId, ${WASTE_COLS_KIND}${extra} FROM (SELECT TOP (1000) RowId, ${WASTE_COLS_KIND}${extra} FROM dbo.Waste
              WHERE ISNULL(kind, 'waste') = @kind ORDER BY RowId DESC) t ORDER BY RowId ASC`,
           { kind });
-        return { success: true, records: res.recordset.map(mapWaste) };
+        const res = await sel(', CreatedAt').catch(() => sel(''));
+        return { success: true, records: res.recordset.map(r => ({ ...mapWaste(r), id: r.RowId, createdAt: r.CreatedAt instanceof Date ? r.CreatedAt.toISOString() : '' })) };
       } catch {
         // ยังไม่ได้รัน sql:init (ไม่มีคอลัมน์ kind) → ทุกแถวคือการทิ้ง
         return { success: true, records: prep ? [] : await lastRows('Waste', WASTE_COLS, mapWaste) };

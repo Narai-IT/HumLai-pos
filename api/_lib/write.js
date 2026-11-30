@@ -590,8 +590,14 @@ export async function saveLiquorRecord(data) {
 
 // บันทึกการทิ้ง / การเตรียม / การนับสต็อก — ตาราง Waste เดียวกัน แยกด้วยคอลัมน์ kind (waste/prep/count)
 // itemType: 'menu' (เมนูที่ขาย) / 'ingredient' (วัตถุดิบในระบบสต็อก)
+const BACKDATE_DAYS = 7;   // เลือกวันที่ย้อนหลังได้ไม่เกิน 7 วัน (หน้าทิ้ง/เตรียม/นับ)
 async function saveKitchenLog(data, kind) {
   const ts = data.timestamp || thaiTimeISO();
+  const at = new Date(ts).getTime();
+  if (data.timestamp && Number.isFinite(at)) {
+    if (at > Date.now() + 10 * 60e3) return { success: false, error: 'วันเวลาที่เลือกยังไม่ถึง' };
+    if (at < Date.now() - (BACKDATE_DAYS + 1) * 86400e3) return { success: false, error: `ลงย้อนหลังได้ไม่เกิน ${BACKDATE_DAYS} วัน` };
+  }
   const itemType = ['ingredient', 'prep'].includes(data.itemType) ? data.itemType : 'menu';   // prep = รายการเตรียมที่ตั้งในหลังบ้าน
   await insertRows('Waste', ['timestamp','branch','itemName','category','qty','unit','note','staff','TsLocal','kind','itemType'], [[
     ts, toText(data.branch), toText(data.itemName), toText(data.category),
