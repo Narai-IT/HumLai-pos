@@ -21,6 +21,7 @@ import { editBill } from './billEdit.js';
 import { logClientActivity, getActivityLog } from './activity.js';
 import { queueIssue, queueList, queueAction, queueBoard, queueStatus } from './queue.js';
 import { queueVoice } from './tts.js';
+import * as backoffice from './backoffice.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
 export const BUILD = '2026-11-10-print-queue';
@@ -111,6 +112,16 @@ const POST_ACTIONS = {
   uploadMenuImageHost:     admin.uploadMenuImageHost,
   uploadSlip:              admin.uploadSlip,
 
+  // หลังบ้าน > พนักงาน / สต๊อก (backoffice.js)
+  saveEmployee:            backoffice.saveEmployee,
+  saveSchedule:            backoffice.saveSchedule,
+  saveShiftPresets:        backoffice.saveShiftPresets,
+  saveStockCountSheet:     backoffice.saveStockCountSheet,
+  receiveRequisition:      backoffice.receiveRequisition,
+  cancelRequisition:       backoffice.cancelRequisition,
+  saveIngredientWaste:     backoffice.saveIngredientWaste,
+  saveMonthClose:          backoffice.saveMonthClose,
+
   deductStock,
   stockIn:                 recordStockIn,
   saveBOM:                 saveBOM,
@@ -181,6 +192,12 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getTaxCustomers':   return { success: true, customers: await listTaxCustomers() };
     case 'getStock':          return await getStockLevels(String(params.branch || '').trim());
     case 'getIngredients':    return await getIngredientsList();
+    case 'getEmployees':      return await backoffice.getEmployees(params);
+    case 'getSchedule':       return await backoffice.getSchedule(params);
+    case 'getStockCountSheet': return await backoffice.getStockCountSheet(params);
+    case 'getRequisitions':   return await backoffice.getRequisitions(params);
+    case 'getStockWaste':     return await backoffice.getStockWaste(params);
+    case 'getMonthClose':     return await backoffice.getMonthClose(params);
     // resetAllSheetData / clearSalesData ไม่รับทาง GET แล้ว — ลิงก์เดียว (หรือตัวพรีวิวลิงก์ใน LINE) ไม่ควรลบข้อมูลได้ · ใช้ POST + แอดมินสำนักงานใหญ่
     // ของเดิมมี initSheets ไว้สร้างชีทที่ขาด — ตอนนี้โครงตารางสร้างด้วย db/schema.sql
     case 'initSheets':        return { success: true, message: 'โครงสร้างตารางสร้างด้วย db/schema.sql (npm run sql:init)' };

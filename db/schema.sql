@@ -879,3 +879,125 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ActivityLog_Order' AND object_id = OBJECT_ID('dbo.ActivityLog'))
   CREATE INDEX IX_ActivityLog_Order ON dbo.ActivityLog (OrderNumber);
 GO
+
+-- ─────────────────────────────────────────
+-- พนักงานและตารางงาน (หลังบ้าน > พนักงาน · api/_lib/backoffice.js)
+-- Employees = รายชื่อพนักงานจริง (คนละอย่างกับ Users ที่เป็นบัญชีล็อกอิน POS · UserId ผูกถ้ามีบัญชี)
+-- WorkSchedule: 1 แถว = พนักงาน 1 คน 1 วัน · Kind: work / off / leave
+-- ─────────────────────────────────────────
+IF OBJECT_ID('dbo.Employees', 'U') IS NULL
+CREATE TABLE dbo.Employees (
+  Id         NVARCHAR(30)  NOT NULL PRIMARY KEY,   -- รหัสพนักงาน เช่น EMP0001
+  FullName   NVARCHAR(150) NOT NULL,
+  NickName   NVARCHAR(60)  NULL,
+  Position   NVARCHAR(100) NULL,
+  EmpType    NVARCHAR(20)  NULL,                   -- รายเดือน / รายวัน / Part-time
+  Wage       DECIMAL(12,2) NULL,                   -- เงินเดือน (รายเดือน) หรือค่าแรงต่อวัน/ชั่วโมง
+  Phone      NVARCHAR(40)  NULL,
+  BranchId   NVARCHAR(60)  NULL,
+  StartDate  DATE          NULL,
+  Status     NVARCHAR(20)  NOT NULL DEFAULT 'active', -- active / resigned
+  ResignDate DATE          NULL,
+  UserId     NVARCHAR(60)  NULL,
+  Note       NVARCHAR(500) NULL,
+  CreatedAt  DATETIME2(0)  NOT NULL DEFAULT SYSUTCDATETIME(),
+  UpdatedAt  DATETIME2(0)  NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Employees_Branch' AND object_id = OBJECT_ID('dbo.Employees'))
+  CREATE INDEX IX_Employees_Branch ON dbo.Employees (BranchId, Status);
+GO
+
+IF OBJECT_ID('dbo.WorkSchedule', 'U') IS NULL
+CREATE TABLE dbo.WorkSchedule (
+  EmpId      NVARCHAR(30)  NOT NULL,
+  WorkDate   DATE          NOT NULL,
+  BranchId   NVARCHAR(60)  NULL,
+  Kind       NVARCHAR(10)  NOT NULL,                -- work / off / leave
+  StartTime  VARCHAR(5)    NULL,                    -- 'HH:mm'
+  EndTime    VARCHAR(5)    NULL,
+  BreakMins  INT           NULL,
+  LeaveType  NVARCHAR(30)  NULL,                    -- ลาป่วย / ลากิจ / ลาพักร้อน / ขาดงาน
+  OtHours    DECIMAL(5,2)  NULL,
+  OtApproved BIT           NULL,
+  Note       NVARCHAR(200) NULL,
+  UpdatedBy  NVARCHAR(120) NULL,
+  UpdatedAt  DATETIME2(0)  NOT NULL DEFAULT SYSUTCDATETIME(),
+  CONSTRAINT PK_WorkSchedule PRIMARY KEY (EmpId, WorkDate)
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_WorkSchedule_Branch' AND object_id = OBJECT_ID('dbo.WorkSchedule'))
+  CREATE INDEX IX_WorkSchedule_Branch ON dbo.WorkSchedule (BranchId, WorkDate);
+GO
+
+-- ─────────────────────────────────────────
+-- นับสต๊อก / ใบเบิก / รับสินค้า / ปิดยอดสิ้นเดือน (หลังบ้าน > สต๊อก · api/_lib/backoffice.js)
+-- จำนวนทุกตัวเก็บเป็น "หน่วยใช้" แบบเดียวกับ StockIn/StockOut · หน้าเว็บแสดงเป็นหน่วยซื้อ (÷ unitsPerPurchase)
+-- WASTE วัตถุดิบ / ปรับยอดตอนปิดเดือน = แถวใน StockOut (orderNumber 'WASTE' / 'ADJ-YYYY-MM') คงเหลือจึงยังเป็น รับ − ตัด
+-- ─────────────────────────────────────────
+IF OBJECT_ID('dbo.StockCounts', 'U') IS NULL
+CREATE TABLE dbo.StockCounts (
+  RowId     INT IDENTITY(1,1) PRIMARY KEY,
+  BranchId  NVARCHAR(60)  NULL,
+  TsLocal   DATETIME2(0)  NOT NULL,
+  IngId     NVARCHAR(60)  NOT NULL,
+  IngName   NVARCHAR(300) NULL,
+  SystemQty DECIMAL(18,4) NULL,
+  CountQty  DECIMAL(18,4) NOT NULL,
+  Staff     NVARCHAR(120) NULL,
+  ReqId     INT           NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_StockCounts_Branch' AND object_id = OBJECT_ID('dbo.StockCounts'))
+  CREATE INDEX IX_StockCounts_Branch ON dbo.StockCounts (BranchId, IngId, TsLocal);
+GO
+
+IF OBJECT_ID('dbo.StockRequisitions', 'U') IS NULL
+CREATE TABLE dbo.StockRequisitions (
+  Id         INT IDENTITY(1,1) PRIMARY KEY,         -- เลขใบเบิก
+  BranchId   NVARCHAR(60)  NULL,
+  CreatedAt  DATETIME2(0)  NOT NULL,                -- เวลาไทย
+  CreatedBy  NVARCHAR(120) NULL,
+  UseUntil   DATE          NULL,
+  Status     NVARCHAR(20)  NOT NULL DEFAULT 'pending', -- pending / received / partial / cancelled
+  Note       NVARCHAR(500) NULL,
+  ReceivedAt DATETIME2(0)  NULL,
+  ReceivedBy NVARCHAR(120) NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_StockRequisitions_Branch' AND object_id = OBJECT_ID('dbo.StockRequisitions'))
+  CREATE INDEX IX_StockRequisitions_Branch ON dbo.StockRequisitions (BranchId, Status, Id);
+GO
+
+IF OBJECT_ID('dbo.StockRequisitionItems', 'U') IS NULL
+CREATE TABLE dbo.StockRequisitionItems (
+  RowId       INT IDENTITY(1,1) PRIMARY KEY,
+  ReqId       INT           NOT NULL,
+  IngId       NVARCHAR(60)  NOT NULL,
+  IngName     NVARCHAR(300) NULL,
+  RequestQty  DECIMAL(18,4) NOT NULL,               -- หน่วยใช้
+  ReceivedQty DECIMAL(18,4) NULL,
+  Note        NVARCHAR(200) NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_StockRequisitionItems_Req' AND object_id = OBJECT_ID('dbo.StockRequisitionItems'))
+  CREATE INDEX IX_StockRequisitionItems_Req ON dbo.StockRequisitionItems (ReqId);
+GO
+
+IF OBJECT_ID('dbo.StockMonthClose', 'U') IS NULL
+CREATE TABLE dbo.StockMonthClose (
+  RowId     INT IDENTITY(1,1) PRIMARY KEY,
+  BranchId  NVARCHAR(60)  NULL,
+  Month     CHAR(7)       NOT NULL,                 -- 'YYYY-MM'
+  IngId     NVARCHAR(60)  NOT NULL,
+  IngName   NVARCHAR(300) NULL,
+  SystemQty DECIMAL(18,4) NULL,                     -- คงเหลือในระบบก่อนปรับ
+  CountQty  DECIMAL(18,4) NOT NULL,                 -- นับได้จริง = ยอดยกไปเดือนถัดไป
+  UnitCost  DECIMAL(18,4) NULL,
+  ClosedBy  NVARCHAR(120) NULL,
+  ClosedAt  DATETIME2(0)  NOT NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_StockMonthClose' AND object_id = OBJECT_ID('dbo.StockMonthClose'))
+  CREATE UNIQUE INDEX UX_StockMonthClose ON dbo.StockMonthClose (BranchId, Month, IngId);
+GO

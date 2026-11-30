@@ -152,7 +152,7 @@ export default function ManageUsers() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '2rem' }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Users size={26} color="var(--accent-hover)" /> จัดการพนักงาน
+            <Users size={26} color="var(--accent-hover)" /> ผู้ใช้ระบบ POS
           </h1>
           <p style={{ margin: '0.3rem 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
             {users.length} คน &nbsp;•&nbsp; เพิ่ม ลบ และกำหนดสิทธิ์
