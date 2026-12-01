@@ -87,3 +87,19 @@
 .wr-recipe .r { text-align: right; }
 .wr-recipe .wr-need { font-weight: 800; color: #0c4a6e; }
 .wr-recipe tfoot td { font-weight: 800; background: #e0f2fe; border: none; }
+
+/* แผนเตรียมล่วงหน้า */
+.wr-btn.plan { background: #7c3aed; } .wr-btn.plan:hover { background: #6d28d9; }
+.wr-planpill { background: #ede9fe; color: #6d28d9; border-radius: 6px; font-size: 0.72rem; font-weight: 800; padding: 2px 8px; }
+.wr-item.plan { background: #faf5ff; border-color: #d8b4fe; } .wr-item.plan .wr-q { color: #7c3aed; }
+.wr-item.done { background: #f0fdf4; border-color: #86efac; } .wr-item.done .wr-q { color: #15803d; } .wr-item.done .wr-bar i { background: #22c55e; }
+.wr-bar { display: block; height: 7px; border-radius: 99px; background: #fde3cc; margin: 5px 0 3px; overflow: hidden; }
+.wr-bar i { display: block; height: 100%; background: #f97316; }
+.wr-done-btn { margin-top: 6px; border: none; border-radius: 9px; background: #16a34a; color: #fff; font: inherit; font-weight: 800; font-size: 0.82rem; padding: 6px 10px; cursor: pointer; }
+.wr-done-btn:hover { background: #15803d; } .wr-done-btn:disabled { opacity: 0.6; }
+.wr-mode { display: flex; gap: 8px; margin-top: 6px; }
+.wr-mode button { flex: 1; text-align: left; border: 2px solid #e2e8f0; border-radius: 12px; padding: 8px 10px; background: #fff; font: inherit; font-weight: 800; font-size: 0.86rem; cursor: pointer; color: #1f2937; }
+.wr-mode button small { display: block; font-weight: 600; color: #64748b; font-size: 0.72rem; }
+.wr-mode button.on { border-color: #f97316; background: #fff7ed; } .wr-mode button.on.plan { border-color: #7c3aed; background: #faf5ff; color: #6d28d9; }
+.wr-quick.plan button.on { background: #7c3aed; border-color: #7c3aed; }
+.wr-save.plan { background: #7c3aed; }

@@ -36,8 +36,15 @@ export default function PrepReport() {
       s.total += r.qty; s.times += 1; s.byDay[d] = (s.byDay[d] || 0) + r.qty;
       if (r.value !== null && r.value !== undefined) s.value = (s.value || 0) + r.value;
     }
+    // แผนที่ยังไม่มีการเตรียมเลยก็ต้องขึ้น (เตรียม 0 จากแผน)
+    for (const pl of (data && data.plans) || []) {
+      const k = pl.name + '|' + pl.unit;
+      if (!m.has(k)) m.set(k, { name: pl.name, unit: pl.unit, category: '', total: 0, times: 0, byDay: {}, value: null });
+      m.get(k).plan = pl.qty;
+    }
     return [...m.values()].sort((a, b) => (a.category || '').localeCompare(b.category || '', 'th') || a.name.localeCompare(b.name, 'th'));
-  }, [recs]);
+  }, [recs, data]);
+  const hasPlan = summary.some(s => s.plan);
   const hasValue = summary.some(s => s.value !== null);
   const totalValue = summary.reduce((a, s) => a + (s.value || 0), 0);
   const byStaff = useMemo(() => {
@@ -91,16 +98,19 @@ export default function PrepReport() {
           <div className="bo-table-wrap"><table className="bo-table">
             <thead><tr><th>รายการ</th><th>หมวด</th><th>หน่วย</th>
               {showDays && days.map(d => <th key={d} className="r">{DOW[new Date(d + 'T00:00:00Z').getUTCDay()]} {Number(d.slice(8))}</th>)}
-              <th className="r">รวม</th><th className="r">ครั้ง</th><th className="r">เฉลี่ย/วัน</th>{hasValue && <th className="r">มูลค่า</th>}</tr></thead>
+              <th className="r">รวม</th>{hasPlan && <><th className="r">แผน</th><th className="r">% ตามแผน</th></>}<th className="r">ครั้ง</th><th className="r">เฉลี่ย/วัน</th>{hasValue && <th className="r">มูลค่า</th>}</tr></thead>
             <tbody>{summary.map(s => (
               <tr key={s.name + s.unit}>
                 <td><b>{s.name}</b></td><td>{s.category || '-'}</td><td>{s.unit}</td>
                 {showDays && days.map(d => <td key={d} className="r" style={{ color: s.byDay[d] ? undefined : '#cbd5e1' }}>{s.byDay[d] ? fmt(s.byDay[d]) : '·'}</td>)}
-                <td className="r"><b>{fmt(s.total)}</b></td><td className="r">{s.times}</td><td className="r">{fmt(s.total / days.length)}</td>
+                <td className="r"><b>{fmt(s.total)}</b></td>
+                {hasPlan && <><td className="r">{s.plan ? fmt(s.plan) : '-'}</td>
+                  <td className="r" style={{ fontWeight: 800, color: !s.plan ? undefined : s.total >= s.plan ? '#15803d' : '#b45309' }}>{s.plan ? `${Math.round(s.total / s.plan * 100)}%` : '-'}</td></>}
+                <td className="r">{s.times}</td><td className="r">{fmt(s.total / days.length)}</td>
                 {hasValue && <td className="r">{s.value === null ? '-' : baht(s.value)}</td>}
               </tr>
             ))}</tbody>
-            {showDays && <tfoot><tr><td colSpan={3}>บันทึกต่อวัน (ครั้ง)</td>{days.map(d => <td key={d} className="r">{perDay[d] || 0}</td>)}<td className="r">{recs.length}</td><td></td><td></td>{hasValue && <td className="r">{baht(totalValue)}</td>}</tr></tfoot>}
+            {showDays && <tfoot><tr><td colSpan={3}>บันทึกต่อวัน (ครั้ง)</td>{days.map(d => <td key={d} className="r">{perDay[d] || 0}</td>)}<td className="r">{recs.length}</td>{hasPlan && <><td></td><td></td></>}<td></td><td></td>{hasValue && <td className="r">{baht(totalValue)}</td>}</tr></tfoot>}
           </table></div>
         )}
       </div>

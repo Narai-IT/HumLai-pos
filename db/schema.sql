@@ -1064,3 +1064,29 @@ GO
 IF COL_LENGTH('dbo.Waste', 'SourceCode') IS NULL
   ALTER TABLE dbo.Waste ADD SourceCode NVARCHAR(60) NULL;
 GO
+
+-- ─────────────────────────────────────────
+-- แผนเตรียมล่วงหน้า (หน้าบันทึกการเตรียม · api/_lib/prep.js)
+-- 1 แถว = สาขา × วัน × รายการ × หน่วย (วางซ้ำ = แก้แผนเดิม) · แผนไม่นับเป็นยอดเตรียม
+-- DoneAt = กด "เตรียมเสร็จแล้ว" (ระบบบันทึกส่วนที่ยังขาดเป็นการเตรียมให้)
+-- ─────────────────────────────────────────
+IF OBJECT_ID('dbo.PrepPlans', 'U') IS NULL
+CREATE TABLE dbo.PrepPlans (
+  Id         INT IDENTITY(1,1) PRIMARY KEY,
+  Branch     NVARCHAR(120) NOT NULL DEFAULT '',
+  PlanDate   DATE          NOT NULL,
+  ItemName   NVARCHAR(200) NOT NULL,
+  Unit       NVARCHAR(40)  NOT NULL,
+  Category   NVARCHAR(100) NULL,
+  SourceCode NVARCHAR(60)  NULL,
+  Qty        DECIMAL(18,3) NOT NULL,
+  Note       NVARCHAR(300) NULL,
+  CreatedBy  NVARCHAR(120) NULL,
+  UpdatedAt  DATETIME2(0)  NOT NULL DEFAULT SYSUTCDATETIME(),
+  DoneAt     DATETIME2(0)  NULL,
+  DoneBy     NVARCHAR(120) NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_PrepPlans' AND object_id = OBJECT_ID('dbo.PrepPlans'))
+  CREATE UNIQUE INDEX UX_PrepPlans ON dbo.PrepPlans (Branch, PlanDate, ItemName, Unit);
+GO

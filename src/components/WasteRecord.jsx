@@ -5,6 +5,7 @@ import './WasteRecord.css';
 
 const WASTE_UNITS = ['จาน', 'แก้ว', 'ขวด', 'ชิ้น', 'ถ้วย', 'ที่', 'กรัม', 'กิโลกรัม', 'กก.', 'มล.', 'ลิตร', 'ถุง', 'แพ็ค', 'ฟอง', 'หม้อ', 'กระปุก', 'ตัว', 'แกลลอน', 'ถาด', 'กล่อง', 'รายการ'];
 const BACKDATE_DAYS = 7;   // ลงย้อนหลังได้ไม่เกิน 7 วัน (เซิร์ฟเวอร์ตรวจซ้ำ)
+const PLAN_AHEAD_DAYS = 14; // วางแผนเตรียมล่วงหน้าได้ไม่เกิน 14 วัน
 
 // หน้าเดียวใช้ 3 แบบ: บันทึกการทิ้ง (waste) / การเตรียม (prep) / การนับสต็อก (count) — ธีมขาว-ส้มเหมือนกันทั้งหมด
 const MODES = {
@@ -56,6 +57,9 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
   const [day, setDay] = useState(thaiToday());   // วันที่กำลังดูด้านบน
+  const [plans, setPlans] = useState([]);         // แผนเตรียมของวันที่กำลังดู (หน้าเตรียมเท่านั้น)
+  const [planMode, setPlanMode] = useState(false); // หน้าต่าง = วางแผนล่วงหน้า (ไม่ใช่บันทึกที่เตรียมแล้ว)
+  const [completing, setCompleting] = useState('');
   // สาขา = ใช้สาขาของผู้ใช้ที่ล็อกอิน ถ้ามี ไม่งั้น fallback เป็นค่าล่าสุดที่จำไว้ของเครื่องนี้
   const [branch, setBranch] = useState(() => loginBranch || localStorage.getItem('waste_branch') || '');
   const [form, setForm] = useState({ itemType: 'menu', itemName: '', category: '', qty: '', unit: 'จาน', note: '', date: thaiToday(), time: '', sourceCode: '' });
@@ -80,6 +84,14 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
       .catch(() => setPrepItems([]));
   }, [mode]);
   const usePrepList = mode === 'prep' && prepItems.length > 0;
+  const loadPlans = useCallback(async () => {
+    if (mode !== 'prep') return;
+    try {
+      const d = await fetch(`${API_URL}?action=getPrepPlans&from=${day}&to=${day}&branch=${encodeURIComponent(branch.trim())}`).then(r => r.json());
+      setPlans(d && d.success && Array.isArray(d.plans) ? d.plans : []);
+    } catch { setPlans([]); }
+  }, [mode, day, branch]);
+  useEffect(() => { const t = setTimeout(loadPlans, 0); return () => clearTimeout(t); }, [loadPlans]);
   const selPrep = usePrepList ? prepItems.find(i => i.name === form.itemName) : null;
   const prepGroups = useMemo(() => {
     const m = new Map();
@@ -133,10 +145,13 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   };
 
   // เปิดหน้าต่างบันทึก — preset = รายการเตรียมที่แตะจากการ์ดด้านบน · วันที่ตั้งต้น = วันที่กำลังดู
-  const openModal = (preset = null) => {
+  const openModal = (preset = null, asPlan = false) => {
+    const planDate = day >= thaiToday() ? day : thaiToday();
+    const existing = asPlan && preset ? plans.find(pl => pl.name === preset.name && pl.unit === preset.unit && pl.date === planDate) : null;
+    setPlanMode(asPlan);
     setForm({
       itemType: usePrepList ? 'prep' : 'menu', itemName: preset ? preset.name : '', category: preset ? preset.category || '' : '',
-      qty: '', unit: preset ? preset.unit : (usePrepList ? '' : 'จาน'), note: '', date: day, time: '',
+      qty: existing ? String(existing.qty) : '', unit: preset ? preset.unit : (usePrepList ? '' : 'จาน'), note: '', date: asPlan ? planDate : (day > thaiToday() ? thaiToday() : day), time: '',
       sourceCode: preset && preset.sourceType === 'qcrd' ? preset.sourceId : ''
     });
     setSaveMsg('');
@@ -145,7 +160,39 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   };
 
   const minDay = addDays(thaiToday(), -BACKDATE_DAYS);
+  const maxPlanDay = addDays(thaiToday(), PLAN_AHEAD_DAYS);
+  const savePlan = async () => {
+    if (!form.itemName.trim() || form.qty === '') { setSaveMsg('กรุณาเลือกรายการและกรอกจำนวน (0 = ลบแผน)'); return; }
+    if (!form.unit) { setSaveMsg('กรุณาเลือกหน่วย'); return; }
+    if (!form.date || form.date < thaiToday() || form.date > maxPlanDay) { setSaveMsg(`วางแผนได้ตั้งแต่วันนี้ถึง ${thDay(maxPlanDay)}`); return; }
+    setSaving(true); setSaveMsg('');
+    try {
+      const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({
+        action: 'savePrepPlan', branch: branch.trim(), date: form.date, itemName: form.itemName.trim(), unit: form.unit,
+        category: findCategoryName(form.itemName), sourceCode: form.sourceCode || undefined, qty: Number(form.qty), note: form.note.trim(),
+        staff: currentUser?.username || 'ไม่ระบุ' }) });
+      const json = await res.json().catch(() => null);
+      if (!json || json.success !== true) { setSaveMsg(`❌ บันทึกแผนไม่สำเร็จ${json && json.error ? `: ${json.error}` : ''}`); setSaving(false); return; }
+      setSaveMsg(json.removed ? '✅ ลบแผนแล้ว' : '✅ บันทึกแผนแล้ว');
+      if (day === form.date) loadPlans(); else setDay(form.date);
+      setTimeout(() => { setModal(false); setSaveMsg(''); }, 800);
+    } catch { setSaveMsg('❌ บันทึกไม่สำเร็จ ตรวจสอบการเชื่อมต่อ'); }
+    setSaving(false);
+  };
+  // "เตรียมเสร็จแล้ว": ระบบบันทึกส่วนที่ยังขาดจากแผนเป็นการเตรียม แล้วปิดแผน
+  const completePlan = async (c) => {
+    const left = Math.max(0, c.plan.qty - c.total);
+    if (!window.confirm(left > 0 ? `${c.name}: บันทึกเตรียมเพิ่ม ${fmtQty(left)} ${c.unit} ให้ครบแผน ${fmtQty(c.plan.qty)} ${c.unit} แล้วปิดแผน?` : `ปิดแผน ${c.name} (เตรียมครบแล้ว)?`)) return;
+    setCompleting(c.plan.id);
+    try {
+      const json = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'completePrepPlan', id: c.plan.id, staff: currentUser?.username || 'ไม่ระบุ' }) }).then(r => r.json()).catch(() => null);
+      if (!json || json.success !== true) window.alert(`ปิดแผนไม่สำเร็จ${json && json.error ? `: ${json.error}` : ''}`);
+      await Promise.all([fetchRecords(), loadPlans()]);
+    } finally { setCompleting(''); }
+  };
+
   const handleSave = async () => {
+    if (planMode) return savePlan();
     if (!branch.trim()) { setSaveMsg('กรุณากรอกชื่อสาขา'); return; }
     if (!form.itemName.trim() || !form.qty) { setSaveMsg('กรุณาเลือกไอเทมและกรอกจำนวน'); return; }
     if (!form.unit) { setSaveMsg('กรุณาเลือกหน่วย'); return; }
@@ -206,10 +253,18 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
       if (!m.has(k)) m.set(k, { name: r.itemName, unit: r.unit, category: r.category || 'อื่น ๆ', total: 0, times: 0, last: null, item: null });
       const c = m.get(k); c.total += Number(r.qty) || 0; c.times += 1; c.last = r;
     }
+    for (const pl of plans) {
+      const k = key(pl.name, pl.unit);
+      if (!m.has(k)) m.set(k, { name: pl.name, unit: pl.unit, category: pl.category || 'อื่น ๆ', total: 0, times: 0, last: null, item: prepItems.find(i => i.name === pl.name) || null });
+      m.get(k).plan = pl;
+    }
     const groups = new Map();
     for (const c of m.values()) { if (!groups.has(c.category)) groups.set(c.category, []); groups.get(c.category).push(c); }
     return [...groups];
-  }, [dayRecords, prepItems, usePrepList]);
+  }, [dayRecords, prepItems, usePrepList, plans]);
+  const future = day > thaiToday();
+  const canComplete = !future && day >= addDays(thaiToday(), -BACKDATE_DAYS);
+  const planDone = (c) => !!(c.plan && (c.plan.doneAt || c.total >= c.plan.qty));
   const doneCount = cards.reduce((s, [, list]) => s + list.filter(c => c.times > 0).length, 0);
   const allCount = cards.reduce((s, [, list]) => s + list.length, 0);
   const isToday = day === thaiToday();
@@ -220,6 +275,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
         <button type="button" className="wr-back" onClick={onBack}><ChevronLeft size={20} /> {th ? 'กลับ' : 'Back'}</button>
         <h1 className="wr-title"><Icon size={24} /> {th ? M.title : M.titleEn}</h1>
         <button type="button" className="wr-btn ghost" onClick={fetchRecords} disabled={loading}><RefreshCw size={15} className={loading ? 'wr-spin' : ''} /> {th ? 'รีเฟรช' : 'Refresh'}</button>
+        {mode === 'prep' && <button type="button" className="wr-btn plan" onClick={() => openModal(null, true)}><CalendarDays size={17} /> วางแผนเตรียม</button>}
         <button type="button" className="wr-btn" onClick={() => openModal()}><Icon size={17} /> {th ? M.newBtn : 'New'}</button>
       </header>
 
@@ -229,7 +285,8 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
             <div className="wr-day">
               <button type="button" className="wr-nav" onClick={() => setDay(addDays(day, -1))} aria-label="วันก่อนหน้า"><ChevronLeft size={18} /></button>
               <CalendarDays size={18} /> {isToday ? 'วันนี้ · ' : ''}{thDay(day)}
-              <button type="button" className="wr-nav" onClick={() => setDay(addDays(day, 1))} disabled={isToday} aria-label="วันถัดไป"><ChevronRight size={18} /></button>
+              <button type="button" className="wr-nav" onClick={() => setDay(addDays(day, 1))} disabled={mode === 'prep' ? day >= maxPlanDay : isToday} aria-label="วันถัดไป"><ChevronRight size={18} /></button>
+              {future && <span className="wr-planpill">วันที่ยังไม่ถึง · แสดงแผน</span>}
               {!isToday && <button type="button" className="wr-btn ghost sm" onClick={() => setDay(thaiToday())}>กลับวันนี้</button>}
             </div>
             <div className="wr-branch">
@@ -238,7 +295,8 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                 onBlur={() => { if (branch.trim()) localStorage.setItem('waste_branch', branch.trim()); }} aria-label="สาขา" />
             </div>
             <span className="wr-count">
-              {usePrepList ? <>{M.verb}แล้ว <b>{doneCount}</b> / {allCount} รายการ</> : <><b>{doneCount}</b> รายการ</>} · {dayRecords.length} ครั้ง
+              {plans.length ? <>{future ? 'แผน' : 'ตามแผน'} <b>{future ? plans.length : cards.reduce((s, [, l]) => s + l.filter(planDone).length, 0)}</b>{future ? ' รายการ' : ` / ${plans.length} รายการ`}</>
+                : usePrepList ? <>{M.verb}แล้ว <b>{doneCount}</b> / {allCount} รายการ</> : <><b>{doneCount}</b> รายการ</>} · {dayRecords.length} ครั้ง
             </span>
           </div>
           {loading && !records.length ? <div className="wr-empty"><RefreshCw size={26} className="wr-spin" /><p>กำลังโหลด…</p></div>
@@ -247,14 +305,32 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                 <div key={cat}>
                   <div className="wr-cat">{cat}</div>
                   <div className="wr-grid">
-                    {list.map(c => (
-                      <button key={c.name + c.unit} type="button" className={`wr-item${c.times ? '' : ' none'}`}
-                        onClick={() => openModal(c.item || { name: c.name, unit: c.unit, category: c.category })}>
-                        <b>{c.name}</b>
-                        <span className="wr-q">{c.times ? fmtQty(c.total) : '—'} <small>{c.unit}</small></span>
-                        <span className="wr-m">{c.times ? `${c.times} ครั้ง · ล่าสุด ${c.last.time} ${c.last.staff || ''}` : `ยังไม่ได้${M.verb}`}</span>
-                      </button>
-                    ))}
+                    {list.map(c => {
+                      const preset = c.item || { name: c.name, unit: c.unit, category: c.category, sourceType: c.plan && c.plan.sourceCode ? 'qcrd' : '', sourceId: c.plan ? c.plan.sourceCode : '' };
+                      const done = planDone(c);
+                      const cls = c.plan ? (future ? ' plan' : done ? ' done' : '') : (c.times ? '' : ' none');
+                      const open = () => openModal(preset, future);
+                      return (
+                        <div key={c.name + c.unit} role="button" tabIndex={0} className={`wr-item${cls}`} onClick={open} onKeyDown={e => { if (e.key === 'Enter') open(); }}>
+                          <b>{c.name}</b>
+                          {c.plan ? (future
+                            ? <><span className="wr-q">แผน {fmtQty(c.plan.qty)} <small>{c.unit}</small></span><span className="wr-m">วางแผนโดย {c.plan.createdBy || '-'}{c.plan.note ? ` · ${c.plan.note}` : ''}</span></>
+                            : <>
+                              <span className="wr-q">{fmtQty(c.total)} / {fmtQty(c.plan.qty)} <small>{c.unit}</small></span>
+                              <span className="wr-bar"><i style={{ width: `${Math.min(100, c.plan.qty ? c.total / c.plan.qty * 100 : 0)}%` }} /></span>
+                              <span className="wr-m">{done ? `ครบตามแผน ✔${c.plan.doneAt ? ` · ${c.plan.doneBy}` : ''}` : `เหลืออีก ${fmtQty(c.plan.qty - c.total)} ${c.unit}`}{c.last ? ` · ล่าสุด ${c.last.time}` : ''}</span>
+                              {!done && canComplete && (
+                                <button type="button" className="wr-done-btn" disabled={completing === c.plan.id}
+                                  onClick={e => { e.stopPropagation(); completePlan(c); }}>✔ เตรียมเสร็จแล้ว</button>
+                              )}
+                            </>)
+                            : <>
+                              <span className="wr-q">{c.times ? fmtQty(c.total) : '—'} <small>{c.unit}</small></span>
+                              <span className="wr-m">{c.times ? `${c.times} ครั้ง · ล่าสุด ${c.last.time} ${c.last.staff || ''}${plans.length ? ' · นอกแผน' : ''}` : `ยังไม่ได้${M.verb}`}</span>
+                            </>}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
@@ -288,21 +364,31 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
         <div className="wr-back-drop" onClick={() => !saving && setModal(false)}>
           <div className="wr-modal" onClick={e => e.stopPropagation()} role="dialog" aria-label={`บันทึกการ${M.verb}`}>
             <div className="wr-modal-head">
-              <h2><Icon size={20} /> {th ? `บันทึกการ${M.verb}` : 'New record'}</h2>
+              <h2>{planMode ? <><CalendarDays size={20} /> วางแผนเตรียม</> : <><Icon size={20} /> {th ? `บันทึกการ${M.verb}` : 'New record'}</>}</h2>
               <button type="button" onClick={() => setModal(false)} aria-label="ปิด"><X size={22} /></button>
             </div>
 
-            <label className="wr-lbl">📅 {`วันที่${M.verb}`} *</label>
-            <div className="wr-quick">
-              {[['วันนี้', thaiToday()], ['เมื่อวาน', addDays(thaiToday(), -1)]].map(([l, d]) => (
+            {mode === 'prep' && (
+              <div className="wr-mode">
+                <button type="button" className={!planMode ? 'on' : ''} onClick={() => { setPlanMode(false); setForm(f => ({ ...f, date: f.date > thaiToday() ? thaiToday() : f.date })); }}>
+                  🧑‍🍳 บันทึกที่เตรียมแล้ว<small>วันนี้หรือย้อนหลัง {BACKDATE_DAYS} วัน</small></button>
+                <button type="button" className={planMode ? 'on plan' : ''} onClick={() => { setPlanMode(true); setForm(f => ({ ...f, date: f.date < thaiToday() ? thaiToday() : f.date })); }}>
+                  📅 แผนเตรียมล่วงหน้า<small>วันนี้ถึงล่วงหน้า {PLAN_AHEAD_DAYS} วัน</small></button>
+              </div>
+            )}
+            <label className="wr-lbl">📅 {planMode ? 'วันที่แพลน' : `วันที่${M.verb}`} *</label>
+            <div className={`wr-quick${planMode ? ' plan' : ''}`}>
+              {(planMode ? [['วันนี้', thaiToday()], ['พรุ่งนี้', addDays(thaiToday(), 1)], ['มะรืน', addDays(thaiToday(), 2)]]
+                : [['วันนี้', thaiToday()], ['เมื่อวาน', addDays(thaiToday(), -1)]]).map(([l, d]) => (
                 <button key={l} type="button" className={form.date === d ? 'on' : ''} onClick={() => setForm(f => ({ ...f, date: d }))}>{l}</button>
               ))}
             </div>
             <div className="wr-two">
-              <input type="date" className="wr-input" value={form.date} min={minDay} max={thaiToday()} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} aria-label="วันที่" />
-              <input type="time" className="wr-input wr-time" value={form.time} onChange={e => setForm(f => ({ ...f, time: e.target.value }))} aria-label="เวลา" />
+              <input type="date" className="wr-input" value={form.date} min={planMode ? thaiToday() : minDay} max={planMode ? maxPlanDay : thaiToday()} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} aria-label="วันที่" />
+              {!planMode && <input type="time" className="wr-input wr-time" value={form.time} onChange={e => setForm(f => ({ ...f, time: e.target.value }))} aria-label="เวลา" />}
             </div>
-            <p className="wr-hint">ลงย้อนหลังได้ไม่เกิน {BACKDATE_DAYS} วัน · ไม่ใส่เวลา = {form.date === thaiToday() ? 'เวลาปัจจุบัน' : '12:00'}</p>
+            <p className="wr-hint">{planMode ? `แผนไม่นับเป็นยอดเตรียมและไม่ตัดสต๊อก · วางรายการเดิมวันเดิมซ้ำ = แก้แผน · ใส่ 0 = ลบแผน`
+              : `ลงย้อนหลังได้ไม่เกิน ${BACKDATE_DAYS} วัน · ไม่ใส่เวลา = ${form.date === thaiToday() ? 'เวลาปัจจุบัน' : '12:00'}`}</p>
 
             <label className="wr-lbl">{th ? 'สาขา *' : 'Branch *'}</label>
             <input className="wr-input" value={branch} onChange={e => setBranch(e.target.value)} placeholder="ชื่อสาขา" />
@@ -385,8 +471,8 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
             <p className="wr-hint">พนักงาน: <b className="wr-staff">{currentUser?.username || 'ไม่ระบุ'}</b></p>
 
             {saveMsg && <div className={`wr-msg${saveMsg.startsWith('✅') ? ' ok' : ''}`}>{saveMsg}</div>}
-            <button type="button" className="wr-btn wr-save" onClick={handleSave} disabled={saving}>
-              <Save size={18} /> {saving ? 'กำลังบันทึก...' : `บันทึกการ${M.verb}`}
+            <button type="button" className={`wr-btn wr-save${planMode ? ' plan' : ''}`} onClick={handleSave} disabled={saving}>
+              <Save size={18} /> {saving ? 'กำลังบันทึก...' : planMode ? 'บันทึกแผน' : `บันทึกการ${M.verb}`}
             </button>
           </div>
         </div>

@@ -196,6 +196,83 @@ export async function getPrepReport(params = {}) {
       note: r.note || '', staff: r.staff || '', itemType: r.itemType || '', sourceCode: r.SourceCode || '',
       value: valueBy[r.RowId] ?? null
     })),
-    ingredients, officeLinked: !!office
+    ingredients, officeLinked: !!office,
+    // แผนเตรียมในช่วงเดียวกัน (เทียบแผนกับที่เตรียมจริงในรายงาน)
+    plans: await query(`SELECT ItemName, Unit, SUM(Qty) AS q FROM dbo.PrepPlans WHERE PlanDate BETWEEN @f AND @t ${branch ? 'AND Branch = @branch' : ''} GROUP BY ItemName, Unit`,
+      { f: new Date(`${from}T00:00:00Z`), t: new Date(`${to}T00:00:00Z`), branch })
+      .then(r => r.recordset.map(x => ({ name: x.ItemName, unit: x.Unit, qty: Number(x.q) || 0 }))).catch(() => [])
   };
+}
+
+// ── แผนเตรียมล่วงหน้า ──
+const PLAN_AHEAD_DAYS = 14;
+const thaiToday = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+const addDaysYmd = (ymd, n) => { const d = new Date(`${ymd}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const ymdOut = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : str(v).slice(0, 10));
+const shapePlan = (r) => ({
+  id: r.Id, branch: r.Branch || '', date: ymdOut(r.PlanDate), name: r.ItemName, unit: r.Unit, category: r.Category || '',
+  sourceCode: r.SourceCode || '', qty: Number(r.Qty) || 0, note: r.Note || '', createdBy: r.CreatedBy || '',
+  doneAt: r.DoneAt instanceof Date ? new Date(r.DoneAt.getTime() + 7 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') : '', doneBy: r.DoneBy || ''
+});
+
+// แผนของช่วงวัน (from..to) · branch ว่าง = ทุกสาขา
+export async function getPrepPlans(params = {}) {
+  const from = YMD.test(str(params.from)) ? str(params.from) : thaiToday();
+  const to = YMD.test(str(params.to)) ? str(params.to) : from;
+  const branch = str(params.branch);
+  try {
+    const res = await query(`SELECT * FROM dbo.PrepPlans WHERE PlanDate BETWEEN @from AND @to ${branch ? 'AND Branch = @branch' : ''} ORDER BY PlanDate, Id`,
+      { from: new Date(`${from}T00:00:00Z`), to: new Date(`${to}T00:00:00Z`), branch });
+    return { success: true, plans: res.recordset.map(shapePlan) };
+  } catch {
+    return { success: true, plans: [] };   // ยังไม่ได้รัน sql:init
+  }
+}
+
+// วาง/แก้แผน (สาขา × วัน × รายการ × หน่วย เดิม = ทับ) · qty 0 = ลบแผน
+export async function savePrepPlan(data) {
+  const date = str(data.date);
+  const today = thaiToday();
+  if (!YMD.test(date) || date < today || date > addDaysYmd(today, PLAN_AHEAD_DAYS)) return fail(`วางแผนได้ตั้งแต่วันนี้ถึงล่วงหน้า ${PLAN_AHEAD_DAYS} วัน`);
+  const name = str(data.itemName).slice(0, 200); const unit = str(data.unit).slice(0, 40);
+  if (!name || !unit) return fail('กรุณาเลือกรายการและหน่วย');
+  const qty = Math.round((Number(data.qty) || 0) * 1000) / 1000;
+  const p = { branch: str(data.branch).slice(0, 120), date: new Date(`${date}T00:00:00Z`), name, unit };
+  if (!(qty > 0)) {
+    await query(`DELETE FROM dbo.PrepPlans WHERE Branch = @branch AND PlanDate = @date AND ItemName = @name AND Unit = @unit`, p);
+    return { success: true, removed: true };
+  }
+  const v = { ...p, qty, category: str(data.category).slice(0, 100) || null, code: str(data.sourceCode).slice(0, 60) || null,
+    note: str(data.note).slice(0, 300) || null, by: str(data.staff).slice(0, 120) || null };
+  const upd = await query(`UPDATE dbo.PrepPlans SET Qty = @qty, Category = @category, SourceCode = @code, Note = @note, CreatedBy = @by, UpdatedAt = SYSUTCDATETIME(), DoneAt = NULL, DoneBy = NULL
+    WHERE Branch = @branch AND PlanDate = @date AND ItemName = @name AND Unit = @unit`, v);
+  if (!upd.rowsAffected[0]) await query(`INSERT INTO dbo.PrepPlans (Branch, PlanDate, ItemName, Unit, Category, SourceCode, Qty, Note, CreatedBy)
+    VALUES (@branch, @date, @name, @unit, @category, @code, @qty, @note, @by)`, v);
+  return { success: true };
+}
+
+// "เตรียมเสร็จแล้ว": บันทึกส่วนที่ยังขาดจากแผนเป็นการเตรียม แล้วปิดแผน (เฉพาะวันนี้หรือย้อนหลัง 7 วัน)
+export async function completePrepPlan(data) {
+  const id = Number(data.id) || 0;
+  const staff = str(data.staff).slice(0, 120) || 'ไม่ระบุ';
+  const plan = (await query(`SELECT * FROM dbo.PrepPlans WHERE Id = @id`, { id })).recordset[0];
+  if (!plan) return fail('ไม่พบแผนนี้');
+  const pl = shapePlan(plan);
+  const today = thaiToday();
+  if (pl.date > today) return fail('ยังไม่ถึงวันที่แพลน');
+  if (pl.date < addDaysYmd(today, -7)) return fail('ปิดแผนย้อนหลังได้ไม่เกิน 7 วัน');
+  if (pl.doneAt) return { success: true, already: true, added: 0 };
+  const done = await query(`SELECT ISNULL(SUM(qty), 0) AS q FROM dbo.Waste WHERE kind = 'prep' AND branch = @branch AND itemName = @name AND unit = @unit
+      AND TsLocal >= @from AND TsLocal < DATEADD(day, 1, @from)`, { branch: pl.branch, name: pl.name, unit: pl.unit, from: new Date(`${pl.date}T00:00:00Z`) });
+  const remaining = Math.round((pl.qty - Number(done.recordset[0].q || 0)) * 1000) / 1000;
+  const nowLocal = new Date(Date.now() + 7 * 3600e3).toISOString();
+  const ts = pl.date === today ? nowLocal.slice(0, 19) + '+07:00' : `${pl.date}T12:00:00+07:00`;
+  if (remaining > 0) {
+    const { savePrepRecord } = await import('./write.js');
+    const r = await savePrepRecord({ timestamp: ts, branch: pl.branch, itemName: pl.name, category: pl.category, qty: remaining, unit: pl.unit,
+      note: 'เตรียมเสร็จตามแผน', staff, itemType: 'prep', sourceCode: pl.sourceCode });
+    if (!r || r.success === false) return fail((r && r.error) || 'บันทึกการเตรียมไม่สำเร็จ');
+  }
+  await query(`UPDATE dbo.PrepPlans SET DoneAt = SYSUTCDATETIME(), DoneBy = @staff WHERE Id = @id`, { id, staff });
+  return { success: true, added: Math.max(0, remaining) };
 }
