@@ -160,3 +160,7 @@
   .wb-line .wb-del { grid-column: 3; grid-row: 1; }
   .wb-info { grid-column: 1 / -1; }
 }
+
+/* เมนูเพิ่มเติม > นับสต๊อก: ใช้หน้านับสต๊อกของหลังบ้าน */
+.ss-body { max-width: 1400px; }
+.ss-body .bo-page { max-width: none; }

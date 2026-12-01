@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, UtensilsCrossed, Tag, LogOut, Store, Layers, FileSpreadsheet, Globe, Users, Settings, Package,
+  LayoutDashboard, UtensilsCrossed, Tag, LogOut, Store, Layers, FileSpreadsheet, Globe, Users, Settings,
   FlaskConical, BarChart2, Building2, Images, Receipt, Crown, Printer, LayoutGrid, ListChecks, Menu, X, History,
   UserPlus, CalendarDays, ClipboardList, CalendarCheck, Trash2, PackageCheck, KeyRound, ChefHat, FileChartColumn } from 'lucide-react';
 import './Admin.css';
@@ -36,7 +36,6 @@ const NAV_GROUPS = [
     { to: '/admin/receive', icon: PackageCheck, th: 'รับสินค้า', en: 'Receive goods' },
     { to: '/admin/prep-items', icon: ChefHat, th: 'รายการเตรียม (Prep)', en: 'Prep items', admin: true },
     { to: '/admin/prep-report', icon: FileChartColumn, th: 'รายงานการเตรียม', en: 'Prep report' },
-    { to: '/admin/stock', icon: Package, th: 'สต็อกวัตถุดิบ', en: 'Stock levels' },
     { to: '/admin/bom', icon: FlaskConical, th: 'สูตรอาหาร (BOM)', en: 'Recipes (BOM)', admin: true }
   ] },
   { th: 'ตั้งค่า', en: 'Settings', items: [

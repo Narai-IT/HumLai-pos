@@ -157,7 +157,10 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
                   <td className="c">{i.requestUnit > 1 ? fmt(i.requestUnit) : '1'}</td>
                   <td className="c">{parEdit
                     ? <NumInput value={parDraft[i.code] ?? ''} placeholder="-" className="par" onChange={v => setParDraft(d => ({ ...d, [i.code]: v }))} aria-label={`ค่าเติมเต็ม ${i.name}`} />
-                    : i.par > 0 ? <span className="bo-par">{fmt(i.par)}</span> : <span className="bo-mut">-</span>}</td>
+                    : canEditPar
+                      // แตะช่องค่าเติมเต็มเพื่อเริ่มตั้งค่าได้เลย (ไม่ต้องหาปุ่มด้านบน)
+                      ? <button type="button" className="bo-par-cell" title="แตะเพื่อตั้งค่าเติมเต็ม" onClick={startParEdit}>{i.par > 0 ? <span className="bo-par">{fmt(i.par)}</span> : <span className="bo-mut">ตั้งค่า</span>}</button>
+                      : i.par > 0 ? <span className="bo-par">{fmt(i.par)}</span> : <span className="bo-mut">-</span>}</td>
                   <td className="r">{i.lastCount ? <>{fmt(i.lastCount.qty)}<span className="bo-mut">{ddmm(i.lastCount.at)} · {i.lastCount.staff}</span></> : '-'}</td>
                   <td className="c"><NumInput value={counts[i.code] ?? ''} placeholder="จำนวน" className={filled(i.code) ? 'filled' : ''}
                     onChange={v => setCounts(c => ({ ...c, [i.code]: v }))} aria-label={`คงเหลือ ${i.name}`} /></td>
