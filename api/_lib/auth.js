@@ -157,7 +157,7 @@ const HQ_ONLY = new Set([
 const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyncMenu', 'cancelTaxInvoice', 'deleteTaxCustomer', 'savePrinters', 'saveMenuBranch', 'getMenuBranch', 'getBOM', 'nextId', 'getSalesReport', 'initSheets',
   // หลังบ้าน: พนักงาน/ตารางงาน/ปิดยอดสิ้นเดือน (ผู้จัดการสาขาขึ้นไป)
   'getEmployees', 'saveEmployee', 'saveSchedule', 'saveShiftPresets', 'getMonthClose', 'saveMonthClose',
-  'savePrepItem', 'addPrepItems', 'deletePrepItem', 'sortPrepItems', 'saveOrderPar']);
+  'savePrepItem', 'addPrepItems', 'deletePrepItem', 'sortPrepItems', 'saveOrderPar', 'savePrepSource', 'getPrepOffice']);
 
 // แคชเชียร์ขึ้นไป — หน้าหลังบ้านที่แคชเชียร์เข้าได้
 const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',

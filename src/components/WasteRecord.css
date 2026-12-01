@@ -74,3 +74,16 @@
   .wr-count { margin-left: 0; }
   .wr-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
+
+/* สูตรจาก Office ในหน้าต่างบันทึกการเตรียม */
+.wr-yield { margin: 6px 0 0; font-weight: 800; color: #9a3412; font-size: 0.9rem; }
+.wr-recipe { margin-top: 10px; border: 1.5px solid #bae6fd; background: #f0f9ff; border-radius: 14px; padding: 10px 12px; }
+.wr-recipe-head { font-weight: 800; color: #075985; font-size: 0.9rem; display: flex; gap: 8px; margin-bottom: 4px; }
+.wr-recipe-head span { margin-left: auto; color: #0369a1; }
+.wr-recipe table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+.wr-recipe th { text-align: left; font-size: 0.74rem; color: #0369a1; padding: 5px 6px; border-bottom: 1px solid #bae6fd; }
+.wr-recipe td { padding: 5px 6px; border-bottom: 1px solid #e0f2fe; }
+.wr-recipe td small { display: block; color: #64748b; font-size: 0.68rem; }
+.wr-recipe .r { text-align: right; }
+.wr-recipe .wr-need { font-weight: 800; color: #0c4a6e; }
+.wr-recipe tfoot td { font-weight: 800; background: #e0f2fe; border: none; }

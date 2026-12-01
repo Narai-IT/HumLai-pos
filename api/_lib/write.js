@@ -599,10 +599,13 @@ async function saveKitchenLog(data, kind) {
     if (at < Date.now() - (BACKDATE_DAYS + 1) * 86400e3) return { success: false, error: `ลงย้อนหลังได้ไม่เกิน ${BACKDATE_DAYS} วัน` };
   }
   const itemType = ['ingredient', 'prep'].includes(data.itemType) ? data.itemType : 'menu';   // prep = รายการเตรียมที่ตั้งในหลังบ้าน
-  await insertRows('Waste', ['timestamp','branch','itemName','category','qty','unit','note','staff','TsLocal','kind','itemType'], [[
-    ts, toText(data.branch), toText(data.itemName), toText(data.category),
-    Number(data.qty) || 0, toText(data.unit), toText(data.note), toText(data.staff), toThaiClock(ts), kind, itemType
-  ]]);
+  const row = [ts, toText(data.branch), toText(data.itemName), toText(data.category),
+    Number(data.qty) || 0, toText(data.unit), toText(data.note), toText(data.staff), toThaiClock(ts), kind, itemType];
+  const cols = ['timestamp','branch','itemName','category','qty','unit','note','staff','TsLocal','kind','itemType'];
+  // SourceCode = รหัสเมนู Office ของรายการเตรียม (ใช้คิดวัตถุดิบตามสูตรในรายงาน) · ยังไม่ได้รัน sql:init = บันทึกแบบเดิม
+  const code = toText(data.sourceCode);
+  if (code) await insertRows('Waste', [...cols, 'SourceCode'], [[...row, code.slice(0, 60)]]).catch(() => insertRows('Waste', cols, [row]));
+  else await insertRows('Waste', cols, [row]);
   return { success: true };
 }
 

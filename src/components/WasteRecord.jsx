@@ -31,6 +31,10 @@ const TH_DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 const TH_MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 const thDay = (ymd) => { const d = new Date(ymd + 'T00:00:00Z'); return `${TH_DOW[d.getUTCDay()]} ${d.getUTCDate()} ${TH_MON[d.getUTCMonth()]} ${d.getUTCFullYear() + 543}`; };
 const fmtQty = (n) => Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+// ปริมาณในสูตร: กรัม/มล. เกิน 1,000 → กก./ลิตร
+const niceQty = (q, u) => (q >= 1000 && /^(กรัม|g)$/i.test(u) ? `${fmtQty(q / 1000)} กก.` : q >= 1000 && /^(มล\.?|ml)$/i.test(u) ? `${fmtQty(q / 1000)} ลิตร` : `${fmtQty(q)} ${u || ''}`);
+// "12 ลิตร" × 2 → "24 ลิตร"
+const yieldTimes = (text, n) => { const m = String(text).match(/^([\d.]+)\s*(.*)$/); return m ? `${fmtQty(Number(m[1]) * n)} ${m[2]}` : text; };
 
 // ตรวจว่าเป็น "หมวดโปรโมชั่น" หรือไม่ (จะถูกตัดออกจากตัวเลือกไอเทม)
 const isPromoCategory = (c) => {
@@ -54,7 +58,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const [day, setDay] = useState(thaiToday());   // วันที่กำลังดูด้านบน
   // สาขา = ใช้สาขาของผู้ใช้ที่ล็อกอิน ถ้ามี ไม่งั้น fallback เป็นค่าล่าสุดที่จำไว้ของเครื่องนี้
   const [branch, setBranch] = useState(() => loginBranch || localStorage.getItem('waste_branch') || '');
-  const [form, setForm] = useState({ itemType: 'menu', itemName: '', category: '', qty: '', unit: 'จาน', note: '', date: thaiToday(), time: '' });
+  const [form, setForm] = useState({ itemType: 'menu', itemName: '', category: '', qty: '', unit: 'จาน', note: '', date: thaiToday(), time: '', sourceCode: '' });
 
   const fetchRecords = useCallback(async () => {
     setLoading(true);
@@ -76,6 +80,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
       .catch(() => setPrepItems([]));
   }, [mode]);
   const usePrepList = mode === 'prep' && prepItems.length > 0;
+  const selPrep = usePrepList ? prepItems.find(i => i.name === form.itemName) : null;
   const prepGroups = useMemo(() => {
     const m = new Map();
     for (const it of prepItems) { const c = it.category || 'อื่น ๆ'; if (!m.has(c)) m.set(c, []); m.get(c).push(it); }
@@ -131,7 +136,8 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const openModal = (preset = null) => {
     setForm({
       itemType: usePrepList ? 'prep' : 'menu', itemName: preset ? preset.name : '', category: preset ? preset.category || '' : '',
-      qty: '', unit: preset ? preset.unit : (usePrepList ? '' : 'จาน'), note: '', date: day, time: ''
+      qty: '', unit: preset ? preset.unit : (usePrepList ? '' : 'จาน'), note: '', date: day, time: '',
+      sourceCode: preset && preset.sourceType === 'qcrd' ? preset.sourceId : ''
     });
     setSaveMsg('');
     setModal(true);
@@ -155,7 +161,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     setSaveMsg('');
     try {
       const body = {
-        action: M.action, itemType: form.itemType, timestamp, branch: branch.trim(), itemName: form.itemName.trim(), category,
+        action: M.action, itemType: form.itemType, timestamp, branch: branch.trim(), itemName: form.itemName.trim(), category, sourceCode: form.sourceCode || undefined,
         qty: Number(form.qty), unit: form.unit, note: form.note.trim(), staff: currentUser?.username || 'ไม่ระบุ'
       };
       const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
@@ -309,7 +315,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                     <div className="wr-chip-cat">{cat}</div>
                     {list.map(it => (
                       <button key={it.id} type="button" className={`wr-chip${form.itemName === it.name ? ' on' : ''}`}
-                        onClick={() => setForm(f => ({ ...f, itemType: 'prep', itemName: it.name, category: it.category || '', unit: it.unit }))}>
+                        onClick={() => setForm(f => ({ ...f, itemType: 'prep', itemName: it.name, category: it.category || '', unit: it.unit, sourceCode: it.sourceType === 'qcrd' ? it.sourceId : '' }))}>
                         {it.name}<small>{it.unit}{it.batchSize ? ` · ${it.batchSize}` : ''}</small>
                       </button>
                     ))}
@@ -348,6 +354,31 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                 {(form.unit && !WASTE_UNITS.includes(form.unit) ? [form.unit, ...WASTE_UNITS] : WASTE_UNITS).map(u => <option key={u} value={u}>{u}</option>)}
               </select>
             </div>
+
+            {selPrep && (selPrep.batchSize || selPrep.cost != null) && (
+              <p className="wr-yield">
+                {Number(form.qty) > 0 ? `${fmtQty(form.qty)} ${form.unit || selPrep.unit}` : `1 ${selPrep.unit}`}
+                {selPrep.batchSize ? ` = ผลผลิต ${yieldTimes(selPrep.batchSize, Number(form.qty) > 0 ? Number(form.qty) : 1)}` : ''}
+                {selPrep.cost != null ? ` · ต้นทุน ฿${fmtQty((Number(form.qty) > 0 ? Number(form.qty) : 1) * selPrep.cost)}` : ''}
+              </p>
+            )}
+            {selPrep && Array.isArray(selPrep.recipe) && selPrep.recipe.length > 0 && (
+              <div className="wr-recipe">
+                <div className="wr-recipe-head">📋 สูตร {selPrep.name}{selPrep.batchSize ? ` · 1 สูตร = ${selPrep.batchSize}` : ''}<span>×{fmtQty(Number(form.qty) > 0 ? Number(form.qty) : 1)}</span></div>
+                <table>
+                  <thead><tr><th>วัตถุดิบ</th><th className="r">ต่อ 1 สูตร</th><th className="r">ต้องใช้</th><th className="r">ต้นทุน</th></tr></thead>
+                  <tbody>{selPrep.recipe.map((l, i) => {
+                    const n = Number(form.qty) > 0 ? Number(form.qty) : 1;
+                    return (
+                      <tr key={i}><td>{l.name}<small>{l.code}</small></td><td className="r">{niceQty(l.qty, l.unit)}</td>
+                        <td className="r wr-need">{niceQty(l.qty * n, l.unit)}</td><td className="r">{l.cost != null ? `฿${fmtQty(l.cost * n)}` : '-'}</td></tr>
+                    );
+                  })}</tbody>
+                  {selPrep.cost != null && <tfoot><tr><td colSpan={3}>รวมต้นทุนวัตถุดิบ</td><td className="r">฿{fmtQty((Number(form.qty) > 0 ? Number(form.qty) : 1) * selPrep.cost)}</td></tr></tfoot>}
+                </table>
+                <p className="wr-hint">สูตรจาก Office › QC/RD · ต้องใช้ = ต่อ 1 สูตร × จำนวนที่เตรียม (1 {selPrep.unit} = 1 สูตร)</p>
+              </div>
+            )}
 
             <label className="wr-lbl">{th ? 'หมายเหตุ / สาเหตุ' : 'Note'}</label>
             <input className="wr-input" placeholder={M.notePh} value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} />

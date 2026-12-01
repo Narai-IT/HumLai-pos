@@ -2,7 +2,7 @@
 // ยอดที่เตรียมตามรายการ (แยกหน่วย) รายวันในช่วงที่เลือก · ใครเตรียมเท่าไร · รายการบันทึกทั้งหมด
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageHead, Notice } from './shared';
-import { apiGet, fmt, thaiToday, addDays, thDate } from './util';
+import { apiGet, fmt, baht, thaiToday, addDays, thDate } from './util';
 
 const DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 const daysOf = (from, to) => { const out = []; for (let d = from; d <= to && out.length < 62; d = addDays(d, 1)) out.push(d); return out; };
@@ -31,12 +31,15 @@ export default function PrepReport() {
     const m = new Map();
     for (const r of recs) {
       const k = r.name + '|' + r.unit;
-      if (!m.has(k)) m.set(k, { name: r.name, unit: r.unit, category: r.category, total: 0, times: 0, byDay: {} });
+      if (!m.has(k)) m.set(k, { name: r.name, unit: r.unit, category: r.category, total: 0, times: 0, byDay: {}, value: null });
       const s = m.get(k); const d = r.at.slice(0, 10);
       s.total += r.qty; s.times += 1; s.byDay[d] = (s.byDay[d] || 0) + r.qty;
+      if (r.value !== null && r.value !== undefined) s.value = (s.value || 0) + r.value;
     }
     return [...m.values()].sort((a, b) => (a.category || '').localeCompare(b.category || '', 'th') || a.name.localeCompare(b.name, 'th'));
   }, [recs]);
+  const hasValue = summary.some(s => s.value !== null);
+  const totalValue = summary.reduce((a, s) => a + (s.value || 0), 0);
   const byStaff = useMemo(() => {
     const m = new Map();
     for (const r of recs) m.set(r.staff || '-', (m.get(r.staff || '-') || 0) + 1);
@@ -88,18 +91,31 @@ export default function PrepReport() {
           <div className="bo-table-wrap"><table className="bo-table">
             <thead><tr><th>รายการ</th><th>หมวด</th><th>หน่วย</th>
               {showDays && days.map(d => <th key={d} className="r">{DOW[new Date(d + 'T00:00:00Z').getUTCDay()]} {Number(d.slice(8))}</th>)}
-              <th className="r">รวม</th><th className="r">ครั้ง</th><th className="r">เฉลี่ย/วัน</th></tr></thead>
+              <th className="r">รวม</th><th className="r">ครั้ง</th><th className="r">เฉลี่ย/วัน</th>{hasValue && <th className="r">มูลค่า</th>}</tr></thead>
             <tbody>{summary.map(s => (
               <tr key={s.name + s.unit}>
                 <td><b>{s.name}</b></td><td>{s.category || '-'}</td><td>{s.unit}</td>
                 {showDays && days.map(d => <td key={d} className="r" style={{ color: s.byDay[d] ? undefined : '#cbd5e1' }}>{s.byDay[d] ? fmt(s.byDay[d]) : '·'}</td>)}
                 <td className="r"><b>{fmt(s.total)}</b></td><td className="r">{s.times}</td><td className="r">{fmt(s.total / days.length)}</td>
+                {hasValue && <td className="r">{s.value === null ? '-' : baht(s.value)}</td>}
               </tr>
             ))}</tbody>
-            {showDays && <tfoot><tr><td colSpan={3}>บันทึกต่อวัน (ครั้ง)</td>{days.map(d => <td key={d} className="r">{perDay[d] || 0}</td>)}<td className="r">{recs.length}</td><td></td><td></td></tr></tfoot>}
+            {showDays && <tfoot><tr><td colSpan={3}>บันทึกต่อวัน (ครั้ง)</td>{days.map(d => <td key={d} className="r">{perDay[d] || 0}</td>)}<td className="r">{recs.length}</td><td></td><td></td>{hasValue && <td className="r">{baht(totalValue)}</td>}</tr></tfoot>}
           </table></div>
         )}
       </div>
+
+      {data && data.ingredients && data.ingredients.length > 0 && (
+        <div className="bo-card" style={{ padding: 6 }}>
+          <div className="bo-row" style={{ padding: '6px 8px' }}><b>วัตถุดิบที่ใช้เตรียม (ตามสูตร Office)</b><span className="bo-mut">จำนวนที่เตรียม × สูตร · รวมมูลค่า {baht(data.ingredients.reduce((a, x) => a + x.cost, 0))}</span></div>
+          <div className="bo-table-wrap"><table className="bo-table">
+            <thead><tr><th>รหัส</th><th>วัตถุดิบ</th><th>ใช้ในรายการ</th><th className="r">รวมที่ใช้</th><th className="r">มูลค่า</th></tr></thead>
+            <tbody>{data.ingredients.map(x => (
+              <tr key={x.code + x.unit}><td>{x.code}</td><td><b>{x.name}</b></td><td>{x.usedIn.join(' · ')}</td><td className="r"><b>{fmt(x.qty)} {x.unit}</b></td><td className="r">{baht(x.cost)}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
 
       <div className="bo-card" style={{ padding: 6 }}>
         <div className="bo-row" style={{ padding: '6px 8px' }}><b>รายการบันทึกทั้งหมด ({recs.length})</b></div>

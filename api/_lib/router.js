@@ -23,7 +23,7 @@ import { queueIssue, queueList, queueAction, queueBoard, queueStatus } from './q
 import { queueVoice } from './tts.js';
 import * as backoffice from './backoffice.js';
 import { getOrderSheet, saveOrderCount, getOrderHistory, saveOrderPar } from './orderLink.js';
-import { getPrepItems, savePrepItem, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport } from './prep.js';
+import { getPrepItems, savePrepItem, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
 export const BUILD = '2026-11-10-print-queue';
@@ -131,6 +131,7 @@ const POST_ACTIONS = {
   addPrepItems,
   deletePrepItem,
   sortPrepItems,
+  savePrepSource,
 
   deductStock,
   stockIn:                 recordStockIn,
@@ -212,6 +213,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getOrderHistory':   return await getOrderHistory(params);
     case 'getPrepItems':      return await getPrepItems(params);
     case 'getPrepReport':     return await getPrepReport(params);
+    case 'getPrepOffice':     return await getPrepOffice(params);
     // resetAllSheetData / clearSalesData ไม่รับทาง GET แล้ว — ลิงก์เดียว (หรือตัวพรีวิวลิงก์ใน LINE) ไม่ควรลบข้อมูลได้ · ใช้ POST + แอดมินสำนักงานใหญ่
     // ของเดิมมี initSheets ไว้สร้างชีทที่ขาด — ตอนนี้โครงตารางสร้างด้วย db/schema.sql
     case 'initSheets':        return { success: true, message: 'โครงสร้างตารางสร้างด้วย db/schema.sql (npm run sql:init)' };
