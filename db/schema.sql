@@ -1064,6 +1064,10 @@ GO
 IF COL_LENGTH('dbo.Waste', 'SourceCode') IS NULL
   ALTER TABLE dbo.Waste ADD SourceCode NVARCHAR(60) NULL;
 GO
+-- มูลค่าที่เสียของรายการทิ้ง (บาท) — คิดตอนบันทึก: เมนูขาย = ต้นทุนตามสูตร · เมนูเตรียม = ต้นทุนสูตร Office · วัตถุดิบ = ต้นทุน/หน่วย
+IF COL_LENGTH('dbo.Waste', 'Value') IS NULL
+  ALTER TABLE dbo.Waste ADD [Value] DECIMAL(18,2) NULL;
+GO
 
 -- ─────────────────────────────────────────
 -- แผนเตรียมล่วงหน้า (หน้าบันทึกการเตรียม · api/_lib/prep.js)

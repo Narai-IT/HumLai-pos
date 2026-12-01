@@ -227,7 +227,7 @@ export async function getStockCountSheet(params = {}) {
     const system = (num(r.qIn) - num(r.qOut)) / factor;
     const min = num(r.minStock) / factor;
     return {
-      id: String(r.id), name: r.name || '', category: r.category || '', unit: countUnit, factor,
+      id: String(r.id), name: r.name || '', category: r.category || '', unit: countUnit, useUnit: str(r.unit), factor,
       system: round(system, 2), min: round(min, 2), avgDaily: round(num(r.used) / AVG_DAYS / factor, 2),
       costPerCountUnit: round(num(r.costPerUnit) * factor, 4),
       lastCount: r.TsLocal ? { qty: round(num(r.CountQty) / factor, 2), at: tsOut(r.TsLocal), staff: r.Staff || '' } : null,
