@@ -23,6 +23,7 @@ import { queueIssue, queueList, queueAction, queueBoard, queueStatus } from './q
 import { queueVoice } from './tts.js';
 import * as backoffice from './backoffice.js';
 import { getOrderSheet, saveOrderCount, getOrderHistory, saveOrderPar } from './orderLink.js';
+import { getWasteOptions, saveWasteBatch } from './wasteBatch.js';
 import { getPrepItems, savePrepItem, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, completePrepPlan } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
@@ -86,6 +87,7 @@ const POST_ACTIONS = {
   savePaymentRecord:       write.savePaymentRecord,
   saveLiquorRecord:        write.saveLiquorRecord,
   saveWasteRecord:         write.saveWasteRecord,
+  saveWasteBatch,
   savePrepRecord:          write.savePrepRecord,
   saveStockCount:          write.saveStockCount,
 
@@ -215,6 +217,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getOrderSheet':     return await getOrderSheet(params);
     case 'getOrderHistory':   return await getOrderHistory(params);
     case 'getPrepItems':      return await getPrepItems(params);
+    case 'getWasteOptions':   return await getWasteOptions(params);
     case 'getPrepReport':     return await getPrepReport(params);
     case 'getPrepOffice':     return await getPrepOffice(params);
     case 'getPrepPlans':      return await getPrepPlans(params);

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Trash2, RefreshCw, X, Save, ChevronLeft, ChevronRight, Clock, Building2, ChefHat, ClipboardList, CalendarDays } from 'lucide-react';
 import { API_URL } from '../utils/api';
+import WasteBatchModal from './WasteBatchModal';
+import { WASTE_TYPES } from './wasteTypes';
 import './WasteRecord.css';
 
 const WASTE_UNITS = ['จาน', 'แก้ว', 'ขวด', 'ชิ้น', 'ถ้วย', 'ที่', 'กรัม', 'กิโลกรัม', 'กก.', 'มล.', 'ลิตร', 'ถุง', 'แพ็ค', 'ฟอง', 'หม้อ', 'กระปุก', 'ตัว', 'แกลลอน', 'ถาด', 'กล่อง', 'รายการ'];
@@ -250,8 +252,10 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     if (usePrepList) for (const it of prepItems) m.set(key(it.name, it.unit), { name: it.name, unit: it.unit, category: it.category || 'อื่น ๆ', total: 0, times: 0, last: null, item: it });
     for (const r of [...dayRecords].reverse()) {
       const k = key(r.itemName, r.unit);
-      if (!m.has(k)) m.set(k, { name: r.itemName, unit: r.unit, category: r.category || 'อื่น ๆ', total: 0, times: 0, last: null, item: null });
+      const cat = mode === 'waste' ? (WASTE_TYPES[r.itemType] || WASTE_TYPES.menu) : (r.category || 'อื่น ๆ');
+      if (!m.has(k)) m.set(k, { name: r.itemName, unit: r.unit, category: cat, total: 0, times: 0, last: null, item: null, value: null });
       const c = m.get(k); c.total += Number(r.qty) || 0; c.times += 1; c.last = r;
+      if (r.value !== null && r.value !== undefined) c.value = (c.value || 0) + Number(r.value);
     }
     for (const pl of plans) {
       const k = key(pl.name, pl.unit);
@@ -260,8 +264,10 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     }
     const groups = new Map();
     for (const c of m.values()) { if (!groups.has(c.category)) groups.set(c.category, []); groups.get(c.category).push(c); }
+    if (mode === 'waste') { const order = Object.values(WASTE_TYPES); return [...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])); }
     return [...groups];
-  }, [dayRecords, prepItems, usePrepList, plans]);
+  }, [dayRecords, prepItems, usePrepList, plans, mode]);
+  const dayValue = dayRecords.reduce((s, r) => s + (Number(r.value) || 0), 0);
   const future = day > thaiToday();
   const canComplete = !future && day >= addDays(thaiToday(), -BACKDATE_DAYS);
   const planDone = (c) => !!(c.plan && (c.plan.doneAt || c.total >= c.plan.qty));
@@ -297,6 +303,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
             <span className="wr-count">
               {plans.length ? <>{future ? 'แผน' : 'ตามแผน'} <b>{future ? plans.length : cards.reduce((s, [, l]) => s + l.filter(planDone).length, 0)}</b>{future ? ' รายการ' : ` / ${plans.length} รายการ`}</>
                 : usePrepList ? <>{M.verb}แล้ว <b>{doneCount}</b> / {allCount} รายการ</> : <><b>{doneCount}</b> รายการ</>} · {dayRecords.length} ครั้ง
+              {mode === 'waste' && dayValue > 0 && <> · มูลค่า <b>฿{fmtQty(dayValue)}</b></>}
             </span>
           </div>
           {loading && !records.length ? <div className="wr-empty"><RefreshCw size={26} className="wr-spin" /><p>กำลังโหลด…</p></div>
@@ -326,6 +333,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                             </>)
                             : <>
                               <span className="wr-q">{c.times ? fmtQty(c.total) : '—'} <small>{c.unit}</small></span>
+                              {c.value != null && <span className="wr-val">฿{fmtQty(c.value)}</span>}
                               <span className="wr-m">{c.times ? `${c.times} ครั้ง · ล่าสุด ${c.last.time} ${c.last.staff || ''}${plans.length ? ' · นอกแผน' : ''}` : `ยังไม่ได้${M.verb}`}</span>
                             </>}
                         </div>
@@ -342,7 +350,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
           {dayRecords.length === 0 ? <div className="wr-empty small">{`ยังไม่มีการ${M.verb}`}</div> : (
             <div className="wr-table-wrap">
               <table className="wr-table">
-                <thead><tr><th>เวลา</th><th>รายการ</th><th>จำนวน</th><th>หมายเหตุ</th><th>พนักงาน</th><th>สาขา</th></tr></thead>
+                <thead><tr><th>เวลา</th><th>รายการ</th><th>จำนวน</th>{mode === 'waste' && <th>มูลค่า</th>}<th>หมายเหตุ</th><th>พนักงาน</th><th>สาขา</th></tr></thead>
                 <tbody>{dayRecords.map((r, i) => {
                   const back = backdated(r);
                   return (
@@ -350,6 +358,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                       <td>{r.time}</td>
                       <td><b>{r.itemName}</b>{back && <span className="wr-tag">{back}</span>}</td>
                       <td><span className="wr-pill">{fmtQty(r.qty)} {r.unit}</span></td>
+                      {mode === 'waste' && <td>{r.value != null ? `฿${fmtQty(r.value)}` : '—'}</td>}
                       <td>{r.note || '—'}</td><td className="wr-staff">{r.staff || '—'}</td><td>{r.branch || '—'}</td>
                     </tr>
                   );
@@ -360,7 +369,11 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
         </section>
       </main>
 
-      {modal && (
+      {modal && mode === 'waste' && (
+        <WasteBatchModal menu={menu} categories={categories} branch={branch} setBranch={setBranch} currentUser={currentUser} defaultDate={day}
+          onClose={() => setModal(false)} onSaved={(d) => { setDay(d); fetchRecords(); }} />
+      )}
+      {modal && mode !== 'waste' && (
         <div className="wr-back-drop" onClick={() => !saving && setModal(false)}>
           <div className="wr-modal" onClick={e => e.stopPropagation()} role="dialog" aria-label={`บันทึกการ${M.verb}`}>
             <div className="wr-modal-head">
