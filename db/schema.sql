@@ -1059,3 +1059,8 @@ CREATE TABLE dbo.OrderPar (
   CONSTRAINT PK_OrderPar PRIMARY KEY (BranchId, ItemCode)
 );
 GO
+
+-- รหัสเมนู Office (QC/RD) ของรายการเตรียมที่บันทึก — รายงานการเตรียมคิดวัตถุดิบ/มูลค่าตามสูตรของเมนูนี้
+IF COL_LENGTH('dbo.Waste', 'SourceCode') IS NULL
+  ALTER TABLE dbo.Waste ADD SourceCode NVARCHAR(60) NULL;
+GO

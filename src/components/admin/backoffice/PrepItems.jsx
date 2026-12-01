@@ -95,7 +95,7 @@ function Picker({ kind, source, existing, onClose, onAdded }) {
   );
 }
 
-export default function PrepItems({ menu = [] }) {
+function CustomPrep({ menu = [], sourcePanel = null }) {
   const [items, setItems] = useState(null);
   const [msg, setMsg] = useState('');
   const [tab, setTab] = useState('all');
@@ -155,6 +155,7 @@ export default function PrepItems({ menu = [] }) {
         <button type="button" className="bo-btn" onClick={() => setEdit({ ...blank })}>✨ สร้างรายการใหม่</button>
       </PageHead>
       <Notice msg={msg} onClose={() => setMsg('')} />
+      {sourcePanel}
       <div className="bo-card bo-row">
         <input className="bo-input" value={q} onChange={e => setQ(e.target.value)} placeholder="🔍 ค้นหารายการ" />
         <span className="bo-tabs">
@@ -198,4 +199,150 @@ export default function PrepItems({ menu = [] }) {
       {picker && <Picker kind={picker.kind} source={picker.source} existing={new Set(all.map(i => i.name))} onClose={() => setPicker(null)} onAdded={done} />}
     </div>
   );
+}
+
+// ── แหล่งรายการ: ตั้งเอง / ดึงจาก Office (QC/RD › เมนู) ──
+const fmt2 = (n) => (n === null || n === undefined ? '-' : Number(n).toLocaleString('th-TH', { maximumFractionDigits: 2 }));
+const baht = (n) => (n === null || n === undefined ? '-' : '฿' + Number(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const nice = (q, u) => (q >= 1000 && /^(กรัม|g)$/i.test(u) ? `${fmt2(q / 1000)} กก.` : q >= 1000 && /^(มล\.?|ml)$/i.test(u) ? `${fmt2(q / 1000)} ลิตร` : `${fmt2(q)} ${u}`);
+// หน่วยที่พนักงานลงตั้งต้น: น้ำซุป/ข้าว = หม้อ · อื่น ๆ = ชุด (1 หน่วย = 1 สูตร · แก้ได้)
+const defaultUnit = (m) => (/ซุป|ข้าว|น้ำซุป/.test(m.name) || /ลิตร/.test(m.yieldUnit || '') ? 'หม้อ' : 'ชุด');
+const OFFICE_UNITS = ['สูตร', ...PREP_UNITS];
+
+function SourcePanel({ source, configured, onPick, busy }) {
+  return (
+    <div className="bo-card">
+      <div className="bo-row" style={{ alignItems: 'stretch' }}>
+        {[['custom', 'ตั้งเองในหน้านี้', 'สร้างเอง / เพิ่มจากเมนู POS / วัตถุดิบ'],
+          ['office', 'ดึงจาก Office › QC/RD › เมนู', configured ? 'ชื่อ ผลผลิต ต้นทุน และสูตร ตาม Office เสมอ (แก้ที่ Office ที่เดียว)' : 'ยังไม่ได้ตั้งค่าเชื่อม Office (QCRD_DB_USER/PASSWORD ใน .env)']].map(([k, t, d]) => (
+          <button key={k} type="button" disabled={busy || (k === 'office' && !configured)} onClick={() => onPick(k)}
+            style={{ flex: 1, textAlign: 'left', borderRadius: 12, padding: '10px 12px', cursor: 'pointer', font: 'inherit', background: source === k ? '#fff7ed' : '#fff', border: `2px solid ${source === k ? '#f97316' : '#e2e8f0'}`, opacity: k === 'office' && !configured ? 0.6 : 1 }}>
+            <b>{source === k ? '●' : '○'} {t}</b><span className="bo-mut" style={{ fontSize: '0.78rem' }}>{d}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RecipeModal({ menu, onClose }) {
+  return (
+    <div className="bo-modal-back" onClick={onClose}>
+      <div className="bo-modal" style={{ width: 'min(680px, 100%)' }} onClick={e => e.stopPropagation()} role="dialog" aria-label={`สูตร ${menu.name}`}>
+        <h3>📋 สูตร {menu.name} <span className="bo-mut" style={{ display: 'inline' }}>({menu.code}{menu.yield ? ` · 1 สูตร = ${menu.yield}` : ''})</span></h3>
+        {!menu.recipe.length ? <div className="bo-empty">เมนูนี้ยังไม่มีสูตรใน Office</div> : (
+          <table className="bo-table"><thead><tr><th>วัตถุดิบ</th><th className="r">ต่อ 1 สูตร</th><th className="r">ต้นทุน</th></tr></thead>
+            <tbody>{menu.recipe.map((l, i) => <tr key={i}><td>{l.name}<span className="bo-mut">{l.code}</span></td><td className="r">{nice(l.qty, l.unit)}</td><td className="r">{baht(l.cost)}</td></tr>)}</tbody>
+            <tfoot><tr><td colSpan={2}>ต้นทุนต่อสูตร</td><td className="r">{baht(menu.cost)}</td></tr></tfoot>
+          </table>
+        )}
+        <div className="bo-modal-actions"><button type="button" className="bo-btn ghost" onClick={onClose}>ปิด</button></div>
+      </div>
+    </div>
+  );
+}
+
+function OfficePrep({ data, reload, sourcePanel }) {
+  const [msg, setMsg] = useState('');
+  const [tab, setTab] = useState('all');
+  const [q, setQ] = useState('');
+  const [recipe, setRecipe] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const menus = data.menus;
+  const isPrepCode = (m) => /^HL/i.test(m.code);
+  const on = (m) => !!(m.item && m.item.isActive);
+  const shown = menus.filter(m => (tab === 'all' || (tab === 'on' ? on(m) : tab === 'hl' ? isPrepCode(m) : !isPrepCode(m)))
+    && (!q || (m.code + m.name).toLowerCase().includes(q.toLowerCase())));
+  const groupName = (data.groups.find(g => g.code === data.group) || {}).name || '';
+  const asItem = (m, extra = {}) => ({ name: m.name, unit: defaultUnit(m), category: groupName, batchSize: m.yield, sourceType: 'qcrd', sourceId: m.code, ...extra });
+
+  const run = async (fn, okText) => {
+    setBusy(true);
+    try { await fn(); if (okText) setMsg(okText); await reload(); } catch (e) { setMsg('❌ ' + e.message); }
+    setBusy(false);
+  };
+  const toggle = (m) => run(() => (m.item
+    ? apiPost('savePrepItem', { item: { ...m.item, isActive: !m.item.isActive } })
+    : apiPost('addPrepItems', { items: [asItem(m)] })));
+  const pickAllHL = () => run(async () => {
+    const add = menus.filter(m => isPrepCode(m) && m.active && !m.item);
+    const reopen = menus.filter(m => isPrepCode(m) && m.item && !m.item.isActive);
+    if (add.length) await apiPost('addPrepItems', { items: add.map(m => asItem(m)) });
+    for (const m of reopen) await apiPost('savePrepItem', { item: { ...m.item, isActive: true } });
+  }, '✅ เลือกสูตรเตรียม (รหัส HL) ทั้งหมดแล้ว');
+  const setField = (m, k, v) => run(() => apiPost('savePrepItem', { item: { ...m.item, [k]: v } }));
+  const pickGroup = (g) => run(() => apiPost('savePrepSource', { source: 'office', group: g }));
+
+  return (
+    <div className="bo-page">
+      <PageHead icon="🧑‍🍳" title="รายการเตรียม (Prep)" sub={`ดึงจาก Office › QC/RD › เมนู · เลือกแสดง ${menus.filter(on).length} รายการ`}>
+        <button type="button" className="bo-btn ghost" onClick={() => run(() => reload(true), '✅ ดึงข้อมูลจาก Office ใหม่แล้ว')} disabled={busy}>🔄 ดึงข้อมูลจาก Office ใหม่</button>
+        <button type="button" className="bo-btn" onClick={pickAllHL} disabled={busy}>✔ เลือกสูตรเตรียม (HL) ทั้งหมด</button>
+      </PageHead>
+      <Notice msg={msg} onClose={() => setMsg('')} />
+      {sourcePanel}
+      <div className="bo-card bo-row">
+        <span className="bo-label">หมวดเมนูใน Office</span>
+        <select className="bo-select" value={data.group} onChange={e => pickGroup(e.target.value)} disabled={busy}>
+          <option value="">— ทุกหมวด —</option>{data.groups.map(g => <option key={g.code} value={g.code}>{g.name}</option>)}
+        </select>
+        <input className="bo-input" value={q} onChange={e => setQ(e.target.value)} placeholder="🔍 ค้นหา" />
+        <span className="bo-tabs">
+          <button type="button" className={tab === 'all' ? 'on' : ''} onClick={() => setTab('all')}>ทั้งหมด {menus.length}</button>
+          <button type="button" className={tab === 'on' ? 'on' : ''} onClick={() => setTab('on')}>เลือกแล้ว {menus.filter(on).length}</button>
+          <button type="button" className={tab === 'hl' ? 'on' : ''} onClick={() => setTab('hl')}>สูตรเตรียม (HL) {menus.filter(isPrepCode).length}</button>
+          <button type="button" className={tab === 'other' ? 'on' : ''} onClick={() => setTab('other')}>อื่น ๆ {menus.filter(m => !isPrepCode(m)).length}</button>
+        </span>
+      </div>
+      <div className="bo-card" style={{ padding: 6 }}>
+        {!shown.length ? <div className="bo-empty">ไม่มีเมนูในหมวดนี้</div> : (
+          <div className="bo-table-wrap"><table className="bo-table">
+            <thead><tr><th style={{ width: 50 }}>แสดง</th><th>รหัส (Office)</th><th>ชื่อเมนู</th><th>ผลผลิต/สูตร</th><th className="r">ต้นทุน/สูตร</th><th>ลงเป็น (1 = 1 สูตร)</th><th>หมวดในหน้าเตรียม</th><th className="c">Office</th><th></th></tr></thead>
+            <tbody>{shown.map(m => (
+              <tr key={m.code} className={on(m) ? '' : 'dim'}>
+                <td className="c"><input type="checkbox" checked={on(m)} disabled={busy || (!m.active && !m.item)} onChange={() => toggle(m)} aria-label={`แสดง ${m.name}`} /></td>
+                <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{m.code}</td>
+                <td><b>{m.name}</b></td><td>{m.yield || '-'}</td><td className="r">{baht(m.cost)}</td>
+                <td>{m.item ? (
+                  <select className="bo-select" value={m.item.unit} disabled={busy} onChange={e => setField(m, 'unit', e.target.value)} aria-label={`หน่วย ${m.name}`}>
+                    {[...new Set([m.item.unit, ...OFFICE_UNITS])].map(u => <option key={u}>{u}</option>)}
+                  </select>) : <span className="bo-mut">{defaultUnit(m)}</span>}</td>
+                <td>{m.item ? <input className="bo-input" style={{ width: 150 }} defaultValue={m.item.category} disabled={busy}
+                  onBlur={e => { if (e.target.value !== m.item.category) setField(m, 'category', e.target.value); }} aria-label={`หมวด ${m.name}`} /> : '-'}</td>
+                <td className="c">{m.active ? <span className="bo-pill ok">ใช้งาน</span> : <span className="bo-pill gray">ปิด</span>}</td>
+                <td className="r"><button type="button" className="bo-btn ghost sm" onClick={() => setRecipe(m)}>📋 สูตร ({m.recipe.length})</button></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+      <div className="bo-note">ชื่อ ผลผลิต ต้นทุน และสูตรอ่านจาก Office ทุกครั้ง (จำไว้ 5 นาที · กด "ดึงข้อมูลใหม่" เพื่ออัปเดตทันที) · ที่นี่ตั้งแค่ เลือกแสดง · หน่วยที่พนักงานลง (1 หน่วย = 1 สูตร) · หมวด · เมนูที่ปิดใน Office จะไม่ขึ้นในหน้าเตรียม</div>
+      {recipe && <RecipeModal menu={recipe} onClose={() => setRecipe(null)} />}
+    </div>
+  );
+}
+
+export default function PrepItems({ menu = [] }) {
+  const [office, setOffice] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async (fresh = false) => {
+    try { setOffice(await apiGet('getPrepOffice', fresh ? { fresh: 1 } : {})); setErr(''); }
+    catch (e) { setErr(e.message); setOffice(o => o || { configured: true, source: 'office', groups: [], menus: [], group: '' }); }
+  }, []);
+  useEffect(() => { const t = setTimeout(() => load(), 0); return () => clearTimeout(t); }, [load]);
+  if (!office) return <div className="bo-page"><div className="bo-empty">กำลังโหลด…</div></div>;
+  const pick = async (source) => {
+    setBusy(true);
+    try { await apiPost('savePrepSource', { source }); await load(); } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  const source = office.configured ? office.source : 'custom';
+  const panel = (<>
+    <SourcePanel source={source} configured={!!office.configured} onPick={pick} busy={busy} />
+    {err && <div className="bo-notice bad">❌ {err}</div>}
+  </>);
+  return source === 'office'
+    ? <OfficePrep data={office} reload={load} sourcePanel={panel} />
+    : <CustomPrep menu={menu} sourcePanel={panel} />;
 }
