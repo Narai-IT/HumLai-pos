@@ -215,7 +215,17 @@ function App() {
   // สาขาที่หน้าจอนี้ทำงานอยู่ — หน้าลูกค้าสั่งเอง (QR โต๊ะ) ใช้ ?b= จากลิงก์ ส่วนหน้าร้านใช้สาขาของผู้ใช้ที่ล็อกอิน
   const isKioskPath = location.pathname.includes('/kiosk') || location.pathname.includes('/self-order');
   const kioskBranchParam = isKioskPath ? (new URLSearchParams(location.search).get('b') || '').trim() : '';
-  const activeBranch = kioskBranchParam || branch;
+  // POS Settings (service charge, VAT)
+  const [posSettings, setPosSettings] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('pos_settings') || '{}'); } catch { return {}; }
+  });
+  // QR/ลิงก์เก่าที่ใช้รหัสสาขาเดิม (เช่น ?b=admin) → สาขาจริง ตามที่ตั้งในหลังบ้าน > สาขา (settings.branchAliases)
+  const rawActiveBranch = kioskBranchParam || branch;
+  const activeBranch = React.useMemo(() => {
+    const map = posSettings && posSettings.branchAliases;
+    const hit = map && typeof map === 'object' ? map[String(rawActiveBranch).toLowerCase()] : '';
+    return hit ? String(hit) : rawActiveBranch;
+  }, [posSettings, rawActiveBranch]);
 
   // แจ้งเตือนเมื่อบันทึกบิล/การชำระเงินขึ้น Google Sheet ไม่สำเร็จ (เน็ตหลุด/แบ็กเอนด์ error)
   // — กันเคส payment หายเงียบ ๆ แบบช่วงบิล #233–#296 ที่ผ่านมา
@@ -374,10 +384,6 @@ function App() {
   const [allCategories, setAllCategories] = useState([]);
   const [allMenu, setAllMenu] = useState([...MENU_ITEMS]);
 
-  // POS Settings (service charge, VAT)
-  const [posSettings, setPosSettings] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('pos_settings') || '{}'); } catch { return {}; }
-  });
 
   React.useEffect(() => {
     const handler = () => {

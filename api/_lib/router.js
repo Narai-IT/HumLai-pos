@@ -14,7 +14,7 @@ import { memberOnlyProblem } from './memberOnly.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
 import { syncMenuToCrm, lookupMember, crmStatus, flushCrmQueue, memberWallet, reserveCoupon, releaseCoupon, redeemReward, cancelRedeem, sendMemberCode, checkMemberCode, joinLink, checkVoucher, releaseVoucher, verifyKioskMember } from './crm.js';
-import { branchForWrite } from './branch.js';
+import { branchForWrite, resolveBranchAlias, saveBranchAliases } from './branch.js';
 import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob } from './printQueue.js';
 import { getVoidableBills, voidBill } from './billVoid.js';
 import { editBill } from './billEdit.js';
@@ -101,6 +101,7 @@ const POST_ACTIONS = {
   login,
   saveUsers:               admin.saveUsers,
   saveBranches:            admin.saveBranches,
+  saveBranchAliases,
   saveBranchTables:        admin.saveBranchTables,
   saveMenuBranch:          admin.saveMenuBranch,
   saveMenuOrder:           admin.saveMenuOrder,
@@ -256,6 +257,8 @@ export async function route({ method, params = {}, body, ip = '' }) {
     params = { ...params };
     const token = params.token; delete params.token;
     const action = params.action || 'getAllData';
+    // QR/ลิงก์เก่าที่ใช้รหัสสาขาเดิม (เช่น ?b=admin) → สาขาจริงตามที่ตั้งในหลังบ้าน > สาขา
+    if (params.branch) params.branch = await resolveBranchAlias(params.branch);
     const auth = await authorize(action, token, null, params);
     if (!auth.ok) return auth.response;
     if (action === 'ping') return await ping();
@@ -270,6 +273,8 @@ export async function route({ method, params = {}, body, ip = '' }) {
     const data = parseBody(body);
     if (data === null) return { success: false, error: 'Invalid Content' };
     const action = data.action || 'insertOrder';
+    if (data.branchId) data.branchId = await resolveBranchAlias(data.branchId);
+    if (typeof data.branch === 'string' && data.branch) data.branch = await resolveBranchAlias(data.branch);
     const handler = POST_ACTIONS[action];
     if (!handler) return { success: false, error: 'Unknown action' };
     const token = data._token; delete data._token;

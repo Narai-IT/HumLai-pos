@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Save, X, Building2, Trash2, Users, AlertTriangle } from 'lucide-react';
 import { API_URL } from '../../utils/api';
+import BranchAliases from './BranchAliases';
 
 const inp = {
   width: '100%', padding: '0.65rem 0.85rem',
@@ -261,6 +262,8 @@ export default function ManageBranches() {
           })}
         </div>
       )}
+
+      <BranchAliases branches={branches} />
 
       {showAdd && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }} onClick={() => setShowAdd(false)}>

@@ -2,7 +2,7 @@
 // รูปแบบคำตอบของทุก action เหมือนของเดิมทุกตัวอักษร หน้าบ้านจึงใช้ต่อได้ทันที
 import { query } from './db.js';
 import { dayStart, dayEnd } from './time.js';
-import { requestedBranch, branchFilter, defaultBranchId } from './branch.js';
+import { requestedBranch, branchFilter, defaultBranchId, getBranchAliases } from './branch.js';
 import { getMenuBranchRows, applyBranchMenu } from './menuBranch.js';
 import {
   mapOrder, mapTableOrder, mapMenu, mapCategory, mapPromotion, mapUser, mapBranch, mapPrinter,
@@ -54,8 +54,13 @@ async function allRows(table, colList, mapper, orderBy = 'Seq') {
 
 export const getSettings = async () => {
   const res = await query(`SELECT [value] FROM dbo.Settings WHERE [key] = 'pos_settings'`);
-  if (!res.recordset.length) return null;
-  try { return JSON.parse(res.recordset[0].value); } catch { return null; }
+  let settings = null;
+  if (res.recordset.length) { try { settings = JSON.parse(res.recordset[0].value); } catch { settings = null; } }
+  // รหัสสาขาเดิมของ QR เก่า (Settings 'branch_aliases') — หน้าลูกค้าสั่งเองใช้แปลง ?b= ให้เป็นสาขาจริง
+  const aliases = await getBranchAliases().catch(() => ({}));
+  if (Object.keys(aliases).length) settings = { ...(settings || {}), branchAliases: aliases };
+  else if (settings && settings.branchAliases) { settings = { ...settings }; delete settings.branchAliases; }
+  return settings;
 };
 
 // รูปแบบใบเสร็จ (หลังบ้าน > ใบเสร็จ): โลโก้ ขนาดโลโก้ และรายละเอียดที่แสดงบนหัวใบ · ใช้ทุกสาขา
