@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Save, X, Building2, Trash2, Users, AlertTriangle } from 'lucide-react';
 import { API_URL } from '../../utils/api';
 import BranchAliases from './BranchAliases';
+import CrmKeys from './CrmKeys';
 
 const inp = {
   width: '100%', padding: '0.65rem 0.85rem',
@@ -263,6 +264,7 @@ export default function ManageBranches() {
         </div>
       )}
 
+      <CrmKeys />
       <BranchAliases branches={branches} />
 
       {showAdd && (

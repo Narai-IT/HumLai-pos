@@ -149,7 +149,7 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
-  'saveBranches', 'saveBranchAliases', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
+  'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
   'upsertMenu', 'deleteMenu', 'saveMenu', 'saveMenuOrder', 'upsertCategory', 'deleteCategory', 'saveCategories',
   'upsertPromotion', 'deletePromotion', 'savePromotions', 'saveDiscounts', 'uploadImage', 'uploadMenuImageHost',
   'saveBOM', 'upsertIngredient', 'deleteIngredient'
@@ -169,7 +169,9 @@ const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport',
 
 // ของอันตราย — ต้องเป็นแอดมินสำนักงานใหญ่เสมอ แม้ร้านยังไม่ได้เปิด "บังคับล็อกอินทุกเครื่อง"
 // (API เปิดออกอินเทอร์เน็ตผ่าน Tunnel: เดิมเรียก ?action=clearSalesData ลอย ๆ ก็ลบยอดขายทั้งร้าน / ?action=getUsers ก็ได้รหัสพนักงานทุกคน)
-const ALWAYS_HQ = new Set(['clearSalesData', 'resetAllSheetData', 'getUsers', 'saveUsers']);
+const ALWAYS_HQ = new Set(['clearSalesData', 'resetAllSheetData', 'getUsers', 'saveUsers',
+  // กุญแจ POS ของระบบสมาชิก — ใครได้ไปส่งบิลให้แต้มในนามสาขาได้
+  'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey']);
 // ติดตั้งใหม่ที่ยังไม่มีพนักงานคนไหนตั้งรหัส (หน้าล็อกอินมีปุ่มเข้าตั้งค่าครั้งแรก ไม่มี token) — ต้องเปิดหน้าพนักงานแล้วสร้างคนแรกได้
 const SETUP_OK = new Set(['getUsers', 'saveUsers']);
 async function noPinYet() {

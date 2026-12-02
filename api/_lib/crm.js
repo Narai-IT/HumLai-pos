@@ -6,6 +6,7 @@
 // ตั้งค่าใน .env:
 //   CRM_URL=https://crm.naraipizzeria.com
 //   CRM_KEYS={"XUM":"crm_xxx"}        กุญแจเครื่อง POS ของแต่ละสาขา (ออกจากเครื่อง CRM: scripts/manage.js pos-key <สาขา>)
+//                                     ทางใหม่: หลังบ้าน > สาขา > เชื่อมระบบสมาชิก (เก็บใน Settings 'crm_branch_keys' ใช้แทน .env ได้ ไม่ต้องรีสตาร์ท)
 //   CRM_ACCESS_CLIENT_ID / CRM_ACCESS_CLIENT_SECRET   Service Token ของ Cloudflare Access (ถ้า CRM อยู่หลัง Access)
 // ไม่ตั้ง CRM_URL = ปิดการเชื่อมทั้งหมด POS ทำงานเหมือนเดิมทุกอย่าง
 import crypto from 'node:crypto';
@@ -18,45 +19,79 @@ const MAX_ATTEMPTS = 200;            // ราว 2-3 วันเมื่อ�
 const MEMBER_ID = /^MB-\d{7}$/;
 
 const base = () => String(process.env.CRM_URL || '').trim().replace(/\/+$/, '');
-let keysCache = null;
+let envCache = null;
+function envKeys() {
+  if (envCache) return envCache;
+  try { envCache = JSON.parse(process.env.CRM_KEYS || '{}') || {}; } catch { envCache = {}; console.error('[crm] CRM_KEYS ไม่ใช่ JSON ที่ถูกต้อง'); }
+  return envCache;
+}
+// กุญแจที่วางจากหลังบ้าน (Settings 'crm_branch_keys' = { "HL04": { key, tail, savedAt, savedBy, testedAt, crmBranch, crmBranchName } })
+// ไม่เคยส่งตัวกุญแจกลับไปหน้าเว็บ · ทับกุญแจใน .env ของรหัสสาขาเดียวกัน
+const DB_KEYS = 'crm_branch_keys';
+let dbKeys = {};
+async function readDbKeys() {
+  try {
+    const r = await query(`SELECT [value] FROM dbo.Settings WHERE [key] = '${DB_KEYS}'`);
+    const raw = r.recordset.length ? JSON.parse(r.recordset[0].value || '{}') : {};
+    const out = {};
+    for (const [id, v] of Object.entries(raw || {})) if (id && v && typeof v.key === 'string' && v.key) out[id] = v;
+    return out;
+  } catch { return null; }
+}
+const refreshDbKeys = () => readDbKeys().then(m => { if (m) dbKeys = m; }).catch(() => {});
+async function writeDbKeys(map) {
+  const value = JSON.stringify(map);
+  const r = await query(`UPDATE dbo.Settings SET [value] = @value WHERE [key] = '${DB_KEYS}'`, { value });
+  if (!r.rowsAffected[0]) await query(`INSERT INTO dbo.Settings ([key], [value]) VALUES ('${DB_KEYS}', @value)`, { value });
+  dbKeys = map;
+}
+// รวมกุญแจ .env + หลังบ้าน (หลังบ้านชนะเมื่อรหัสสาขาเดียวกัน ไม่สนตัวพิมพ์เล็ก/ใหญ่)
 function keys() {
-  if (keysCache) return keysCache;
-  try { keysCache = JSON.parse(process.env.CRM_KEYS || '{}') || {}; } catch { keysCache = {}; console.error('[crm] CRM_KEYS ไม่ใช่ JSON ที่ถูกต้อง'); }
-  return keysCache;
+  const all = { ...envKeys() };
+  for (const [id, v] of Object.entries(dbKeys)) {
+    for (const k of Object.keys(all)) if (k !== '*' && k.toLowerCase() === id.toLowerCase()) delete all[k];
+    all[id] = v.key;
+  }
+  return all;
 }
 // รหัสสาขาเดิม → สาขาจริง (หลังบ้าน > สาขา > รหัสสาขาเดิม เช่น admin → UHC) — โหลดเก็บไว้ ใช้ตอนหากุญแจ
 let aliasMap = {};
 const refreshAliases = () => getBranchAliases().then(m => { aliasMap = m || {}; }).catch(() => {});
 refreshAliases();
-const aliasTimer = setInterval(refreshAliases, 60 * 1000);
+refreshDbKeys();
+const aliasTimer = setInterval(() => { refreshAliases(); refreshDbKeys(); }, 60 * 1000);
 if (aliasTimer.unref) aliasTimer.unref();
 
 // กุญแจของสาขา · มีสาขาเดียวใส่ "*" แทนรหัสสาขาได้
 // ไม่มีกุญแจของรหัสนี้ตรง ๆ → ลองตัวพิมพ์เล็ก/ใหญ่ไม่ตรงกัน → กุญแจของรหัสสาขาเดิมที่ชี้มาที่สาขานี้
 // (เปลี่ยนรหัสสาขา admin เป็น UHC แล้ว CRM_KEYS ใน .env ยังเป็น "admin" — ใช้กุญแจเดิมไปก่อนได้)
-const keyFor = (branchId) => {
+// คืน { key, source: 'db' | 'env' | 'alias' | 'star' | 'none', name } — name = รหัสใน .env ที่ใช้ (กรณี alias)
+function keySource(branchId) {
   const all = keys();
   const id = String(branchId || '');
-  if (all[id]) return all[id];
   const lower = id.toLowerCase();
-  const byName = (name) => { const hit = Object.keys(all).find(k => k !== '*' && k.toLowerCase() === name); return hit ? all[hit] : ''; };
+  const src = (name) => (Object.keys(dbKeys).some(k => k.toLowerCase() === name.toLowerCase()) ? 'db' : 'env');
+  if (id && all[id]) return { key: all[id], source: src(id), name: id };
+  const byName = (name) => Object.keys(all).find(k => k !== '*' && k.toLowerCase() === name);
   if (lower) {
     const same = byName(lower);
-    if (same) return same;
+    if (same) return { key: all[same], source: src(same), name: same };
     for (const [oldId, newId] of Object.entries(aliasMap)) {
       if (String(newId).toLowerCase() !== lower) continue;
       const old = byName(String(oldId).toLowerCase());
-      if (old) return old;
+      if (old) return { key: all[old], source: 'alias', name: old };
     }
   }
-  return all['*'] || '';
-};
+  if (all['*']) return { key: all['*'], source: 'star', name: '*' };
+  return { key: '', source: 'none', name: '' };
+}
+const keyFor = (branchId) => keySource(branchId).key;
 export const crmEnabled = (branchId) => !!base() && !!keyFor(branchId);
 
 // CRM ไม่ตอบเมื่อไม่นานนี้ → ไม่รอส่งตอนปิดบิล (ไม่ให้แคชเชียร์ต้องรอทุกบิลตอนเน็ตล่ม) ปล่อยให้คิวส่งซ้ำแทน
 let downUntil = 0;
-async function call(path, body, branchId, timeoutMs = TIMEOUT_MS) {
-  const headers = { 'content-type': 'application/json', 'x-api-key': keyFor(branchId) };
+async function call(path, body, branchId, timeoutMs = TIMEOUT_MS, keyOverride = '') {
+  const headers = { 'content-type': 'application/json', 'x-api-key': keyOverride || keyFor(branchId) };
   if (process.env.CRM_ACCESS_CLIENT_ID) {
     headers['CF-Access-Client-Id'] = process.env.CRM_ACCESS_CLIENT_ID;
     headers['CF-Access-Client-Secret'] = process.env.CRM_ACCESS_CLIENT_SECRET || '';
@@ -472,4 +507,83 @@ async function flushVoids(limit) {
     }
   }
   return n;
+}
+
+// ── หลังบ้าน > สาขา > เชื่อมระบบสมาชิก: วาง/ทดสอบ/ลบกุญแจ POS ของแต่ละสาขา (แอดมินสำนักงานใหญ่) ──
+const tail = (k) => (k ? String(k).slice(-4) : '');
+const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+async function userName(u) {
+  const id = u && (u.uid || u.id);
+  if (!id) return '';
+  try { const r = await query(`SELECT username FROM dbo.Users WHERE CAST(id AS NVARCHAR(60)) = @id`, { id: String(id) }); return (r.recordset[0] && r.recordset[0].username) || String(id); } catch { return String(id); }
+}
+const KEY_RE = /^crm_[A-Za-z0-9_-]{20,}$/;
+
+async function whoami(key) {
+  const r = await call('/api/pos/whoami', {}, '', 10000, key);
+  if (r.ok) return r;
+  if (r.status === 401) return { ...r, error: 'กุญแจไม่ถูกต้อง หรือถูกยกเลิกที่หลังบ้าน CRM แล้ว' };
+  if (r.status === 404) return { ...r, error: 'ระบบสมาชิกยังเป็นรุ่นเก่า (ไม่มีคำสั่งตรวจกุญแจ) — อัปเดตเครื่อง CRM ก่อน' };
+  return r;
+}
+
+export async function getCrmKeys() {
+  const fresh = await readDbKeys();
+  if (fresh) dbKeys = fresh;
+  const branches = (await query(`SELECT id, name FROM dbo.Branches ORDER BY id`)).recordset;
+  const list = branches.map((b) => {
+    const id = String(b.id).trim();
+    const k = keySource(id);
+    const d = k.source === 'db' ? dbKeys[k.name] || {} : {};
+    return { id, name: b.name || id, source: k.source, via: k.source === 'alias' ? k.name : '', tail: tail(k.key),
+      savedAt: d.savedAt || null, savedBy: d.savedBy || '', testedAt: d.testedAt || null, crmBranch: d.crmBranch || '', crmBranchName: d.crmBranchName || '' };
+  });
+  return { success: true, enabled: !!base(), url: base(), branches: list };
+}
+
+export async function saveCrmKey(data, user) {
+  const branchId = String(data?.branchId || '').trim();
+  const key = String(data?.key || '').trim().replace(/\s+/g, '');
+  if (!base()) return { success: false, error: 'ยังไม่ได้ตั้ง CRM_URL ใน .env ของเครื่อง API' };
+  const br = (await query(`SELECT id, name FROM dbo.Branches WHERE id = @id`, { id: branchId })).recordset[0];
+  if (!br) return { success: false, error: `ไม่พบสาขา "${branchId}"` };
+  if (!KEY_RE.test(key)) return { success: false, error: 'กุญแจไม่ถูกรูปแบบ (ต้องขึ้นต้นด้วย crm_ คัดลอกจากหลังบ้าน CRM ให้ครบ)' };
+  const r = await whoami(key);
+  if (!r.ok) return { success: false, error: r.error };
+  const d = r.data || {};
+  if (!sameId(d.branchId, br.id)) return { success: false, error: `กุญแจนี้เป็นของสาขา ${d.branchId}${d.branchName ? ' ' + d.branchName : ''} ไม่ใช่ ${br.id} — ไม่ได้บันทึก` };
+  const fresh = (await readDbKeys()) || { ...dbKeys };
+  for (const k of Object.keys(fresh)) if (sameId(k, br.id)) delete fresh[k];
+  const now = new Date().toISOString();
+  fresh[String(br.id).trim()] = { key, tail: tail(key), savedAt: now, savedBy: await userName(user), testedAt: now, crmBranch: d.branchId, crmBranchName: d.branchName || '' };
+  await writeDbKeys(fresh);
+  if (!menuSent.at) syncMenuToCrm().catch(() => {});
+  return { success: true, branchId: br.id, crmBranch: d.branchId, crmBranchName: d.branchName || '', tail: tail(key), active: d.active !== false, earnEnabled: d.earnEnabled !== false };
+}
+
+export async function testCrmKey(data) {
+  const branchId = String(data?.branchId || '').trim();
+  if (!base()) return { success: false, error: 'ยังไม่ได้ตั้ง CRM_URL ใน .env ของเครื่อง API' };
+  const k = keySource(branchId);
+  if (!k.key) return { success: false, error: 'สาขานี้ยังไม่มีกุญแจ' };
+  const r = await whoami(k.key);
+  if (!r.ok) return { success: false, source: k.source, error: r.error };
+  const d = r.data || {};
+  const match = sameId(d.branchId, branchId);
+  if (k.source === 'db') {
+    const fresh = (await readDbKeys()) || { ...dbKeys };
+    if (fresh[k.name]) { fresh[k.name] = { ...fresh[k.name], testedAt: new Date().toISOString(), crmBranch: d.branchId, crmBranchName: d.branchName || '' }; await writeDbKeys(fresh); }
+  }
+  return { success: true, source: k.source, match, crmBranch: d.branchId, crmBranchName: d.branchName || '', active: d.active !== false, earnEnabled: d.earnEnabled !== false };
+}
+
+export async function deleteCrmKey(data) {
+  const branchId = String(data?.branchId || '').trim();
+  const fresh = (await readDbKeys()) || { ...dbKeys };
+  const hit = Object.keys(fresh).find(k => sameId(k, branchId));
+  if (!hit) return { success: false, error: 'สาขานี้ไม่มีกุญแจที่วางจากหลังบ้าน' };
+  delete fresh[hit];
+  await writeDbKeys(fresh);
+  const after = keySource(branchId);
+  return { success: true, source: after.source };
 }
