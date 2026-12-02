@@ -238,6 +238,15 @@
 <section id="update">
   <h2>7. อัปเดตเวอร์ชันใหม่</h2>
   <p>หน้า <b>ตั้งค่าเครื่องพิมพ์</b> จะขึ้นแถบสีเหลือง <b>“มี Print Server เวอร์ชันใหม่”</b> เมื่อเครื่องในร้านยังใช้เวอร์ชันเก่า</p>
+  <h3>วิธีง่าย: ดับเบิลคลิก update-printer.bat (แนะนำ — เหมาะกับร้านหลายสาขา)</h3>
+  <ol class="steps">
+    <li>ในโฟลเดอร์ <code>C:\HumLai-Print-Server</code> ดับเบิลคลิก <code>update-printer.bat</code></li>
+    <li>ครั้งแรกจะถามที่อยู่เว็บ POS ของร้าน (เช่น <code>humlai.naraipizzeria.com</code>) — ถ้าขึ้นที่อยู่ที่ตั้งไว้แล้ว กด Enter ยืนยันได้เลย · ครั้งต่อไปไม่ถามอีก</li>
+    <li>รอจนขึ้น “Print Server ทำงานแล้ว” — ระบบดาวน์โหลดเวอร์ชันล่าสุด แตกไฟล์ทับ ลงส่วนประกอบ และรีสตาร์ตให้เอง</li>
+    <li>กลับไปหน้าตั้งค่าเครื่องพิมพ์ → กด <b>ตรวจสอบอีกครั้ง</b> → เลขเวอร์ชันต้องเป็นตัวใหม่</li>
+  </ol>
+  <p>โฟลเดอร์ที่ติดตั้งจาก zip รุ่นก่อน v1.12.0 ยังไม่มี <code>update-printer.bat</code> — อัปเดตด้วยวิธีด้านล่างหนึ่งครั้ง แล้วครั้งต่อไปใช้วิธีง่ายได้</p>
+  <h3>วิธีเดิม: ดาวน์โหลด zip เอง</h3>
   <ol class="steps">
     <li>กด <b>⬇️ ดาวน์โหลด Print Server</b> ได้ไฟล์ zip ใหม่</li>
     <li>คลิกขวา → <b>Extract All…</b> → เลือก <code>C:\</code> ที่เดิม → ถ้าถามว่าแทนที่ไฟล์ไหม กด <b>Replace the files in the destination</b></li>
@@ -276,6 +285,7 @@
     <tr><th>ไฟล์</th><th>ใช้ทำอะไร</th></tr>
     <tr><td><code>install-autostart.bat</code></td><td>ติดตั้งส่วนประกอบ + ตั้งให้เปิดเองทุกครั้งที่เปิดเครื่อง (ใช้ครั้งเดียว)</td></tr>
     <tr><td><code>start-printer.bat</code></td><td>เปิด Print Server แบบมีหน้าต่าง (ปิดหน้าต่าง = หยุดทำงาน)</td></tr>
+    <tr><td><code>update-printer.bat</code></td><td>อัปเดตเป็นเวอร์ชันล่าสุดจากเว็บ POS ของร้าน แล้วรีสตาร์ตให้เอง (ดับเบิลคลิกอย่างเดียว)</td></tr>
     <tr><td><code>restart-print-server.bat</code></td><td>ปิด-เปิด Print Server ใหม่ ใช้หลังอัปเดต</td></tr>
     <tr><td><code>check-printer.bat</code></td><td>ตรวจหาสาเหตุเมื่อ Print Server ไม่ทำงาน</td></tr>
     <tr><td><code>uninstall-autostart.bat</code></td><td>ยกเลิกการเปิดอัตโนมัติ</td></tr>

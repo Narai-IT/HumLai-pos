@@ -35,6 +35,9 @@ const FILES = [
   'restart-print-server.bat',
   'check-printer.bat',
   'print-server-daemon.vbs',
+  // อัปเดตแบบดับเบิลคลิก: ดาวน์โหลด zip ล่าสุดจากเว็บ POS แตกทับ แล้วรีสตาร์ต (ตัวใน repo ใช้ git — ใช้กับโฟลเดอร์ zip ไม่ได้)
+  ['scripts/print-server/update-printer.bat', 'update-printer.bat'],
+  ['scripts/print-server/update-printer.ps1', 'update-printer.ps1'],
   [GUIDE_SOURCE, 'README-GUIDE.html']
 ];
 // ส่วนประกอบที่ Print Server ใช้ — ดึงเวอร์ชันจาก package.json หลัก จะได้ตรงกันเสมอ
@@ -139,8 +142,9 @@ const readmeText = (version) => [
   '  4. เปิดหน้าเว็บ > หลังบ้าน > ตั้งค่าเครื่องพิมพ์ สถานะ Print Server ต้องเป็นสีเขียว',
   '',
   'อัปเดตเวอร์ชันใหม่',
-  '  ดาวน์โหลด zip ใหม่จากหน้าตั้งค่าเครื่องพิมพ์ แตกไฟล์ทับโฟลเดอร์เดิม',
-  '  แล้วดับเบิลคลิก restart-print-server.bat (ค่าที่ตั้งไว้ไม่หาย)',
+  '  ดับเบิลคลิก update-printer.bat — ดาวน์โหลดเวอร์ชันล่าสุดจากเว็บ POS แตกทับ แล้วรีสตาร์ตให้เอง (ค่าที่ตั้งไว้ไม่หาย)',
+  '  ครั้งแรกจะถามที่อยู่เว็บ POS ของร้าน (เช่น humlai.naraipizzeria.com) ครั้งต่อไปจำไว้แล้ว',
+  '  หรือดาวน์โหลด zip ใหม่จากหน้าตั้งค่าเครื่องพิมพ์ แตกไฟล์ทับ แล้วดับเบิลคลิก restart-print-server.bat',
   '',
   'มีปัญหา: ดับเบิลคลิก check-printer.bat'
 ].join('\r\n') + '\r\n';

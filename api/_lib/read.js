@@ -26,6 +26,7 @@ const BRANCH_COLS  = cols([...BRANCH_BASE, 'posId']);
 const BRANCH_TAX_COLS = cols([...BRANCH_BASE, 'posId', 'taxBranch', 'legalName']);
 // branchId = คอลัมน์ BranchId (SQL ไม่สนตัวพิมพ์เล็ก/ใหญ่ ส่วนชื่อคีย์ที่ได้ตามที่เขียนใน SELECT)
 const PRINTER_COLS = cols(['id','name','ip','type','printMode','branchId','categories']);
+const PRINTER_COLS_STYLE = cols(['id','name','ip','type','printMode','branchId','categories','printStyle']);
 const DISCOUNT_COLS= cols(['id','name','type','value','categories']);
 const LIQUOR_COLS  = cols(['timestamp','type','customerName','phone','productName','qty','note','staff','category','unit']);
 const WASTE_BASE   = ['timestamp','branch','itemName','category','qty','unit','note','staff'];
@@ -106,7 +107,8 @@ export async function buildStaticData(branchId = '') {
     allRows('Promotions', PROMO_COLS, mapPromotion),
     // ไม่ส่งรหัสพนักงานออกไป — ใครก็เรียก getStatic ได้ (หน้าลูกค้าสั่งเอง) รหัสเช็กที่เซิร์ฟเวอร์ตอนล็อกอิน
     allRows('Users', USER_COLS, mapUser).then(list => list.map(({ pin, ...u }) => ({ ...u, hasPin: String(pin ?? '') !== '' }))),
-    allRows('Printers', PRINTER_COLS, mapPrinter),
+    // ยังไม่ได้รัน sql:init (ไม่มีคอลัมน์ printStyle) = อ่านแบบเดิม
+    allRows('Printers', PRINTER_COLS_STYLE, mapPrinter).catch(() => allRows('Printers', PRINTER_COLS, mapPrinter)),
     allRows('Discounts', DISCOUNT_COLS, mapDiscount),
     getSettings(),
     getBranches(),

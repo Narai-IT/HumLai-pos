@@ -563,6 +563,10 @@ GO
 IF COL_LENGTH('dbo.Printers', 'categories') IS NULL
   ALTER TABLE dbo.Printers ADD categories NVARCHAR(MAX) NULL;
 GO
+-- ขนาดตัวอักษรรายการอาหารของแต่ละเครื่อง — JSON { fontSize: normal|large|xlarge, subLarge, bold }
+IF COL_LENGTH('dbo.Printers', 'printStyle') IS NULL
+  ALTER TABLE dbo.Printers ADD printStyle NVARCHAR(400) NULL;
+GO
 
 -- ─────────────────────────────────────────
 -- ลำดับการแสดงเมนู (หน้าจัดการเมนู > จัดลำดับ) — น้อยขึ้นก่อน, NULL (เมนูเพิ่มใหม่) ต่อท้ายตามลำดับที่สร้าง

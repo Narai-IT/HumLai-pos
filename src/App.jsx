@@ -997,8 +997,7 @@ function App() {
         grouped.forEach(g => parts.push(g.count > 1 ? `${g.name} ×${g.count}` : g.name));
       }
       if (item.promo && item.promo.id !== 'none' && item.promo.name) parts.push(item.promo.name);
-      // รายการที่แยกออกมาจากป๊อปอัพ — บอกครัวว่าสั่งพ่วงมากับจานไหน
-      if (item.fromPopupOf) parts.push('พ่วงกับ ' + item.fromPopupOf);
+      // รายการที่แยกออกมาจากป๊อปอัพ: ไม่พิมพ์ "พ่วงกับ ..." ลงใบครัว/บิล (ชื่อเมนูหลักซ้ำ ครัวเข้าใจว่าสั่งสองจาน)
       if (item.note && item.note.trim()) parts.push('📝 ' + item.note.trim());
 
       let unitPrice = Number(item.food.price) || 0;
