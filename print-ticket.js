@@ -8,6 +8,7 @@
 
 import pkg from 'node-thermal-printer';
 import { sendToPrinter } from './printer-net.js';
+import { renderKitchenTicket } from './print-image.js';
 
 const { printer: ThermalPrinter, types: PrinterTypes } = pkg;
 
@@ -105,13 +106,40 @@ const wrapText = (text, width = LINE) => {
 //   subLarge = ตัวเลือก/ท็อปปิ้งใหญ่ตามด้วย · bold = ตัวหนา
 const styleOf = (s) => {
   const o = s && typeof s === 'object' && !Array.isArray(s) ? s : {};
-  return { size: ['large', 'xlarge'].includes(o.fontSize) ? o.fontSize : 'normal', sub: o.subLarge !== false, bold: !!o.bold };
+  return { size: ['large', 'xlarge'].includes(o.fontSize) ? o.fontSize : 'normal', sub: o.subLarge !== false, bold: !!o.bold,
+    // kanit = ใบครัว/บาร์พิมพ์เป็นรูปด้วยฟอนต์คณิต (print-image.js) · ไม่ได้ส่งมา = ฟอนต์ในเครื่องพิมพ์แบบเดิม
+    font: o.font === 'kanit' ? 'kanit' : 'printer' };
 };
 const applySize = (printer, size) => {
   if (size === 'xlarge') printer.setTextQuadArea();
   else if (size === 'large') printer.setTextDoubleHeight();
   else printer.setTextNormal();
 };
+// รายการของใบครัวสำหรับพิมพ์เป็นรูป — ข้อมูลเดียวกับที่ใบแบบตัวอักษรพิมพ์
+const imageSub = (raw) => {
+  let t = String(raw ?? '').replace(/📝\s*/g, 'หมายเหตุ: ').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').trim();
+  if (!t) return '';
+  if (/^↳/.test(t)) t = '› ' + t.replace(/^↳\s*/, '');
+  else if (!/^[•›]/.test(t)) t = '› ' + t;
+  return t;
+};
+const kitchenImageRows = (items = []) => items.map(item => {
+  let name = item.isFlattened ? item.name : item.food?.name;
+  let qty = item.isFlattened ? 1 : (item.quantity || 1);
+  if (item.isFlattened) {
+    const m = String(name || '').match(/\(x(\d+)\)$/);
+    if (m) { qty = parseInt(m[1], 10); name = String(name).replace(/\s*\(x\d+\)$/, '').trim(); }
+  }
+  const subs = [];
+  if (item.isFlattened) (item.subItems || []).forEach(s => subs.push(imageSub(s)));
+  else {
+    if (item.spice && item.spice.name) subs.push(`› ความเผ็ด: ${item.spice.name}`);
+    [...(item.allPopups || []), ...(item.addOns || [])].forEach(p => subs.push(p.isNestedOption ? `    • ${p.name}` : `› ${p.name}`));
+    if (item.promo && item.promo.id !== 'none' && item.promo.name) subs.push(`› ${item.promo.name}`);
+  }
+  return { text: `${qty}x ${name || ''}`, subs: subs.filter(Boolean) };
+});
+
 // การจัดหน้าตามความกว้างกระดาษของงานพิมพ์นั้น (ส่งเป็นพารามิเตอร์ — งานพิมพ์หลายใบพร้อมกันคนละขนาดไม่ปนกัน)
 const layout = (cols = LINE) => ({
   cols,
@@ -405,6 +433,26 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       printDailyClose(printer, orderData.closeDay, L);
       printer.cut();
       return send('Daily close report');
+    }
+
+    // ใบครัว/บาร์ฟอนต์คณิต (พิมพ์เป็นรูป) — ใบยกเลิกรายการยังใช้แบบตัวอักษร (ตัวกลับสีให้เด่น)
+    // วาดไม่สำเร็จ (ยังไม่ได้ลง @napi-rs/canvas ฯลฯ) = พิมพ์แบบตัวอักษรเหมือนเดิม ใบครัวต้องออก
+    if (printerType === 'kitchen' && st.font === 'kanit' && !(orderData.cancel && typeof orderData.cancel === 'object')) {
+      const dining = diningOf(orderData);
+      const when = new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const info = [`Order No: ${orderData.orderNumber || '-'}`, `เวลา ${when} น.`];
+      const who = String(orderData.customerDetails?.name || '').trim();
+      if (who && !/^โต๊ะ/.test(who)) info.push(`ลูกค้า: ${who}`);
+      const png = await renderKitchenTicket({
+        dining, tableLine: tableLineOf(orderData, dining), info,
+        rows: kitchenImageRows(orderData.items || []), footer: '*** END OF TICKET ***'
+      }, st, paper === 58 ? 384 : 576);
+      if (png) {
+        printer.alignCenter();
+        await printer.printImageBuffer(png);
+        printer.cut();
+        return send(`Kitchen ticket (Kanit) ${orderData.orderNumber || ''}`.trim());
+      }
     }
 
     // ใบแจ้งยอด = ให้ลูกค้าตรวจก่อนจ่าย หน้าตาเหมือนใบเสร็จแต่ยังไม่ใช่ใบเสร็จ

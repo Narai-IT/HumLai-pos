@@ -236,7 +236,8 @@ export const saveMenuBranch = async (data) => {
 // (หน้าเว็บรุ่นเก่าไม่ส่ง branchId → ถือเป็นสาขาหลัก รวมแถวเก่าที่ยังไม่มีสาขา)
 const cleanPrintStyle = (s) => {
   const o = s && typeof s === 'object' ? s : {};
-  return { fontSize: ['large', 'xlarge'].includes(o.fontSize) ? o.fontSize : 'normal', subLarge: o.subLarge !== false, bold: !!o.bold };
+  return { fontSize: ['large', 'xlarge'].includes(o.fontSize) ? o.fontSize : 'normal', subLarge: o.subLarge !== false, bold: !!o.bold,
+    font: o.font === 'printer' ? 'printer' : 'kanit' };
 };
 export const savePrinters = async (data) => {
   const branchId = await branchForWrite(data);

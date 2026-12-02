@@ -29,6 +29,12 @@ const FILES = [
   'printer-net.js',
   'auto-print.js',
   'print-queue.js',
+  'print-image.js',
+  // ฟอนต์คณิตสำหรับใบครัว/บาร์แบบพิมพ์เป็นรูป (SIL Open Font License)
+  'fonts/Kanit-Regular.ttf',
+  'fonts/Kanit-Medium.ttf',
+  'fonts/Kanit-SemiBold.ttf',
+  'fonts/OFL-Kanit.txt',
   'start-printer.bat',
   'install-autostart.bat',
   'uninstall-autostart.bat',
@@ -42,6 +48,8 @@ const FILES = [
 ];
 // ส่วนประกอบที่ Print Server ใช้ — ดึงเวอร์ชันจาก package.json หลัก จะได้ตรงกันเสมอ
 const DEPENDENCIES = ['express', 'cors', 'node-thermal-printer'];
+// ลงไม่ได้ก็ยังใช้ Print Server ได้ (ใบครัวกลับไปใช้ฟอนต์ในเครื่องพิมพ์) — ตัววาดใบครัวเป็นรูป
+const OPTIONAL_DEPENDENCIES = ['@napi-rs/canvas'];
 
 const readServerVersion = () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
@@ -157,6 +165,11 @@ export const buildPrintServerPackage = ({ outDir = path.join(ROOT, 'public', 'do
     if (!v) throw new Error(`package.json ไม่มี ${name}`);
     return [name, v];
   }));
+  const optionalDependencies = Object.fromEntries(OPTIONAL_DEPENDENCIES.map(name => {
+    const v = (rootPkg.optionalDependencies && rootPkg.optionalDependencies[name]) || (rootPkg.dependencies && rootPkg.dependencies[name]);
+    if (!v) throw new Error(`package.json ไม่มี ${name}`);
+    return [name, v];
+  }));
   const serverPkg = {
     name: 'humlai-print-server',
     version,
@@ -164,7 +177,8 @@ export const buildPrintServerPackage = ({ outDir = path.join(ROOT, 'public', 'do
     type: 'module',
     description: 'HumLai POS Print Server — ส่งงานพิมพ์จากหน้าเว็บไปเครื่องพิมพ์ในวงแลน',
     scripts: { start: 'node server.js' },
-    dependencies
+    dependencies,
+    optionalDependencies
   };
 
   const entries = FILES.map(item => {

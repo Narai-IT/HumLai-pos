@@ -7,10 +7,10 @@ import { registerAutoPrint } from './auto-print.js';
 import { registerPrintQueue } from './print-queue.js';
 
 const SERVER_NAME = 'humlai-print-server';
-const SERVER_VERSION = '1.14.0';   // 1.14.0 = ชุดเสริมที่ของข้างในแยกเป็นรายการของตัวเอง (เช่น SET A) ไม่พิมพ์บรรทัดชุดที่ครัว
+const SERVER_VERSION = '1.15.0';   // 1.15.0 = ใบครัว/บาร์ฟอนต์คณิต (พิมพ์เป็นรูป)
 // ความสามารถที่ Print Server ตัวนี้มี — หน้าเว็บใช้เช็คว่าเครื่องนี้รันโค้ดเวอร์ชันใหม่พอไหม
 // (เครื่องที่ยังรันตัวเก่าจะไม่มี features กลับมา หน้าเว็บจะได้บอกให้อัปเดตแทนที่จะฟ้อง 404 เฉย ๆ)
-const SERVER_FEATURES = ['autoPrint', 'privateNetwork', 'taxInvoice', 'printerStatus', 'printSteps', 'printQueue', 'payQr', 'paperWidth', 'printStyle', 'optionRouting'];
+const SERVER_FEATURES = ['autoPrint', 'privateNetwork', 'taxInvoice', 'printerStatus', 'printSteps', 'printQueue', 'payQr', 'paperWidth', 'printStyle', 'optionRouting', 'kanitTicket'];
 const DEFAULT_PRINTER_PORT = 9100;
 
 const app = express();
