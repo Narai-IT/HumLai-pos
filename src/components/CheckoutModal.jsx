@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import QRCode from 'qrcode';
-import { X, CheckCircle, ArrowLeft, CreditCard, Ticket, Smartphone, Tag, ChevronRight, Split, Clock, Printer, UserRound, QrCode } from 'lucide-react';
+import { X, CheckCircle, ArrowLeft, CreditCard, Ticket, Smartphone, Tag, ChevronRight, Split, Clock, Printer, UserRound, QrCode, Banknote } from 'lucide-react';
 import { crmEnabled, lookupMember, maskPhone, crmCall, newCouponRef } from '../utils/crm';
 import QrScanner from './QrScanner';
 import { isQrCode, scannerChar, useScannerWedge } from '../utils/qrScan';
@@ -35,7 +35,9 @@ const CheckoutModal = ({
   // สมาชิกที่สแกนไว้แล้วที่หน้าขาย + รหัสการจองคูปองของบิล (คูปองที่ยิงที่หน้าขาย) → ไม่ต้องสแกนซ้ำ
   initialMember = null, initialCouponRef = null,
   // Voucher ที่ใช้ไว้ที่หน้าขาย (ปุ่ม Voucher) + รหัสการจอง → หน้านี้ใช้ต่อ ไม่ต้องยิงซ้ำ (แก้ไข/เพิ่ม/เอาออกที่หน้าขาย)
-  initialVouchers = null, initialVoucherRef = null
+  initialVouchers = null, initialVoucherRef = null,
+  // ปุ่มรับเงินสด — แสดงเฉพาะผู้ใช้ที่เป็นแคชเชียร์ (ร้านรับโอน/QR เป็นหลัก)
+  allowCash = false
 }) => {
   const [paymentStep, setPaymentStep] = useState('summary');
   // รับส่วนลดที่เลือกมาจากหน้าขายเป็นค่าตั้งต้น พนักงานจะได้ไม่ต้องเลือกซ้ำ
@@ -663,6 +665,24 @@ const CheckoutModal = ({
                     : (lang === 'th' ? 'ลูกค้าสแกน QR ในใบแจ้งยอด · กดเมื่อได้รับเงินแล้ว' : 'Customer scans the QR on the check bill · tap once received')}</div>
                 </div>
               </button>
+
+              {/* เงินสด — เฉพาะแคชเชียร์ · กดแล้วบันทึกบิล พิมพ์ใบเสร็จ และเปิดลิ้นชักเก็บเงินทันที */}
+              {allowCash && (
+                <button
+                  onClick={() => { setTransferDue(null); setPendingComplete({ method: 'เงินสด' }); setPaymentStep('success'); setAutoFinish(true); }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: '#f0fdf4', border: '2px solid #bbf7d0', borderRadius: '14px', padding: '1rem 1.25rem', color: '#0f172a', cursor: 'pointer', textAlign: 'left', transition: 'all 0.18s', fontFamily: 'inherit', width: '100%' }}
+                  onMouseOver={e => e.currentTarget.style.background = '#dcfce7'}
+                  onMouseOut={e => e.currentTarget.style.background = '#f0fdf4'}
+                >
+                  <div style={{ background: '#dcfce7', borderRadius: '50%', padding: '0.6rem', flexShrink: 0 }}>
+                    <Banknote size={28} color="#16a34a" />
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: '800', fontSize: '1.05rem', marginBottom: '2px', color: '#166534' }}>{lang === 'th' ? 'เงินสด' : 'Cash'}</div>
+                    <div style={{ color: '#15803d', fontSize: '0.85rem', fontWeight: '600' }}>{lang === 'th' ? 'กดเมื่อรับเงินสดแล้ว · บันทึกบิลและพิมพ์ใบเสร็จทันที' : 'Tap once cash is received · saves and prints right away'}</div>
+                  </div>
+                </button>
+              )}
 
               {/* บัตรเครดิต — ปิดไว้ (ร้านไม่รับบัตร) · เปิดใหม่ได้ที่ CARD_ENABLED */}
               {CARD_ENABLED && <button
