@@ -302,6 +302,16 @@ const CheckoutModal = ({
     setPaymentStep('success');
   };
 
+  // เงินโอน/QR: กดยืนยันรับเงินแล้วบันทึกบิล + พิมพ์ใบเสร็จทันที ไม่ต้องผ่านหน้าพรีวิว
+  // (หน้าพรีวิวยังไม่ได้บันทึกบิล — ปิดหน้าต่างทิ้งที่หน้านั้น = บิลไม่ถูกบันทึก)
+  // ตั้งวิธีชำระก่อน แล้วให้ useEffect ด้านล่างปิดบิลหลังค่าในหน้าจออัปเดตแล้ว ใบเสร็จจะได้มีวิธีชำระที่ถูก
+  const [autoFinish, setAutoFinish] = useState(false);
+  const confirmTransferAndFinish = () => {
+    if (transferDue === null) setPendingComplete({ method: 'เงินโอน' });   // ไม่ใช่แยกจ่าย Voucher + โอน (ตั้งวิธีชำระไว้แล้ว)
+    setPaymentStep('success');
+    setAutoFinish(true);
+  };
+
   const handleConfirmSplit = () => {
     if (!splitValid) return;
     const details = { transfer: splitTransferN, card: splitCardN };
@@ -435,6 +445,12 @@ const CheckoutModal = ({
     if (!usedVouchers) vouchers.forEach(v => crmCall('crmVoucherRelease', { voucherId: v.id, ref: voucherRef.current, branchId }));
     onComplete(grand, pc.method, pc.details, { print, receiptOrder: buildReceiptOrder(), buildReceiptHtml, member, discountAmount, discountName: selectedDiscount ? selectedDiscount.name : '', crmCoupon, vouchers: usedVouchers });
   };
+
+  useEffect(() => {
+    if (!autoFinish || !pendingComplete) return;
+    setAutoFinish(false);
+    finalizeComplete(true);
+  }, [autoFinish, pendingComplete]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const PriceBreakdown = ({ compact = false }) => (
     <div style={{
@@ -632,7 +648,7 @@ const CheckoutModal = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
               {/* เงินโอน */}
               <button
-                onClick={() => { setTransferDue(null); if (SHOW_STAFF_QR) setPaymentStep('transfer'); else handleConfirmPayment('เงินโอน'); }}
+                onClick={() => { setTransferDue(null); if (SHOW_STAFF_QR) setPaymentStep('transfer'); else { setPendingComplete({ method: 'เงินโอน' }); setPaymentStep('success'); setAutoFinish(true); } }}
                 style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: '#eff6ff', border: '2px solid #bfdbfe', borderRadius: '14px', padding: '1rem 1.25rem', color: '#0f172a', cursor: 'pointer', textAlign: 'left', transition: 'all 0.18s', fontFamily: 'inherit', width: '100%' }}
                 onMouseOver={e => e.currentTarget.style.background = '#dbeafe'}
                 onMouseOut={e => e.currentTarget.style.background = '#eff6ff'}
@@ -989,7 +1005,7 @@ const CheckoutModal = ({
               <p style={{ color: '#475569', fontSize: '0.88rem', marginBottom: '1rem', fontWeight: '600' }}>
                 {lang === 'th' ? 'บิลเลขที่:' : 'Bill No:'} <strong style={{ color: '#ea580c' }}>{orderNumber}</strong>
               </p>
-              <button onClick={() => (transferDue !== null ? setPaymentStep('success') : handleConfirmPayment('เงินโอน'))} className="confirm-btn" style={{ background: '#2563eb', color: '#ffffff', width: '100%', fontWeight: '800' }}>
+              <button onClick={confirmTransferAndFinish} className="confirm-btn" style={{ background: '#2563eb', color: '#ffffff', width: '100%', fontWeight: '800' }}>
                 <CheckCircle size={18} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '6px' }} />
                 {lang === 'th' ? 'ยืนยันรับเงินโอนแล้ว' : 'Confirm Transfer Received'}
               </button>
