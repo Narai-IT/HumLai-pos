@@ -1,12 +1,16 @@
 // ── หน้าบันทึกการทิ้ง: ทิ้งหลายรายการในรอบเดียว ──
 // ประเภท: menu = เมนูขาย (มูลค่า = ต้นทุนตามสูตร BOM ของ POS · ไม่ตัดสต๊อก เพราะตัดไปแล้วตอนขาย)
 //         prep = เมนูเตรียม (มูลค่า = ต้นทุนตามสูตร Office QC/RD · ไม่ตัดสต๊อกซ้ำ)
-//         ingredient = วัตถุดิบในสต๊อก (มูลค่า = ต้นทุน/หน่วย · ตัดสต๊อกของสาขา = แถว StockOut 'WASTE')
+//         ingredient = วัตถุดิบ:
+//           เชื่อมระบบเบิกของแล้ว → สินค้าจากระบบเบิกของ (ชุดเดียวกับหน้านับสต๊อกและขอเบิก) · มูลค่า = ราคาในระบบเบิกของ
+//             ไม่ตัดสต๊อก (ยอดคงเหลือมาจากการนับ) · SourceCode = รหัสสินค้า
+//           ยังไม่เชื่อม → คลังวัตถุดิบของ POS (มูลค่า = ต้นทุน/หน่วย · ตัดสต๊อกของสาขา = แถว StockOut 'WASTE')
 import { query, withTransaction, insertRows } from './db.js';
 import { toThaiClock, thaiTimeISO } from './time.js';
 import { isKnownBranch } from './branch.js';
 import { getStockCountSheet } from './backoffice.js';
 import { getPrepItems } from './prep.js';
+import { getOrderSheet } from './orderLink.js';
 
 const str = (v) => String(v ?? '').trim();
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -36,23 +40,34 @@ async function menuCosts() {
 export async function getWasteOptions(params = {}) {
   const branch = str(params.branch);
   const known = await isKnownBranch(branch);
-  const [menu, prep, sheet] = await Promise.all([
+  const [menu, prep, order] = await Promise.all([
     menuCosts(),
     getPrepItems().catch(() => ({ items: [] })),
-    getStockCountSheet(known ? { branchId: branch } : {}).catch(() => ({ items: [] }))
+    getOrderSheet(known ? { branch } : {}).catch((e) => ({ success: false, linked: true, error: e.message }))
   ]);
+  const fromOrder = !!(order && order.linked);
+  const sheet = fromOrder ? null : await getStockCountSheet(known ? { branchId: branch } : {}).catch(() => ({ items: [] }));
+  const ingredients = fromOrder
+    ? (order.items || []).map(i => ({
+      id: i.code, code: i.code, name: i.name, category: i.category || 'อื่น ๆ', unit: i.unit, useUnit: i.unit, factor: 1,
+      stock: i.lastCount ? i.lastCount.qty : null, stockAt: i.lastCount ? i.lastCount.at : '', costPerUnit: i.price > 0 ? i.price : null
+    }))
+    : (sheet.items || []).map(i => ({
+      id: i.id, name: i.name, category: i.category, unit: i.unit, useUnit: i.useUnit || i.unit, factor: i.factor,
+      stock: known ? i.system : null, costPerUnit: i.costPerCountUnit
+    }));
   return {
-    success: true, branch, branchKnown: known, stockBranch: sheet.branchId || '',
+    success: true, branch, branchKnown: known,
+    // order = สินค้าจากระบบเบิกของ (ไม่ตัดสต๊อก) · pos = คลังวัตถุดิบ POS (ตัดสต๊อก)
+    ingredientSource: fromOrder ? 'order' : 'pos', shopCode: fromOrder ? order.shopCode || '' : '',
+    ingredientError: fromOrder && order.success === false ? order.error || 'โหลดรายการจากระบบเบิกของไม่ได้' : '',
     menuCost: menu,
     prep: (prep.items || []).map(it => ({
       id: String(it.id), name: it.name, unit: it.unit, category: it.category || '', cost: it.cost ?? null,
       sourceCode: it.sourceType === 'qcrd' ? it.sourceId : '', batchSize: it.batchSize || '',
       recipe: Array.isArray(it.recipe) ? it.recipe : []
     })),
-    ingredients: (sheet.items || []).map(i => ({
-      id: i.id, name: i.name, category: i.category, unit: i.unit, useUnit: i.useUnit || i.unit, factor: i.factor,
-      stock: known ? i.system : null, costPerUnit: i.costPerCountUnit
-    }))
+    ingredients
   };
 }
 
@@ -75,12 +90,21 @@ export async function saveWasteBatch(data) {
 
   // ตัดสต๊อกต้องรู้สาขาจริง — ช่องสาขาพิมพ์เองได้ ไม่ตรงรายการสาขา = ไม่ตัดผิดสาขา
   const ingLines = list.filter(i => i.itemType === 'ingredient');
+  // วัตถุดิบจากระบบเบิกของ: ราคาจากรายการล่าสุดของระบบเบิกของ · ไม่ตัดสต๊อก
+  let order = null;
+  if (ingLines.length) {
+    const sheet = await getOrderSheet({ branch }).catch((e) => ({ success: false, linked: true, error: e.message }));
+    if (sheet.linked) {
+      if (sheet.success === false) return fail(`โหลดรายการจากระบบเบิกของไม่ได้: ${sheet.error || ''}`);
+      order = new Map((sheet.items || []).map(it => [it.code, it]));
+    }
+  }
   let stockBranch = null;
-  if (ingLines.length && await isKnownBranch(branch)) {
+  if (ingLines.length && !order && await isKnownBranch(branch)) {
     const all = (await query(`SELECT id FROM dbo.Branches`)).recordset.map(r => String(r.id).trim());
     stockBranch = all.find(id => id.toLowerCase() === branch.toLowerCase()) || null;
   }
-  if (ingLines.length && !stockBranch) {
+  if (ingLines.length && !order && !stockBranch) {
     return fail(`สาขา "${branch}" ไม่มีในรายการสาขา — ตัดสต๊อกวัตถุดิบไม่ได้ แก้ช่องสาขาให้ตรงรหัสสาขา (เช่น UHC)`);
   }
 
@@ -90,7 +114,7 @@ export async function saveWasteBatch(data) {
   ]);
   const prepBy = new Map((prep.items || []).map(it => [it.name, it]));
   const ings = new Map();
-  if (ingLines.length) {
+  if (ingLines.length && !order) {
     const p = {}; const ids = [...new Set(ingLines.map(i => str(i.id)))].map((id, k) => { p[`i${k}`] = id; return `@i${k}`; });
     const r = await query(`SELECT id, name, unit, category, costPerUnit, purchaseUnit, unitsPerPurchase FROM dbo.Ingredients WHERE id IN (${ids.join(',')})`, p);
     for (const x of r.recordset) ings.set(String(x.id), x);
@@ -111,6 +135,11 @@ export async function saveWasteBatch(data) {
       const it = prepBy.get(i.name);
       if (it) { unit = unit || it.unit; category = category || it.category || ''; code = it.sourceType === 'qcrd' ? str(it.sourceId) : ''; }
       value = it && it.cost != null ? round(num(it.cost) * i.qty) : null;
+    } else if (order) {
+      const it = order.get(str(i.id));
+      if (!it) return fail(`ไม่พบ "${i.name}" ในรายการของระบบเบิกของ`);
+      unit = it.unit || unit; category = category || it.category || ''; code = it.code;
+      value = it.price > 0 ? round(it.price * i.qty) : null;
     } else {
       const ing = ings.get(str(i.id));
       if (!ing) return fail(`ไม่พบวัตถุดิบ "${i.name}" ในสต๊อก`);

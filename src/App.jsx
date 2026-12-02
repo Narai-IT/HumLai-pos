@@ -34,7 +34,6 @@ const ManageBranches = lazy(() => import('./components/admin/ManageBranches'));
 const ManageBranchMenu = lazy(() => import('./components/admin/ManageBranchMenu'));
 const ManageSettings = lazy(() => import('./components/admin/ManageSettings'));
 const ManageBanner = lazy(() => import('./components/admin/ManageBanner'));
-const ManageStock = lazy(() => import('./components/admin/ManageStock'));
 const ManageBOM = lazy(() => import('./components/admin/ManageBOM'));
 const Reports = lazy(() => import('./components/admin/Reports'));
 const Employees = lazy(() => import('./components/admin/backoffice/Employees'));
@@ -48,6 +47,7 @@ const PrepReport = lazy(() => import('./components/admin/backoffice/PrepReport')
 const OutstandingBills = lazy(() => import('./components/OutstandingBills'));
 const LiquorStorage = lazy(() => import('./components/LiquorStorage'));
 const WasteRecord = lazy(() => import('./components/WasteRecord'));
+const StaffStockCount = lazy(() => import('./components/StaffStockCount'));
 const CustomerKiosk = lazy(() => import('./components/CustomerKiosk'));
 import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig, bundledWithPopups } from './utils/popupConfig';
 import { priceForSaleType, readTablesConfig } from './utils/salePricing';
@@ -1914,15 +1914,12 @@ function App() {
         } />
 
         <Route path="/stock-count" element={
-          <WasteRecord
-            key="count"
-            mode="count"
-            currentUser={currentUser}
-            lang={lang}
-            branch={branch}
+          <StaffStockCount
             onBack={() => navigate('/index')}
-            menu={allMenu.length > 0 ? allMenu : liveMenu}
-            categories={allCategories.length > 0 ? allCategories : categories}
+            branchId={tablesBranch}
+            branches={branches}
+            isAdmin={isAdmin}
+            userName={currentUser?.username || ''}
           />
         } />
 
@@ -1955,7 +1952,8 @@ function App() {
           <Route path="settings" element={isAdmin ? <ManageSettings users={users} /> : <Navigate to="/admin" replace />} />
           <Route path="banner" element={isAdmin ? <ManageBanner categories={allCategories.length > 0 ? allCategories : categories} /> : <Navigate to="/admin" replace />} />
           <Route path="bom" element={isAdmin ? <ManageBOM /> : <Navigate to="/admin" replace />} />
-          <Route path="stock" element={<ManageStock branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} />} />
+          {/* สต็อกวัตถุดิบ (คลัง POS) เลิกใช้ — นับสต๊อกและขอเบิกแทน */}
+          <Route path="stock" element={<Navigate to="/admin/stock-count" replace />} />
           {/* หลังบ้าน > พนักงาน / สต๊อก (components/admin/backoffice) */}
           <Route path="employees" element={isAdmin ? <Employees branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />
           <Route path="employees/new" element={isAdmin ? <Employees key="new" startNew branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />

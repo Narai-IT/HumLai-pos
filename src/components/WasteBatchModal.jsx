@@ -115,9 +115,11 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
       put(g.prep, p.category || 'อื่น ๆ', { key: 'p' + p.id, id: p.id, label: p.name, category: p.category, unit: p.unit, cost: p.cost, recipe: p.recipe,
         sub: `${p.unit}${p.cost != null ? ` · ทุน ${baht(p.cost)}` : ''}` });
     }
+    const fromOrder = opt && opt.ingredientSource === 'order';
     for (const i of (opt && opt.ingredients) || []) {
       put(g.ingredient, i.category || 'วัตถุดิบ', { key: 'i' + i.id, id: i.id, code: i.id, label: i.name, category: i.category, unit: i.unit, useUnit: i.useUnit,
-        factor: i.factor, stock: i.stock, cost: i.costPerUnit, sub: `${i.unit}${i.stock != null ? ` · คงเหลือ ${fmt(i.stock)}` : ''}` });
+        factor: i.factor, stock: i.stock, stockAt: i.stockAt || '', cost: i.costPerUnit,
+        sub: `${fromOrder ? `${i.id} · ` : ''}${i.unit}${i.stock != null ? ` · ${fromOrder ? 'นับล่าสุด' : 'คงเหลือ'} ${fmt(i.stock)}` : ''}` });
     }
     const sorted = (m) => [...m].sort((a, b) => a[0].localeCompare(b[0], 'th')).map(([k, l]) => [k, l.sort((a, b) => a.label.localeCompare(b.label, 'th'))]);
     return { menu: sorted(g.menu), prep: sorted(g.prep), ingredient: sorted(g.ingredient) };
@@ -136,6 +138,7 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
     if (l.type === 'ingredient' && l.unit === l.item.useUnit && l.unit !== l.item.unit) return q * l.item.cost / (l.item.factor || 1);
     return q * l.item.cost;
   };
+  const fromOrder = !!(opt && opt.ingredientSource === 'order');
   const ready = lines.filter(l => l.item && Number(l.qty) > 0);
   const total = ready.reduce((s, l) => s + (valueOf(l) || 0), 0);
   const pending = lines.length - ready.length;
@@ -207,7 +210,8 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
           </div>
         </div>
         {opt && opt.error && <div className="wr-msg">{opt.error}</div>}
-        {opt && !opt.error && opt.branchKnown === false && lines.some(l => l.type === 'ingredient') && (
+        {opt && opt.ingredientError && lines.some(l => l.type === 'ingredient') && <div className="wr-msg">วัตถุดิบ: {opt.ingredientError}</div>}
+        {opt && !opt.error && !fromOrder && opt.branchKnown === false && lines.some(l => l.type === 'ingredient') && (
           <div className="wr-msg">สาขา "{branch}" ไม่มีในรายการสาขา — ทิ้งวัตถุดิบ (ตัดสต๊อก) ไม่ได้ แก้ช่องสาขาให้ตรงรหัสสาขา</div>
         )}
 
@@ -237,7 +241,12 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
               </select>
               <span className={`wb-val${v == null ? ' none' : ''}`}>{v == null ? '—' : baht(v)}</span>
               <button type="button" className="wb-del" onClick={() => removeLine(l.key)} aria-label="ลบบรรทัด"><X size={16} /></button>
-              {it && l.type === 'ingredient' && it.stock != null && Number(l.qty) > 0 && (
+              {it && l.type === 'ingredient' && fromOrder && (
+                <div className="wb-info">
+                  {it.cost != null ? `ราคา ${baht(it.cost)}/${it.unit} · ` : 'ไม่มีราคาในระบบเบิกของ · '}{it.stock != null ? `นับล่าสุด ${fmt(it.stock)} ${it.unit}${it.stockAt ? ` (${it.stockAt})` : ''} · ` : ''}ไม่ตัดสต๊อก (ยอดคงเหลือมาจากการนับ)
+                </div>
+              )}
+              {it && l.type === 'ingredient' && !fromOrder && it.stock != null && Number(l.qty) > 0 && (
                 <div className="wb-info">
                   คงเหลือ {fmt(it.stock)} {it.unit} · <b className="cut">ตัดสต๊อก −{fmt(l.unit === it.useUnit && it.useUnit !== it.unit ? Number(l.qty) / (it.factor || 1) : Number(l.qty))} {it.unit}</b>
                 </div>
@@ -258,7 +267,7 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
         <div className="wb-total">💸 รวมมูลค่าที่ทิ้ง {ready.length} รายการ{pending > 0 && ready.length > 0 ? ` (ยังไม่ครบ ${pending})` : ''}<span>{baht(total)}</span></div>
         <label className="wr-lbl">หมายเหตุ (ถ้ามี)</label>
         <input className="wr-input" value={note} onChange={e => setNote(e.target.value)} placeholder="เช่น ไฟดับช่วงบ่าย ตู้เย็นไม่เย็น" />
-        <p className="wr-hint">พนักงาน: <b className="wr-staff">{currentUser?.username || 'ไม่ระบุ'}</b> · ตัดสต๊อกเฉพาะบรรทัดวัตถุดิบ · เมนูขาย/เมนูเตรียมเก็บเป็นมูลค่าที่เสีย</p>
+        <p className="wr-hint">พนักงาน: <b className="wr-staff">{currentUser?.username || 'ไม่ระบุ'}</b> · {fromOrder ? `วัตถุดิบ = สินค้าในระบบเบิกของ${opt.shopCode ? ` (${opt.shopCode})` : ''} · บันทึกเป็นมูลค่าที่เสีย ไม่ตัดสต๊อก` : 'ตัดสต๊อกเฉพาะบรรทัดวัตถุดิบ · เมนูขาย/เมนูเตรียมเก็บเป็นมูลค่าที่เสีย'}</p>
 
         {msg && <div className={`wr-msg${msg.startsWith('✅') ? ' ok' : ''}`}>{msg}</div>}
         <button type="button" className="wr-btn wr-save" onClick={save} disabled={saving || !ready.length}>

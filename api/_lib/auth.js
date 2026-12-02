@@ -143,7 +143,9 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
   // ข้อมูลพนักงาน (เบอร์โทร ค่าแรง) — ต้องล็อกอินเสมอ API เปิดออกอินเทอร์เน็ตผ่าน Tunnel
   'getEmployees', 'saveEmployee', 'saveSchedule',
   // ส่งใบเบิกเข้าระบบเบิกของในนามร้าน — คนนอกยิงผ่าน Tunnel ไม่ได้แม้ร้านไม่ได้เปิดบังคับล็อกอิน
-  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'saveOrderPar']);
+  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'saveOrderPar',
+  // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
+  'getWasteOptions']);
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
