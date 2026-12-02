@@ -579,8 +579,8 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
 
         // ใบเสร็จ/ใบแจ้งยอดที่หน้าเว็บส่งราคาบรรทัดมาด้วย (amount) → พิมพ์ราคาชิดขวา
         if (isCustomerCopy && item.amount !== undefined && item.amount !== null && item.amount !== '') {
-          // V = สินค้าที่เสียภาษีมูลค่าเพิ่ม (ร้านไม่มีสินค้ายกเว้นภาษี)
-          const amount = money2(item.amount) + (isAbb ? ' V' : '');
+          // ราคาขึ้นต้นด้วย ฿ — ไม่ติด "V" (เครื่องหมายสินค้าเสียภาษี) เพราะร้านขายแต่สินค้าที่เสียภาษีมูลค่าเพิ่มทุกรายการ
+          const amount = '฿' + money2(item.amount);
           const lines = LI.wrap(`${qty}x ${itemName}`, LI.cols - widthOf(amount) - 1);
           styled(itemStyled, () => lines.forEach((l, i) => printer.println(i === lines.length - 1 ? LI.leftRight(printable(l), amount) : printable(l))));
         } else if (cancel) {
@@ -627,13 +627,13 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       const totalNum = Number.isFinite(Number(orderData.totalAmount)) && orderData.totalAmount !== '' && orderData.totalAmount != null
         ? Number(orderData.totalAmount) : parseMoney(orderData.total);
       printer.setTextDoubleHeight();
-      printer.println(L.leftRight(isPreBill ? 'ยอดที่ต้องชำระ' : 'ยอดสุทธิ', money2(totalNum)));
+      printer.println(L.leftRight(isPreBill ? 'ยอดที่ต้องชำระ' : 'ยอดสุทธิ', '฿' + money2(totalNum)));
       printer.setTextNormal();
       printer.println(L.sep);
       if (isAbb) {
         const { rate, vatable, vat } = vatBreakdown(parseMoney(orderData.total), header.vatRate);
         printer.alignLeft();
-        printer.println(L.leftRight('มูลค่าสินค้าเสียภาษี (V)', money2(vatable)));
+        printer.println(L.leftRight('มูลค่าสินค้าเสียภาษี', money2(vatable)));
         printer.println(L.leftRight(`ภาษีมูลค่าเพิ่ม ${rate}%`, money2(vat)));
         printer.alignCenter();
         printer.println('ราคารวมภาษีมูลค่าเพิ่มแล้ว');

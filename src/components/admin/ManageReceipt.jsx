@@ -200,12 +200,12 @@ const ManageReceipt = ({ receiptSettings, onSaved, branches = [], branchId = '' 
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>เลขที่ {header.sampleNo}</span><span>โต๊ะ 5</span></div>
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>1x ข้าวมันไก่</span><span>69.00{isAbb ? ' V' : ''}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>1x ข้าวมันไก่</span><span>฿69.00</span></div>
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: 14 }}><span>ยอดสุทธิ</span><span>69.00</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: 14 }}><span>ยอดสุทธิ</span><span>฿69.00</span></div>
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
             {isAbb && <>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>มูลค่าสินค้าเสียภาษี (V)</span><span>64.49</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>มูลค่าสินค้าเสียภาษี</span><span>64.49</span></div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>ภาษีมูลค่าเพิ่ม 7%</span><span>4.51</span></div>
               <div>ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT Included)</div>
               <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />

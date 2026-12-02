@@ -355,7 +355,7 @@ const CheckoutModal = ({
       // ชื่อ/ตัวเลือก/หมายเหตุมาจากที่คนพิมพ์ (รวมหมายเหตุที่ลูกค้าพิมพ์เองในหน้าสแกนสั่ง) — ต้อง escape ก่อนใส่เป็น HTML
       const name = esc(it.ItemName);
       const opt = it.Options ? `<div class="opt">${esc(it.Options)}</div>` : '';
-      return `<div class="it"><div class="row"><span>${qty}× ${name}</span><span>฿${price.toLocaleString()}${isAbb ? ' V' : ''}</span></div>${opt}</div>`;
+      return `<div class="it"><div class="row"><span>${qty}× ${name}</span><span>฿${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>${opt}</div>`;
     }).join('');
     const line = (k, v, cls = '') => `<div class="row ${cls}"><span>${k}</span><span>${v}</span></div>`;
     const rate = Number(h.vatRate) > 0 ? Number(h.vatRate) : 7;
@@ -393,7 +393,7 @@ const CheckoutModal = ({
       <div class="hr"></div>
       <div class="row tot"><span>ยอดสุทธิ</span><span>฿${m2(grand)}</span></div>
       <div class="hr"></div>
-      ${isAbb ? `${line('มูลค่าสินค้าเสียภาษี (V)', m2(vatable))}${line(`ภาษีมูลค่าเพิ่ม ${rate}%`, m2(Math.round((grand - vatable) * 100) / 100))}<div class="c sm">ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT Included)</div><div class="hr"></div>` : ''}
+      ${isAbb ? `${line('มูลค่าสินค้าเสียภาษี', m2(vatable))}${line(`ภาษีมูลค่าเพิ่ม ${rate}%`, m2(Math.round((grand - vatable) * 100) / 100))}<div class="c sm">ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT Included)</div><div class="hr"></div>` : ''}
       ${payHtml ? payHtml + '<div class="hr"></div>' : ''}
       <div class="c sm">${esc(h.footer) || 'ขอบคุณที่ใช้บริการ'}</div>
     `;
