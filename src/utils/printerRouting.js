@@ -87,7 +87,8 @@ const fallbackKitchenPrinter = (printers) =>
 export const printerCategories = (printer) =>
   (Array.isArray(printer && printer.categories) ? printer.categories : []).map(String).filter(Boolean);
 
-const CATEGORY_PRINTER_TYPES = ['kitchen', 'bar'];
+// เครื่องใบเสร็จเลือกหมวดได้ด้วย — ร้านที่ใช้เครื่องเดียวทั้งใบเสร็จและใบครัวของบางหมวด
+const CATEGORY_PRINTER_TYPES = ['kitchen', 'bar', 'receipt'];
 
 // เครื่องพิมพ์ที่รายการนี้ต้องไปออก (อาจมากกว่า 1 เครื่อง) — ดูลำดับที่หัวไฟล์
 export const printersForMenuItem = (menuItem, printers = getPrinters()) => {
@@ -115,6 +116,8 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
   const groups = new Map();
   const unrouted = [];
 
+  // รวมตามเครื่องจริง (IP) — เครื่องเดียวกันที่ตั้งไว้สองรายการ (เช่น ใบเสร็จ + ครัว) ออกใบเดียว ไม่แยกสองใบ
+  const keyOf = (printer) => String(printer.ip || printer.id).trim().toLowerCase();
   items.forEach(item => {
     const name = stripQty(item.isFlattened ? item.name : item.food?.name);
     const menuItem = allMenu.find(m => stripQty(m.name) === name || (m.nameEn && stripQty(m.nameEn) === name));
@@ -125,9 +128,10 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
       return;
     }
     targets.forEach(printer => {
-      const key = String(printer.id);
+      const key = keyOf(printer);
       if (!groups.has(key)) groups.set(key, { printer, items: [] });
-      groups.get(key).items.push(item);
+      const g = groups.get(key);
+      if (!g.items.includes(item)) g.items.push(item);
     });
   });
 
@@ -165,7 +169,7 @@ export const printKitchenOrder = async (order, allMenu = []) => {
         // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (ร้านที่มีเครื่องเดียว)
         // — เดิมส่งเป็นใบเสร็จ เลยมีหัวร้าน/ที่อยู่ และเปิดลิ้นชักเก็บเงินทุกครั้งที่ส่งครัว
         printerType: 'kitchen',
-        orderData: { ...order, items: ticketItems }
+        orderData: { ...order, items: ticketItems, printStyle: printer.printStyle || null }
       });
       results.push({ printer, ...res });
     }

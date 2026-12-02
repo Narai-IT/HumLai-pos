@@ -189,7 +189,7 @@ const printersForItem = (item, menu) => {
   const category = String((menuItem && menuItem.category) || '');
   if (category) {
     const byCategory = printersWithIp().filter(p =>
-      ['kitchen', 'bar'].includes(p.type) && printerCategories(p).includes(category));
+      ['kitchen', 'bar', 'receipt'].includes(p.type) && printerCategories(p).includes(category));
     if (byCategory.length > 0) return byCategory;
   }
 
@@ -208,9 +208,11 @@ const printOrder = async (order, menu) => {
   const groups = new Map();
   (order.items || []).forEach(item => {
     printersForItem(item, menu).forEach(printer => {
-      const key = String(printer.id || printer.ip);
+      // รวมตามเครื่องจริง (IP) — เครื่องเดียวกันที่ตั้งไว้สองรายการออกใบเดียว
+      const key = String(printer.ip || printer.id).trim().toLowerCase();
       if (!groups.has(key)) groups.set(key, { printer, items: [] });
-      groups.get(key).items.push(item);
+      const g = groups.get(key);
+      if (!g.items.includes(item)) g.items.push(item);
     });
   });
 
@@ -226,7 +228,7 @@ const printOrder = async (order, menu) => {
         ip: printer.ip,
         // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (เดิมออกเป็นใบเสร็จมีหัวร้าน + เปิดลิ้นชัก)
         printerType: 'kitchen',
-        orderData: { ...order, items: ticketItems, ...(config.header ? { header: config.header } : {}) }
+        orderData: { ...order, items: ticketItems, printStyle: printer.printStyle || null, ...(config.header ? { header: config.header } : {}) }
       });
       results.push({ printer, ...res });
     }

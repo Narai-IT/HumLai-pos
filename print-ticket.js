@@ -101,6 +101,17 @@ const wrapText = (text, width = LINE) => {
   });
   return out;
 };
+// ขนาดตัวอักษรรายการอาหารของเครื่องนั้น (หลังบ้าน > ปริ้นเตอร์) — normal / large (สูง 2 เท่า) / xlarge (สูง+กว้าง 2 เท่า)
+//   subLarge = ตัวเลือก/ท็อปปิ้งใหญ่ตามด้วย · bold = ตัวหนา
+const styleOf = (s) => {
+  const o = s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  return { size: ['large', 'xlarge'].includes(o.fontSize) ? o.fontSize : 'normal', sub: o.subLarge !== false, bold: !!o.bold };
+};
+const applySize = (printer, size) => {
+  if (size === 'xlarge') printer.setTextQuadArea();
+  else if (size === 'large') printer.setTextDoubleHeight();
+  else printer.setTextNormal();
+};
 // การจัดหน้าตามความกว้างกระดาษของงานพิมพ์นั้น (ส่งเป็นพารามิเตอร์ — งานพิมพ์หลายใบพร้อมกันคนละขนาดไม่ปนกัน)
 const layout = (cols = LINE) => ({
   cols,
@@ -318,6 +329,12 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
     // ความกว้างบรรทัดตามกระดาษที่ตั้งในหลังบ้าน > ใบเสร็จ (header.paper) · หน้าเว็บรุ่นเก่าไม่ส่งมา = 32 แบบเดิม · ใบครัว = 32 เสมอ
     const paper = orderData.header && typeof orderData.header === 'object' ? Number(orderData.header.paper) : 0;
     const L = layout(printerType === 'kitchen' ? LINE : COLS[paper] || LINE);
+    // ขนาดตัวอักษรรายการอาหาร: ตัวใหญ่ = ตัดบรรทัดเองที่ความกว้างจริง (ใหญ่มาก = ครึ่งหนึ่งของบรรทัด)
+    const st = styleOf(orderData.printStyle);
+    const itemStyled = st.size !== 'normal' || st.bold;
+    const subStyled = itemStyled && st.sub;
+    const baseCols = printerType === 'kitchen' ? (COLS[paper] || LINE) : L.cols;
+    const LI = layout(Math.max(12, Math.floor(baseCols / (st.size === 'xlarge' ? 2 : 1))));
     const printer = new ThermalPrinter({
       type: PrinterTypes.EPSON,
       interface: `tcp://${ip}:9100`,
@@ -325,7 +342,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       removeSpecialCharacters: false,
       lineCharacter: '=',
       // ใบลูกค้า: ตัดบรรทัดเองตามความกว้างจริง (สระบน/ล่างไม่กินช่อง) — ตัวตัดของไลบรารีนับสระเป็นตัวอักษร ทำให้บรรทัดกว้าง 48 ถูกตัดกลางบรรทัด
-      ...(printerType !== 'kitchen' ? { breakLine: 'NONE' } : {}),
+      ...(printerType !== 'kitchen' || itemStyled ? { breakLine: 'NONE' } : {}),
       options: {
         timeout: 5000
       }
@@ -338,6 +355,17 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
         (t.trim() ? wrapText(t, L.cols) : ['']).forEach(line => rawPrintln(line));
       };
     }
+
+    // พิมพ์บรรทัดรายการ/ตัวเลือกตามขนาดที่ตั้งของเครื่องนี้ (ไม่ได้ตั้ง = แบบเดิมทุกอย่าง)
+    const styled = (on, fn) => {
+      if (on) { applySize(printer, st.size); if (st.bold) printer.bold(true); }
+      fn();
+      if (on) { printer.setTextNormal(); if (st.bold) printer.bold(false); }
+    };
+    const printLines = (text, on) => {
+      if (!on) { printer.println(text); return; }
+      styled(true, () => LI.wrap(text).forEach(l => printer.println(l)));
+    };
 
     // ใช้ node-thermal-printer จัดหน้าอย่างเดียว ส่วนการส่งไปเครื่องทำเองใน printer-net.js
     // (เปิด socket ครั้งเดียว ถามสถานะกระดาษ/ฝา แล้วปิดแบบรอข้อมูลออกครบ)
@@ -505,32 +533,30 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
         if (isCustomerCopy && item.amount !== undefined && item.amount !== null && item.amount !== '') {
           // V = สินค้าที่เสียภาษีมูลค่าเพิ่ม (ร้านไม่มีสินค้ายกเว้นภาษี)
           const amount = money2(item.amount) + (isAbb ? ' V' : '');
-          const lines = L.wrap(`${qty}x ${itemName}`, L.cols - widthOf(amount) - 1);
-          lines.forEach((l, i) => printer.println(i === lines.length - 1 ? L.leftRight(printable(l), amount) : printable(l)));
+          const lines = LI.wrap(`${qty}x ${itemName}`, LI.cols - widthOf(amount) - 1);
+          styled(itemStyled, () => lines.forEach((l, i) => printer.println(i === lines.length - 1 ? LI.leftRight(printable(l), amount) : printable(l))));
         } else if (cancel) {
           printer.setTextDoubleHeight();
           printer.println(printable(`ยกเลิก ${qty}x ${itemName}`));
           printer.setTextNormal();
         } else {
-          printer.println(printable(`${qty}x ${itemName}`));
+          printLines(printable(`${qty}x ${itemName}`), itemStyled);
         }
 
         // Print SubItems / Options
         if (item.isFlattened && item.subItems) {
-          item.subItems.forEach(sub => {
-            printer.println(printable(`   ${sub}`));
-          });
+          item.subItems.forEach(sub => printLines(printable(`   ${sub}`), subStyled));
         } else if (!item.isFlattened) {
           if (item.spice && item.spice.name) {
-            printer.println(printable(`   (ความเผ็ด: ${item.spice.name})`));
+            printLines(printable(`   (ความเผ็ด: ${item.spice.name})`), subStyled);
           }
           const popups = [...(item.allPopups || []), ...(item.addOns || [])];
           popups.forEach(p => {
             // ตัวเลือกย่อยจากป๊อปอัพซ้อน ย่อหน้าลึกกว่าเพื่อให้เห็นว่าอยู่ใต้รายการก่อนหน้า
-            printer.println(printable(p.isNestedOption ? `      • ${p.name}` : `   ↳ ${p.name}`));
+            printLines(printable(p.isNestedOption ? `      • ${p.name}` : `   ↳ ${p.name}`), subStyled);
           });
           if (item.promo && item.promo.id !== 'none') {
-            printer.println(printable(`   ↳ ${item.promo.name}`));
+            printLines(printable(`   ↳ ${item.promo.name}`), subStyled);
           }
         }
       });

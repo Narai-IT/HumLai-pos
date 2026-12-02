@@ -37,6 +37,72 @@ const PRINT_MODES = [
 
 // เฉพาะครัวกับบาร์ที่เลือกได้ ใบเสร็จต้องรวมใบเดียวเสมอ
 const CAN_CHOOSE_PRINT_MODE = ['kitchen', 'bar'];
+// เลือกหมวดอาหารได้: ครัว/บาร์ และเครื่องใบเสร็จ (ร้านที่ใช้เครื่องเดียวทั้งใบเสร็จและใบครัว)
+const CAN_CHOOSE_CATEGORIES = ['kitchen', 'bar', 'receipt'];
+
+// ── ขนาดตัวอักษรรายการอาหารของเครื่องนี้ ──
+const FONT_SIZES = [
+  { value: 'normal', label: 'ปกติ', hint: '48 ตัว/บรรทัด (80mm) · ประหยัดกระดาษ' },
+  { value: 'large', label: 'ใหญ่', hint: 'สูง 2 เท่า · อ่านง่ายขึ้น' },
+  { value: 'xlarge', label: 'ใหญ่มาก', hint: 'สูง+กว้าง 2 เท่า · 24 ตัว/บรรทัด' }
+];
+const styleOf = (p) => {
+  const o = p && p.printStyle && typeof p.printStyle === 'object' && !Array.isArray(p.printStyle) ? p.printStyle : {};
+  return { fontSize: FONT_SIZES.some(f => f.value === o.fontSize) ? o.fontSize : 'normal', subLarge: o.subLarge !== false, bold: !!o.bold };
+};
+function FontSizePicker({ printer, onChange }) {
+  const st = styleOf(printer);
+  const set = (patch) => onChange({ ...st, ...patch });
+  const isReceipt = printer.type === 'receipt';
+  const lineStyle = (sub) => {
+    const on = !sub || st.subLarge;
+    const size = on ? st.fontSize : 'normal';
+    return {
+      fontSize: size === 'xlarge' ? '1.25rem' : '0.82rem', lineHeight: 1.35,
+      transform: size === 'large' ? 'scaleY(1.7)' : 'none', transformOrigin: 'top left', marginBottom: size === 'large' ? '0.55em' : 0,
+      fontWeight: on && st.bold ? 800 : 400, paddingLeft: sub ? '1.1rem' : 0, color: '#111'
+    };
+  };
+  return (
+    <div className="admin-form-group" style={{ margin: '0 0 0.75rem 0' }}>
+      <label style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 600 }}>ขนาดตัวอักษรรายการอาหาร</label>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 210px', gap: '0.75rem', alignItems: 'start' }}>
+        <div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.4rem' }}>
+            {FONT_SIZES.map(f => {
+              const on = st.fontSize === f.value;
+              return (
+                <button key={f.value} type="button" onClick={() => set({ fontSize: f.value })} aria-pressed={on}
+                  style={{ textAlign: 'left', padding: '0.45rem 0.6rem', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit',
+                    border: `2px solid ${on ? '#ea580c' : '#e2e8f0'}`, background: on ? '#fff7ed' : '#fff' }}>
+                  <b style={{ display: 'block', fontSize: '0.88rem', color: on ? '#c2410c' : '#0f172a' }}>{f.label}</b>
+                  <small style={{ fontSize: '0.7rem', color: '#64748b' }}>{f.hint}</small>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.45rem', fontSize: '0.8rem', color: '#334155' }}>
+            <label style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', cursor: 'pointer' }}>
+              <input type="checkbox" checked={st.subLarge} onChange={e => set({ subLarge: e.target.checked })} /> ตัวเลือก/ท็อปปิ้งใหญ่ตามด้วย
+            </label>
+            <label style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', cursor: 'pointer' }}>
+              <input type="checkbox" checked={st.bold} onChange={e => set({ bold: e.target.checked })} /> ตัวหนา
+            </label>
+          </div>
+          <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '0.3rem', lineHeight: 1.45 }}>
+            ใช้กับใบที่ออกเครื่องนี้เท่านั้น · หัวใบ (ทานที่ร้าน/โต๊ะ){isReceipt ? ' และยอดสุทธิ' : ''} ตัวใหญ่เหมือนเดิม · กด "ทดสอบพิมพ์" ดูของจริงได้
+          </div>
+        </div>
+        <div style={{ background: '#fff', border: '1px solid #e5e7eb', boxShadow: '0 2px 8px #0001', padding: '0.5rem 0.6rem', fontFamily: 'Tahoma, sans-serif', overflow: 'hidden' }} aria-label="ตัวอย่าง">
+          <div style={{ fontSize: '0.66rem', color: '#94a3b8', marginBottom: '0.2rem' }}>ตัวอย่าง</div>
+          <div style={lineStyle(false)}>2x ข้าวมันไก่ต้ม</div>
+          <div style={lineStyle(true)}>↳ พิเศษ</div>
+          <div style={lineStyle(false)}>1x ชาเย็น</div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const DEFAULT_PRINTER = (ip = '') => ({ id: Date.now(), name: '', ip, type: 'kitchen', printMode: 'combined' });
 
@@ -313,7 +379,12 @@ const ManagePrinters = ({ branchId = '', branches = [] }) => {
         : {
           orderNumber: 'TEST-001',
           total: 0,
-          items: [{ name: `ทดสอบ: ${printer.name || printer.ip}`, quantity: 1, isFlattened: true }]
+          // ตัวอย่างรายการ + ตัวเลือก ให้เห็นขนาดตัวอักษรที่ตั้งไว้
+          printStyle: printer.printStyle || null,
+          items: [
+            { name: `ทดสอบ: ${printer.name || printer.ip}`, quantity: 1, isFlattened: true },
+            { name: 'ข้าวมันไก่ต้ม (x2)', isFlattened: true, subItems: ['↳ พิเศษ', '↳ ไม่เอาแตง'] }
+          ]
         }
     });
     setTestStatus(prev => ({
@@ -901,12 +972,13 @@ const ManagePrinters = ({ branchId = '', branches = [] }) => {
                     </div>
                   )}
 
-                  {CAN_CHOOSE_PRINT_MODE.includes(printer.type) && (() => {
+                  {CAN_CHOOSE_CATEGORIES.includes(printer.type) && (() => {
                     const chosen = Array.isArray(printer.categories) ? printer.categories.map(String) : [];
+                    const isReceipt = printer.type === 'receipt';
                     return (
                       <div className="admin-form-group" style={{ margin: '0 0 0.75rem 0' }}>
                         <label style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 600 }}>
-                          หมวดอาหารที่เครื่องนี้พิมพ์ {chosen.length === 0 && <span style={{ color: '#16a34a' }}>— ทุกหมวด</span>}
+                          {isReceipt ? 'ใบครัวของหมวดที่ออกเครื่องนี้ด้วย' : 'หมวดอาหารที่เครื่องนี้พิมพ์'} {chosen.length === 0 && <span style={{ color: '#16a34a' }}>{isReceipt ? '— ใบเสร็จอย่างเดียว' : '— ทุกหมวด'}</span>}
                         </label>
                         {menuCategories.length === 0 ? (
                           <div style={{ fontSize: '0.8rem', color: '#64748b' }}>ยังไม่มีหมวดหมู่ — สร้างที่หน้า "หมวดหมู่" ก่อน</div>
@@ -931,13 +1003,17 @@ const ManagePrinters = ({ branchId = '', branches = [] }) => {
                           </div>
                         )}
                         <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.3rem', lineHeight: 1.45 }}>
-                          {chosen.length === 0
+                          {isReceipt
+                            ? 'เครื่องเดียวใช้ทั้งใบเสร็จและใบครัวได้ — เลือกหมวดแล้ว ใบครัวของเมนูในหมวดนั้นจะออกเครื่องนี้ (เป็นใบครัว ไม่มีหัวร้าน ไม่เปิดลิ้นชัก)'
+                            : chosen.length === 0
                             ? 'ไม่เลือก = เครื่องหลักของครัว รับทุกเมนูที่ไม่มีเครื่องไหนเลือกหมวดไว้'
                             : 'พิมพ์เฉพาะเมนูในหมวดที่เลือก (ดูจากหมวดหลักของเมนู) — ถ้าเมนูตั้งเครื่องพิมพ์ไว้เองในหน้าจัดการเมนู จะออกเครื่องนั้นแทน'}
                         </div>
                       </div>
                     );
                   })()}
+
+                  {printer.type !== 'queue' && <FontSizePicker printer={printer} onChange={(st) => updatePrinter(printer.id, 'printStyle', st)} />}
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                     <button

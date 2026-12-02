@@ -234,20 +234,29 @@ export const saveMenuBranch = async (data) => {
 // printMode (รวมใบเดียว/แยกใบ) ต้องเก็บด้วย ไม่งั้นเครื่องที่ sync จะทับค่าที่ตั้งไว้
 // เขียนทับเฉพาะปริ้นเตอร์ของสาขาที่ส่งมา — สาขาอื่นไม่ถูกลบ
 // (หน้าเว็บรุ่นเก่าไม่ส่ง branchId → ถือเป็นสาขาหลัก รวมแถวเก่าที่ยังไม่มีสาขา)
+const cleanPrintStyle = (s) => {
+  const o = s && typeof s === 'object' ? s : {};
+  return { fontSize: ['large', 'xlarge'].includes(o.fontSize) ? o.fontSize : 'normal', subLarge: o.subLarge !== false, bold: !!o.bold };
+};
 export const savePrinters = async (data) => {
   const branchId = await branchForWrite(data);
   const main = await defaultBranchId();
   const rows = (data.printers || []).map(p => ([
     toText(p.id), toText(p.name), toText(p.ip), toText(p.type), p.printMode || 'combined', branchId,
     // หมวดอาหารที่เครื่องนี้พิมพ์ ([] = ทุกหมวด)
-    JSON.stringify(Array.isArray(p.categories) ? p.categories.map(String) : [])
+    JSON.stringify(Array.isArray(p.categories) ? p.categories.map(String) : []),
+    // ขนาดตัวอักษรรายการอาหารของเครื่องนี้
+    JSON.stringify(cleanPrintStyle(p.printStyle))
   ]));
+  // ยังไม่ได้รัน sql:init (ไม่มีคอลัมน์ printStyle) = บันทึกแบบเดิม
+  const hasStyle = (await query(`SELECT COL_LENGTH('dbo.Printers', 'printStyle') AS n`)).recordset[0].n != null;
   await withTransaction(async (runner) => {
     await runner(
       `DELETE FROM dbo.Printers WHERE BranchId = @b OR (BranchId IS NULL AND @b = @main)`,
       { b: branchId || '', main: main || '' }
     );
-    await insertRows('Printers', ['id','name','ip','type','printMode','BranchId','categories'], rows, runner);
+    await insertRows('Printers', ['id','name','ip','type','printMode','BranchId','categories', ...(hasStyle ? ['printStyle'] : [])],
+      hasStyle ? rows : rows.map(r => r.slice(0, 7)), runner);
   });
   return { success: true, saved: rows.length, branchId };
 };

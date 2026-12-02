@@ -20,7 +20,7 @@ export function itemOptionText(item) {
   if (item.spice && item.spice.name) parts.push('ความเผ็ด: ' + item.spice.name);
   if (item.allPopups && item.allPopups.length > 0) item.allPopups.forEach(p => parts.push(p.name));
   if (item.promo && item.promo.id !== 'none' && item.promo.name) parts.push(item.promo.name);
-  if (item.fromPopupOf) parts.push('พ่วงกับ ' + item.fromPopupOf);
+  // ไม่ใส่ "พ่วงกับ <เมนูหลัก>" — ชื่อเมนูหลักขึ้นซ้ำในใบครัว ครัวเข้าใจว่าสั่งสองจาน
   if (item.note && String(item.note).trim()) parts.push('📝 ' + String(item.note).trim());
   return parts.join(', ');
 }
