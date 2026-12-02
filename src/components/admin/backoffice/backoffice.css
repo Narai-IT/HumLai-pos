@@ -89,3 +89,19 @@
 .bo-num.par { border-color: #f0abfc; background: #fdf4ff; color: #a21caf; }
 .bo-par-cell { border: 1px dashed #c4b5fd; background: #faf5ff; border-radius: 8px; padding: 4px 10px; cursor: pointer; font: inherit; min-width: 56px; }
 .bo-par-cell:hover { background: #ede9fe; }
+/* ส่งใบเบิก (แบบปุ่มสั่งของของ branch) */
+.bo-btn.sky { background: #0284c7; } .bo-btn.sky:hover { background: #0369a1; }
+.bo-order-modal { width: min(620px, 100%); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.bo-order-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: #0284c7; color: #fff; }
+.bo-order-head b { display: block; font-size: 1.05rem; }
+.bo-order-head small { color: #e0f2fe; font-size: 0.78rem; }
+.bo-order-head button { background: none; border: none; color: #e0f2fe; font-size: 1.2rem; cursor: pointer; }
+.bo-order-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.bo-order-group { border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
+.bo-order-glabel { display: flex; justify-content: space-between; padding: 6px 12px; background: #f0f9ff; color: #075985; font-weight: 700; font-size: 0.82rem; }
+.bo-order-glabel .ok { color: #059669; } .bo-order-glabel .bad { color: #dc2626; }
+.bo-order-group .bo-table { font-size: 0.82rem; }
+.bo-order-err { padding: 6px 12px; background: #fef2f2; color: #b91c1c; font-size: 0.78rem; white-space: pre-line; }
+.bo-order-done { border: 2px solid #6ee7b7; background: #ecfdf5; border-radius: 12px; padding: 10px; text-align: center; color: #047857; display: flex; flex-direction: column; gap: 2px; }
+.bo-order-done b { font-size: 1.5rem; font-family: ui-monospace, monospace; letter-spacing: 1px; }
+.bo-order-modal .bo-modal-actions { padding: 10px 18px 14px; margin: 0; border-top: 1px solid #f1f5f9; }

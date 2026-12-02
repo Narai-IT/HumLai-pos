@@ -76,23 +76,57 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
     setSaving(false);
   };
 
-  const save = async () => {
+  // บันทึกยอดนับอย่างเดียว (ไม่ส่งใบเบิก)
+  const saveCounts = async () => {
     if (!staff.trim()) { setMsg('❌ กรุณาใส่ชื่อพนักงานที่นับสต๊อก'); return; }
-    if (!filledCount && !reqLines.length) { setMsg('❌ ยังไม่ได้กรอกยอดนับหรือจำนวนขอเบิก'); return; }
-    if (reqLines.length && !window.confirm(`ส่งใบเบิกในนาม ${sheet.shopCode} ${reqLines.length} รายการ รับของวันที่ ${thDate(deldate)}?`)) return;
+    if (!filledCount) { setMsg('❌ ยังไม่ได้กรอกยอดคงเหลือ'); return; }
     setSaving(true); setResults(null);
     try {
+      const r = await apiPost('saveOrderCount', {
+        staff: staff.trim(), deldate,
+        items: Object.keys(counts).filter(filled).map(code => ({ code, count: counts[code], request: '' }))
+      });
+      setMsg(`✅ บันทึกยอดนับ ${r.counted} รายการ`);
+      setCounts({});
+      onReload();
+    } catch (e) { setMsg('❌ ' + e.message); }
+    setSaving(false);
+  };
+
+  // ── ส่งใบเบิก (แบบปุ่ม "สั่งของ" ของ branch): พรีวิวรายการ แยกใบตามหมวด → ยืนยัน → ได้เลขที่ใบเบิก ──
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [orderRes, setOrderRes] = useState(null);   // { ok, results, message }
+  const orderGroups = useMemo(() => {
+    const gen = reqLines.filter(i => !VEG.test(i.category)); const veg = reqLines.filter(i => VEG.test(i.category));
+    return [['ใบเบิกทั่วไป', gen], ['ใบเบิก ผัก', veg]].filter(([, l]) => l.length);
+  }, [reqLines]);
+  // หลังส่งสำเร็จ ยอดขอเบิกถูกล้าง — หน้าต่างยังแสดงรายการที่เพิ่งส่ง
+  const shownGroups = orderRes && orderRes.groups ? orderRes.groups : orderGroups;
+  const shownTotal = orderRes && orderRes.groups ? orderRes.total : reqLines.length;
+  const openOrder = () => {
+    setOrderRes(null);
+    if (!reqLines.length) { setMsg('❌ ยังไม่มีรายการขอเบิก — กรอกช่อง "ขอเบิก" หรือกด "คำนวณยอดเบิก" ก่อน'); return; }
+    setOrderOpen(true);
+  };
+  const sendOrder = async () => {
+    if (!staff.trim()) { setOrderRes({ ok: false, message: 'กรุณาใส่ชื่อพนักงานที่นับสต๊อก' }); return; }
+    if (!deldate) { setOrderRes({ ok: false, message: 'กรุณาเลือกวันที่รับสินค้า' }); return; }
+    setSaving(true); setOrderRes(null);
+    try {
+      // ยอดนับที่กรอกไว้ บันทึกไปพร้อมกัน (จะได้ไม่หาย)
       const ids = new Set([...Object.keys(counts).filter(filled), ...reqLines.map(i => i.code)]);
       const r = await apiPost('saveOrderCount', {
         staff: staff.trim(), deldate,
         items: [...ids].map(code => ({ code, count: counts[code] ?? '', request: reqs[code] ?? '' }))
       });
+      const ok = !!(r.sent && r.status === 'success');
+      setOrderRes({ ok, results: r.results || [], message: r.message || '', counted: r.counted, groups: orderGroups, total: reqLines.length });
       setResults(r.results || null);
-      setMsg(`✅ บันทึกยอดนับ ${r.counted} รายการ` + (r.sent ? ` · ${r.message}` : ''));
+      setMsg(`${ok ? '✅' : '⚠️'} ${r.message || 'ส่งใบเบิกแล้ว'}${r.counted ? ` · บันทึกยอดนับ ${r.counted} รายการ` : ''}`);
       setCounts({});
-      if (r.sent && r.status === 'success') setReqs({});
+      if (ok) { setReqs({}); setInfo({}); }
       onReload();
-    } catch (e) { setMsg('❌ ' + e.message); }
+    } catch (e) { setOrderRes({ ok: false, message: e.message }); }
     setSaving(false);
   };
 
@@ -107,7 +141,7 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
           <button type="button" className="bo-btn green" onClick={saveParEdit} disabled={saving}>💾 บันทึกค่าเติมเต็ม</button>
         </>}
         <button type="button" className="bo-btn ghost" onClick={onReload}>🔄 อัปเดต</button>
-        <button type="button" className="bo-btn" onClick={save} disabled={saving}>💾 บันทึกยอดนับ{reqLines.length ? ' + ส่งใบเบิก' : ''}</button>
+        <button type="button" className="bo-btn" onClick={saveCounts} disabled={saving || parEdit}>💾 บันทึกยอดนับ{filledCount ? ` (${filledCount})` : ''}</button>
       </PageHead>
       <Notice msg={msg} onClose={() => { setMsg(''); setResults(null); }} />
       {results && results.length > 0 && (
@@ -122,6 +156,7 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
           <input className="bo-input" value={staff} onChange={e => setStaff(e.target.value)} placeholder="ชื่อพนักงาน" />
           <span className="bo-label">📅 วันที่รับสินค้า *</span>
           <input type="date" className="bo-input" value={deldate} min={thaiToday()} max={addDays(thaiToday(), 30)} onChange={e => setDeldate(e.target.value)} />
+          <button type="button" className="bo-btn sky" onClick={openOrder} disabled={saving || parEdit}>📤 ส่งใบเบิก{reqLines.length ? ` (${reqLines.length})` : ''}</button>
           <span style={{ flex: 1 }} />
           <input className="bo-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 ค้นหารหัส / ชื่อสินค้า" />
         </div>
@@ -181,9 +216,56 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
           {vegCount > 0 && <span className="bo-pill ok">ใบเบิก ผัก {vegCount} รายการ</span>}
         </>}
         <span style={{ flex: 1 }} />
-        <button type="button" className="bo-btn" onClick={save} disabled={saving}>💾 บันทึกยอดนับ{reqLines.length ? ' + ส่งใบเบิก' : ''}</button>
+        <button type="button" className="bo-btn" onClick={saveCounts} disabled={saving || parEdit}>💾 บันทึกยอดนับ</button>
+        <button type="button" className="bo-btn sky" onClick={openOrder} disabled={saving || parEdit}>📤 ส่งใบเบิก{reqLines.length ? ` (${reqLines.length})` : ''}</button>
       </div>
-      <div className="bo-note">ผัก/ห้องผักแยกเป็นใบของตัวเองตามกติกาเดิมของระบบเบิกของ · ยอดนับเก็บใน POS ไว้ดู "นับครั้งก่อน" · ส่งใบเบิกไม่ผ่าน ยอดนับยังบันทึก แล้วกดส่งซ้ำได้ (จำนวนขอเบิกยังค้างอยู่)</div>
+      <div className="bo-note">ผัก/ห้องผักแยกเป็นใบของตัวเองตามกติกาเดิมของระบบเบิกของ · ยอดนับเก็บใน POS ไว้ดู "นับครั้งก่อน" · "ส่งใบเบิก" บันทึกยอดนับที่กรอกไปพร้อมกัน · ส่งไม่ผ่าน จำนวนขอเบิกยังค้างอยู่ กดส่งซ้ำได้</div>
+      {orderOpen && (
+        <div className="bo-modal-back" onClick={() => !saving && setOrderOpen(false)}>
+          <div className="bo-modal bo-order-modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="ส่งใบเบิก">
+            <div className="bo-order-head">
+              <div><b>📤 สั่งของ (ส่งใบเบิก)</b>
+                <small>ในนาม {sheet.shopCode} · {shownTotal} รายการ{shownGroups.length > 1 ? ` · แยกเป็น ${shownGroups.length} ใบ` : ''}</small></div>
+              <button type="button" onClick={() => !saving && setOrderOpen(false)} aria-label="ปิด">✕</button>
+            </div>
+            <div className="bo-order-body">
+              {shownGroups.map(([label, list]) => {
+                const res = orderRes && orderRes.results ? orderRes.results.find(x => x.label === label) : null;
+                return (
+                  <div key={label} className="bo-order-group">
+                    <div className="bo-order-glabel"><span>{label} · {list.length} รายการ</span>
+                      {res && (res.ok ? <span className="ok">✓ ส่งแล้ว เลขที่ {res.no}</span> : <span className="bad">✕ ส่งไม่สำเร็จ</span>)}</div>
+                    <table className="bo-table">
+                      <thead><tr><th>รหัส</th><th>ชื่อสินค้า</th><th className="c">หน่วย</th><th className="r">ขอเบิก</th></tr></thead>
+                      <tbody>{list.map(i => <tr key={i.code}><td>{i.code}</td><td>{i.name}</td><td className="c">{i.unit}</td><td className="r"><b>{fmt(i.qty)}</b></td></tr>)}</tbody>
+                    </table>
+                    {res && !res.ok && res.message && <div className="bo-order-err">{res.message}</div>}
+                  </div>
+                );
+              })}
+              <label className="bo-label">📅 วันรับสินค้า *</label>
+              <input type="date" className="bo-input" style={{ width: '100%' }} value={deldate} min={thaiToday()} max={addDays(thaiToday(), 30)} onChange={e => setDeldate(e.target.value)} aria-label="วันรับสินค้า" />
+              <div className="bo-note">ระบบเบิกของรันเลขที่ใบเบิกให้อัตโนมัติ{shownGroups.length > 1 ? ' · ทุกใบใช้วันที่รับเดียวกัน' : ''}{filledCount ? ` · ยอดคงเหลือที่กรอกไว้ ${filledCount} รายการ บันทึกไปพร้อมกัน` : ''}</div>
+              {orderRes && orderRes.ok && (
+                <div className="bo-order-done">
+                  <small>ส่งใบเบิกสำเร็จ · เลขที่ใบเบิก</small>
+                  <b>{orderRes.results.filter(r => r.ok).map(r => r.no).join(' , ')}</b>
+                  <small>รับวันที่ {thDate(deldate)}</small>
+                </div>
+              )}
+              {orderRes && !orderRes.ok && <div className="bo-notice bad">❌ {orderRes.message || 'ส่งใบเบิกไม่สำเร็จ'}</div>}
+            </div>
+            <div className="bo-modal-actions">
+              <button type="button" className="bo-btn ghost" onClick={() => setOrderOpen(false)} disabled={saving}>ปิด</button>
+              {!(orderRes && orderRes.ok) && (
+                <button type="button" className="bo-btn sky" onClick={sendOrder} disabled={saving || !deldate || !reqLines.length}>
+                  {saving ? 'กำลังส่ง…' : orderGroups.length > 1 ? `ยืนยันส่งใบเบิก (${orderGroups.length} ใบ)` : `ยืนยันส่งใบเบิก (${reqLines.length})`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
