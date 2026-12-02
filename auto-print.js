@@ -224,7 +224,8 @@ const printOrder = async (order, menu) => {
     for (const ticketItems of tickets) {
       const res = await printTicket({
         ip: printer.ip,
-        printerType: printer.type === 'receipt' ? 'receipt' : 'kitchen',
+        // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (เดิมออกเป็นใบเสร็จมีหัวร้าน + เปิดลิ้นชัก)
+        printerType: 'kitchen',
         orderData: { ...order, items: ticketItems, ...(config.header ? { header: config.header } : {}) }
       });
       results.push({ printer, ...res });

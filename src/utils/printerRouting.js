@@ -162,7 +162,9 @@ export const printKitchenOrder = async (order, allMenu = []) => {
     for (const ticketItems of tickets) {
       const res = await sendPrintJob({
         ip: printer.ip,
-        printerType: printer.type === 'receipt' ? 'receipt' : 'kitchen',
+        // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (ร้านที่มีเครื่องเดียว)
+        // — เดิมส่งเป็นใบเสร็จ เลยมีหัวร้าน/ที่อยู่ และเปิดลิ้นชักเก็บเงินทุกครั้งที่ส่งครัว
+        printerType: 'kitchen',
         orderData: { ...order, items: ticketItems }
       });
       results.push({ printer, ...res });
