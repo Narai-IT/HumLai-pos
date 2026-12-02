@@ -265,6 +265,12 @@ const containerMenuIds = (menu = [], isDedicated = () => false) => {
   return ids;
 };
 
+// ชื่อราคาตามช่องทางขาย (ปกติ / Takehome / Deli / Grab …) ที่ติดมากับรายการ — ครัวไม่ต้องใช้ (หัวใบบอกประเภทอยู่แล้ว)
+// ตัดออกจากใบครัว/บาร์ ไม่งั้นชุดเสริมดูเหมือนยังมีตัวเลือกเหลือ แล้วพิมพ์ "1x SET … › ปกติ" ออกมาเปล่า ๆ
+const CHANNEL_PRICE_NAMES = new Set(['ปกติ', 'ราคาปกติ', 'takehome', 'take home', 'takeaway', 'ห่อกลับบ้าน', 'กลับบ้าน', 'ห่อกลับ',
+  'deli', 'delivery', 'เดลิเวอรี่', 'lineman', 'grab', 'shopee']);
+const isChannelPriceLabel = (raw) => CHANNEL_PRICE_NAMES.has(String(raw ?? '').replace(/^\s*(↳|•)\s*/, '').trim().toLowerCase());
+
 // พิมพ์ 1 บิล แยกใบตามเครื่องพิมพ์ของแต่ละเมนู — คืน { success, printed, total, error }
 const printOrder = async (order, menu) => {
   const groups = new Map();
@@ -280,7 +286,9 @@ const printOrder = async (order, menu) => {
   // ของในชุดแบบแยกรายการ (SET A) ตามหลังบรรทัดชุดในออเดอร์ — ติดป้าย "จากชุด ..." ให้รายการเหล่านั้น
   let currentSet = null;   // { name, ids }
   (order.items || []).forEach(rawItem => {
-    let item = rawItem;
+    let item = (rawItem.subItems || []).some(isChannelPriceLabel)
+      ? { ...rawItem, subItems: rawItem.subItems.filter(x => !isChannelPriceLabel(x)) }
+      : rawItem;
     const targets = printersForItem(item, menu);
     // ตัวเลือกที่เป็นเมนูของหมวดที่มีเครื่องเฉพาะ → ไปเครื่องนั้นเป็นรายการของตัวเอง และเอาออกจากใบของรายการหลัก
     const parentName = stripQty(item.name);

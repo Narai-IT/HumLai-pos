@@ -170,6 +170,12 @@ export const containerMenuIds = (allMenu = [], isDedicated = () => false) => {
   return ids;
 };
 
+// ชื่อราคาตามช่องทางขาย (ปกติ / Takehome / Deli / Grab …) ที่ติดมากับรายการ — ครัวไม่ต้องใช้ (หัวใบบอกประเภทอยู่แล้ว)
+// ตัดออกจากใบครัว/บาร์ ไม่งั้นชุดเสริมดูเหมือนยังมีตัวเลือกเหลือ แล้วพิมพ์ "1x SET … › ปกติ" ออกมาเปล่า ๆ
+const CHANNEL_PRICE_NAMES = new Set(['ปกติ', 'ราคาปกติ', 'takehome', 'take home', 'takeaway', 'ห่อกลับบ้าน', 'กลับบ้าน', 'ห่อกลับ',
+  'deli', 'delivery', 'เดลิเวอรี่', 'lineman', 'grab', 'shopee']);
+const isChannelPriceLabel = (raw) => CHANNEL_PRICE_NAMES.has(String(raw ?? '').replace(/^\s*(↳|•)\s*/, '').trim().toLowerCase());
+
 // แบ่งรายการอาหารออกเป็นกลุ่มตามเครื่องพิมพ์ที่ต้องไป
 export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrinters()) => {
   const groups = new Map();
@@ -192,7 +198,9 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
     ? { ...it, subItems: [...(it.subItems || []), `↳ จากชุด ${setName}`] }
     : { ...it, allPopups: [...(it.allPopups || []), { name: `จากชุด ${setName}`, price: 0 }] });
   items.forEach(rawItem => {
-    let item = rawItem;
+    let item = rawItem.isFlattened && (rawItem.subItems || []).some(isChannelPriceLabel)
+      ? { ...rawItem, subItems: rawItem.subItems.filter(x => !isChannelPriceLabel(x)) }
+      : rawItem;
     const name = stripQty(item.isFlattened ? item.name : item.food?.name);
     const menuItem = allMenu.find(m => stripQty(m.name) === name || (m.nameEn && stripQty(m.nameEn) === name));
     if (menuItem && currentSet && currentSet.ids.has(String(menuItem.id))) item = withSetLabel(item, currentSet.name);
