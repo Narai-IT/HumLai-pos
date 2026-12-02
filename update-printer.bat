@@ -30,6 +30,8 @@ if not exist "%~dp0.git" (
 for /f %%i in ('git rev-parse HEAD') do set "OLDREV=%%i"
 
 echo [1/3] ดึงโค้ดล่าสุดจาก GitHub...
+rem package-lock.json ถูก npm install ในเครื่องนี้เขียนใหม่เองได้ (ไม่ใช่คนแก้) — คืนเป็นของ GitHub ก่อนดึง ไม่งั้น git pull ไม่ยอม
+git checkout -- package-lock.json >nul 2>&1
 git pull --ff-only origin main
 if errorlevel 1 (
   echo.
