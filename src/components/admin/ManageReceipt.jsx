@@ -202,7 +202,7 @@ const ManageReceipt = ({ receiptSettings, onSaved, branches = [], branchId = '' 
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>1x ข้าวมันไก่</span><span>฿69.00</span></div>
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: 14 }}><span>ยอดสุทธิ</span><span>69.00</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: 14 }}><span>ยอดสุทธิ</span><span>฿69.00</span></div>
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
             {isAbb && <>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>มูลค่าสินค้าเสียภาษี</span><span>64.49</span></div>

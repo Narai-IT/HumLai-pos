@@ -627,7 +627,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       const totalNum = Number.isFinite(Number(orderData.totalAmount)) && orderData.totalAmount !== '' && orderData.totalAmount != null
         ? Number(orderData.totalAmount) : parseMoney(orderData.total);
       printer.setTextDoubleHeight();
-      printer.println(L.leftRight(isPreBill ? 'ยอดที่ต้องชำระ' : 'ยอดสุทธิ', money2(totalNum)));
+      printer.println(L.leftRight(isPreBill ? 'ยอดที่ต้องชำระ' : 'ยอดสุทธิ', '฿' + money2(totalNum)));
       printer.setTextNormal();
       printer.println(L.sep);
       if (isAbb) {
