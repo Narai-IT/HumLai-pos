@@ -157,9 +157,10 @@ export const containerMenuIds = (allMenu = [], isDedicated = () => false) => {
     const id = String(m && m.id);
     // มีเมนูที่เพิ่มอัตโนมัติ = อาหารพิมพ์เป็นบรรทัดของตัวเองอยู่แล้ว
     if (Array.isArray(m && m.bundledItems) && m.bundledItems.length) { ids.add(id); return; }
-    // ชุดเสริมที่ป๊อปอัพของตัวเองมีแต่ของที่ออกเครื่องอื่น (เครื่องดื่ม/ของหวาน) = ไม่มีอาหารให้ครัวทำ
+    // ชุดเสริมที่ไม่มีอาหารของตัวเอง: ป๊อปอัพของชุดแต่ละอันเป็นแบบ "แยกรายการ" (ของที่เลือกพิมพ์เป็นบรรทัดของตัวเอง เช่น SET A)
+    // หรือมีแต่ของที่ออกเครื่องอื่น (เครื่องดื่ม/ของหวาน เช่น SET B)
     const own = popupsOf(m);
-    if (addOn.has(id) && own.length && own.every(pp => pp.items.length && pp.items.every(isDedicated))) ids.add(id);
+    if (addOn.has(id) && own.length && own.every(pp => pp.separate || (pp.items.length && pp.items.every(isDedicated)))) ids.add(id);
   });
   return ids;
 };
@@ -206,17 +207,15 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
 
     let parent = item;
     let notes = [];
-    if (moved.length) {
-      const movedIdx = new Set(moved.map(m => m.idx));
-      const keepIdx = options.map((_, k) => k).filter(k => !movedIdx.has(k));
-      notes = keepIdx.map(k => options[k]).filter(o => /^\s*📝/.test(String(o || '')));
-      const onlyNotesLeft = keepIdx.length === notes.length;
-      // ชุดที่ไม่มีอาหารของตัวเอง (เช่น SET B ที่เลือกจากป๊อปอัพ) และของข้างในไปออกเครื่องอื่นหมด → ไม่พิมพ์ที่ครัว
-      if (onlyNotesLeft && isContainer(menuItem)) parent = null;
-      else parent = item.isFlattened
-        ? { ...item, subItems: keepIdx.map(k => item.subItems[k]) }
-        : { ...item, allPopups: keepIdx.map(k => item.allPopups[k]) };
-    }
+    const movedIdx = new Set(moved.map(m => m.idx));
+    const keepIdx = options.map((_, k) => k).filter(k => !movedIdx.has(k));
+    notes = keepIdx.map(k => options[k]).filter(o => /^\s*📝/.test(String(o || '')));
+    // ชุดที่ไม่มีอาหารของตัวเอง (SET A: ของในชุดพิมพ์เป็นบรรทัดของตัวเอง · SET B: ของในชุดไปออกเครื่องอื่น)
+    // ไม่เหลืออะไรให้ครัวทำ → ไม่พิมพ์บรรทัดชุด (หมายเหตุของชุดตามไปกับของที่ย้ายไป ถ้าไม่มีของที่ย้าย ยังพิมพ์ชุดพร้อมหมายเหตุ)
+    if (isContainer(menuItem) && keepIdx.length === notes.length && (moved.length || !notes.length)) parent = null;
+    else if (moved.length) parent = item.isFlattened
+      ? { ...item, subItems: keepIdx.map(k => item.subItems[k]) }
+      : { ...item, allPopups: keepIdx.map(k => item.allPopups[k]) };
     if (parent) targets.forEach(printer => add(printer, parent));
 
     moved.forEach(m => {

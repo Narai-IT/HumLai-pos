@@ -245,9 +245,10 @@ const containerMenuIds = (menu = [], isDedicated = () => false) => {
     const id = String(m && m.id);
     // มีเมนูที่เพิ่มอัตโนมัติ = อาหารพิมพ์เป็นบรรทัดของตัวเองอยู่แล้ว
     if (Array.isArray(m && m.bundledItems) && m.bundledItems.length) { ids.add(id); return; }
-    // ชุดเสริมที่ป๊อปอัพของตัวเองมีแต่ของที่ออกเครื่องอื่น (เครื่องดื่ม/ของหวาน) = ไม่มีอาหารให้ครัวทำ
+    // ชุดเสริมที่ไม่มีอาหารของตัวเอง: ป๊อปอัพของชุดแต่ละอันเป็นแบบ "แยกรายการ" (ของที่เลือกพิมพ์เป็นบรรทัดของตัวเอง เช่น SET A)
+    // หรือมีแต่ของที่ออกเครื่องอื่น (เครื่องดื่ม/ของหวาน เช่น SET B)
     const own = popupsOf(m);
-    if (addOn.has(id) && own.length && own.every(pp => pp.items.length && pp.items.every(isDedicated))) ids.add(id);
+    if (addOn.has(id) && own.length && own.every(pp => pp.separate || (pp.items.length && pp.items.every(isDedicated)))) ids.add(id);
   });
   return ids;
 };
@@ -280,15 +281,13 @@ const printOrder = async (order, menu) => {
       if (elsewhere.length) moved.push({ idx, printers: elsewhere, name: optName, count });
     });
     let parent = item;
-    let notes = [];
-    if (moved.length) {
-      const movedIdx = new Set(moved.map(m => m.idx));
-      const keepIdx = options.map((_, k) => k).filter(k => !movedIdx.has(k));
-      notes = keepIdx.map(k => options[k]).filter(o => /^\s*(↳\s*)?📝/.test(String(o || '')));
-      // ชุดที่ไม่มีอาหารของตัวเอง และของข้างในไปออกเครื่องอื่นหมด → ไม่พิมพ์ที่ครัว
-      if (keepIdx.length === notes.length && parentMenu && containerIds.has(String(parentMenu.id))) parent = null;
-      else parent = { ...item, subItems: keepIdx.map(k => options[k]) };
-    }
+    const movedIdx = new Set(moved.map(m => m.idx));
+    const keepIdx = options.map((_, k) => k).filter(k => !movedIdx.has(k));
+    const notes = keepIdx.map(k => options[k]).filter(o => /^\s*(↳\s*)?📝/.test(String(o || '')));
+    // ชุดที่ไม่มีอาหารของตัวเอง (SET A: ของในชุดพิมพ์เป็นบรรทัดของตัวเอง · SET B: ของในชุดไปออกเครื่องอื่น) ไม่เหลืออะไรให้ครัวทำ → ไม่พิมพ์
+    const isContainer = !!parentMenu && containerIds.has(String(parentMenu.id));
+    if (isContainer && keepIdx.length === notes.length && (moved.length || !notes.length)) parent = null;
+    else if (moved.length) parent = { ...item, subItems: keepIdx.map(k => options[k]) };
     if (parent) targets.forEach(printer => add(printer, parent));
     moved.forEach(m => {
       const q = parentQty * m.count;
