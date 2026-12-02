@@ -448,9 +448,24 @@ const PosSalesScreen = ({
   // ยอดที่ลูกค้าต้องจ่ายเพิ่มหลังหัก Voucher (เกินยอดไม่ทอน)
   const amountDue = Math.max(0, Math.round((grandTotal - voucherTotal) * 100) / 100);
 
-  // ใบแจ้งยอดให้ลูกค้าตรวจก่อนจ่าย — พิมพ์เฉพาะของที่เข้าบิลแล้ว
+  // รายการในตะกร้า (ยังไม่ส่งครัว) สำหรับใบแจ้งยอด — ตัวเลือกแบบเดียวกับที่บันทึกเข้าบิลตอนส่ง
+  const cartBillLines = () => cart.map(i => {
+    const qty = i.quantity || 1;
+    const name = (i.food && i.food.name) || '';
+    const subs = [];
+    if (i.spice && i.spice.name) subs.push(`ความเผ็ด: ${i.spice.name}`);
+    const grouped = [];
+    (i.allPopups || []).forEach(p => { const g = grouped.find(x => x.name === p.name); if (g) g.count += 1; else grouped.push({ name: p.name, count: 1 }); });
+    grouped.forEach(g => subs.push(g.count > 1 ? `${g.name} ×${g.count}` : g.name));
+    if (i.promo && i.promo.id !== 'none' && i.promo.name) subs.push(i.promo.name);
+    if (i.note && String(i.note).trim()) subs.push(`📝 ${String(i.note).trim()}`);
+    return { isFlattened: true, name: qty > 1 ? `${name} (x${qty})` : name, amount: unitPrice(i) * qty, subItems: subs };
+  });
+
+  // ใบแจ้งยอดให้ลูกค้าตรวจก่อนจ่าย — รวมของที่ส่งครัวแล้ว + ของในตะกร้าที่ยังไม่ส่ง
+  // (พิมพ์ใบแจ้งยอด/ให้ลูกค้าสแกนจ่ายก่อน แล้วค่อยกดส่งรายการอาหารเข้าครัวได้) · ยอดรวม/ส่วนลด/VAT คิดรวมตะกร้าอยู่แล้ว
   const handlePrintPreBill = () => {
-    if (sentItems.length === 0) {
+    if (sentItems.length === 0 && cart.length === 0) {
       alert(t('ยังไม่มีรายการในบิล', 'Nothing on the bill yet.'));
       return;
     }
@@ -471,7 +486,7 @@ const PosSalesScreen = ({
     onPrintPreBill({
       orderNumber: `โต๊ะ ${tableNumber}`,
       customerDetails: { name: `โต๊ะ ${tableNumber}${guests ? ` (${guests} ท่าน)` : ''}` },
-      items: sentItems.map(o => {
+      items: [...sentItems.map(o => {
         const qty = Number(o.Quantity) || 1;
         return {
           isFlattened: true,
@@ -480,7 +495,7 @@ const PosSalesScreen = ({
           amount: (Number(o.ItemPrice) || 0) * qty,
           subItems: o.Options ? String(o.Options).split(', ').filter(Boolean) : []
         };
-      }),
+      }), ...cartBillLines()],
       summary,
       total: amountDue.toLocaleString(),
       totalAmount: amountDue   // ยอดตัวเลขสำหรับ QR สแกนจ่ายท้ายบิล (หัก Voucher แล้ว)
@@ -966,15 +981,7 @@ const PosSalesScreen = ({
                 </button>
               )}
             </div>
-            <button
-              className="pos2-tool"
-              onClick={handlePrintPreBill}
-              disabled={sentItems.length === 0}
-              title={t('พิมพ์ใบแจ้งยอดให้ลูกค้าตรวจก่อนชำระเงิน', 'Print a check bill for the customer')}
-              style={{ width: '100%', marginTop: '0.4rem', justifyContent: 'center' }}
-            >
-              <Printer size={14} /> {t('พิมพ์ใบแจ้งยอด', 'Print check bill')}{vouchers.length ? ` (QR ฿${amountDue.toLocaleString()})` : ''}
-            </button>
+            {/* ปุ่มพิมพ์ใบแจ้งยอดย้ายไปแถวล่าง ก่อนปุ่มส่งรายการอาหาร */}
 
             <div className="pos2-sum">
               <span>{t('ส่งครัวแล้ว', 'Sent')}</span><b>฿{sentTotal.toLocaleString()}</b>
@@ -1031,6 +1038,11 @@ const PosSalesScreen = ({
                 </button>
               ) : (
                 <>
+                  {/* ลำดับการใช้: พิมพ์ใบแจ้งยอด (ลูกค้าตรวจ/สแกนจ่าย) → ส่งรายการอาหารเข้าครัว → ชำระเงิน */}
+                  <button className="pos2-prebill" onClick={handlePrintPreBill} disabled={(sentItems.length === 0 && cart.length === 0) || !tableNumber}
+                    title={t('พิมพ์ใบแจ้งยอดให้ลูกค้าตรวจ/สแกนจ่าย — รวมรายการที่ยังไม่ส่งครัว', 'Print a check bill (includes unsent items)')}>
+                    🧾 {t('พิมพ์ใบแจ้งยอด', 'Check bill')}{vouchers.length ? ` (QR ฿${amountDue.toLocaleString()})` : ''}
+                  </button>
                   <button className="pos2-send" onClick={onSendOrder} disabled={cart.length === 0 || !tableNumber}>
                     ✅ {t('ส่งรายการอาหาร', 'Send order')}
                   </button>

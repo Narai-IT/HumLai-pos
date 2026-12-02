@@ -657,9 +657,9 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
         catch (err) { console.error('Pay QR print skipped:', err.message || err); qrNote = `ไม่มี QR สแกนจ่าย: พิมพ์รูป QR ไม่ได้ (${err.message || err})`; }
         if (qrPrinted) {
           const amt = (Number(payQr.amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          printer.println(`ยอดชำระ B ${amt}`);
+          printer.println(`ยอดชำระ ฿${amt}`);
           if (clean(payQr.shop)) printer.println(clean(payQr.shop));
-          printer.println(payQr.dynamic ? "ยอดเงินขึ้นอัตโนมัติ ไม่ต้องพิมพ์" : `กรุณาใส่ยอด B ${amt} ในแอปธนาคาร`);
+          printer.println(payQr.dynamic ? "ยอดเงินขึ้นอัตโนมัติ ไม่ต้องพิมพ์" : `กรุณาใส่ยอด ฿${amt} ในแอปธนาคาร`);
           printer.println("โอนแล้วแสดงสลิปให้พนักงาน");
         }
       }
