@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import { getMemberMenuSettings } from './memberMenu.js';
 import { query } from './db.js';
+import { getBranchAliases } from './branch.js';
 
 const TIMEOUT_MS = 6000;
 const MAX_ATTEMPTS = 200;            // ราว 2-3 วันเมื่อรวมช่วงรอที่ยืดออกเรื่อย ๆ
@@ -23,8 +24,33 @@ function keys() {
   try { keysCache = JSON.parse(process.env.CRM_KEYS || '{}') || {}; } catch { keysCache = {}; console.error('[crm] CRM_KEYS ไม่ใช่ JSON ที่ถูกต้อง'); }
   return keysCache;
 }
+// รหัสสาขาเดิม → สาขาจริง (หลังบ้าน > สาขา > รหัสสาขาเดิม เช่น admin → UHC) — โหลดเก็บไว้ ใช้ตอนหากุญแจ
+let aliasMap = {};
+const refreshAliases = () => getBranchAliases().then(m => { aliasMap = m || {}; }).catch(() => {});
+refreshAliases();
+const aliasTimer = setInterval(refreshAliases, 60 * 1000);
+if (aliasTimer.unref) aliasTimer.unref();
+
 // กุญแจของสาขา · มีสาขาเดียวใส่ "*" แทนรหัสสาขาได้
-const keyFor = (branchId) => keys()[String(branchId || '')] || keys()['*'] || '';
+// ไม่มีกุญแจของรหัสนี้ตรง ๆ → ลองตัวพิมพ์เล็ก/ใหญ่ไม่ตรงกัน → กุญแจของรหัสสาขาเดิมที่ชี้มาที่สาขานี้
+// (เปลี่ยนรหัสสาขา admin เป็น UHC แล้ว CRM_KEYS ใน .env ยังเป็น "admin" — ใช้กุญแจเดิมไปก่อนได้)
+const keyFor = (branchId) => {
+  const all = keys();
+  const id = String(branchId || '');
+  if (all[id]) return all[id];
+  const lower = id.toLowerCase();
+  const byName = (name) => { const hit = Object.keys(all).find(k => k !== '*' && k.toLowerCase() === name); return hit ? all[hit] : ''; };
+  if (lower) {
+    const same = byName(lower);
+    if (same) return same;
+    for (const [oldId, newId] of Object.entries(aliasMap)) {
+      if (String(newId).toLowerCase() !== lower) continue;
+      const old = byName(String(oldId).toLowerCase());
+      if (old) return old;
+    }
+  }
+  return all['*'] || '';
+};
 export const crmEnabled = (branchId) => !!base() && !!keyFor(branchId);
 
 // CRM ไม่ตอบเมื่อไม่นานนี้ → ไม่รอส่งตอนปิดบิล (ไม่ให้แคชเชียร์ต้องรอทุกบิลตอนเน็ตล่ม) ปล่อยให้คิวส่งซ้ำแทน
