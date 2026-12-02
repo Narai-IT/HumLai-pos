@@ -134,21 +134,26 @@ const dedicatedPrinters = (menuItem, printers) => {
 
 // เมนูที่เป็น "ชุด" ไม่มีอาหารของตัวเอง: มีเมนูที่เพิ่มอัตโนมัติ (อาหารพิมพ์เป็นบรรทัดของตัวเองอยู่แล้ว)
 // หรือถูกเลือกจากป๊อปอัพของเมนูอื่นแบบแยกรายการ (เช่น SET B ที่สั่งพ่วงกับข้าวมันไก่)
+// ป๊อปอัพของเมนู: [{ separate, items }] · ตัวเลือก = เมนูในหมวดที่ตั้ง (กรองเฉพาะรายการที่เลือกไว้ ถ้ามี) — แบบเดียวกับ OrderWizardModal
+const popupsOfMenu = (m, allMenu) => {
+  const cfg = m && m.popupConfig && typeof m.popupConfig === 'object' ? m.popupConfig : {};
+  const out = [];
+  [1, 2, 3, 4, 5, 6].forEach(n => {
+    if (cfg[`hasPopup${n}`] === false) return;
+    const only = (Array.isArray(cfg[`popup${n}Items`]) ? cfg[`popup${n}Items`] : []).map(x => String(x && typeof x === 'object' ? x.id : x));
+    const cat = String(cfg[`popup${n}Category`] || '');
+    if (!cat && !only.length) return;
+    const items = allMenu.filter(o => (!cat || String(o.category || '') === cat) && (!only.length || only.includes(String(o.id))));
+    out.push({ separate: cfg[`popup${n}Separate`] !== false, items });
+  });
+  return out;
+};
+
+// ชุด → id ของเมนูที่เลือกจากป๊อปอัพแบบแยกรายการของชุดนั้น (ของในชุด SET A ที่ขึ้นเป็นบรรทัดของตัวเอง)
+export const separateChildIds = (m, allMenu = []) => new Set(popupsOfMenu(m, allMenu).filter(pp => pp.separate).flatMap(pp => pp.items.map(o => String(o.id))));
+
 export const containerMenuIds = (allMenu = [], isDedicated = () => false) => {
-  // ตัวเลือกของป๊อปอัพ n = เมนูในหมวดที่ตั้ง (กรองเฉพาะรายการที่เลือกไว้ ถ้ามี) — แบบเดียวกับ OrderWizardModal
-  const popupsOf = (m) => {
-    const cfg = m && m.popupConfig && typeof m.popupConfig === 'object' ? m.popupConfig : {};
-    const out = [];
-    [1, 2, 3, 4, 5, 6].forEach(n => {
-      if (cfg[`hasPopup${n}`] === false) return;
-      const only = (Array.isArray(cfg[`popup${n}Items`]) ? cfg[`popup${n}Items`] : []).map(x => String(x && typeof x === 'object' ? x.id : x));
-      const cat = String(cfg[`popup${n}Category`] || '');
-      if (!cat && !only.length) return;
-      const items = allMenu.filter(o => (!cat || String(o.category || '') === cat) && (!only.length || only.includes(String(o.id))));
-      out.push({ separate: cfg[`popup${n}Separate`] !== false, items });
-    });
-    return out;
-  };
+  const popupsOf = (m) => popupsOfMenu(m, allMenu);
   // เมนูที่ถูกเลือกจากป๊อปอัพของเมนูอื่นแบบแยกรายการ (เช่น SET B ที่สั่งพ่วงกับข้าวมันไก่)
   const addOn = new Set();
   allMenu.forEach(m => popupsOf(m).forEach(pp => { if (pp.separate) pp.items.forEach(o => addOn.add(String(o.id))); }));
@@ -181,9 +186,17 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
     const g = groups.get(key);
     if (!g.items.includes(item)) g.items.push(item);
   };
-  items.forEach(item => {
+  // ของในชุดแบบแยกรายการ (SET A) ตามหลังบรรทัดชุดในออเดอร์ — จำชุดล่าสุดไว้ติดป้าย "จากชุด ..." ให้รายการเหล่านั้น
+  let currentSet = null;   // { name, ids }
+  const withSetLabel = (it, setName) => (it.isFlattened
+    ? { ...it, subItems: [...(it.subItems || []), `↳ จากชุด ${setName}`] }
+    : { ...it, allPopups: [...(it.allPopups || []), { name: `จากชุด ${setName}`, price: 0 }] });
+  items.forEach(rawItem => {
+    let item = rawItem;
     const name = stripQty(item.isFlattened ? item.name : item.food?.name);
     const menuItem = allMenu.find(m => stripQty(m.name) === name || (m.nameEn && stripQty(m.nameEn) === name));
+    if (menuItem && currentSet && currentSet.ids.has(String(menuItem.id))) item = withSetLabel(item, currentSet.name);
+    else currentSet = isContainer(menuItem) ? { name, ids: separateChildIds(menuItem, allMenu) } : null;
     const targets = printersForMenuItem(menuItem, printers);
 
     if (targets.length === 0) {
