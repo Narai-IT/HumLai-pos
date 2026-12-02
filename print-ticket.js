@@ -70,15 +70,18 @@ const tableLineOf = (orderData, dining) => {
 
 // ── ใบกำกับภาษีเต็มรูป (กระดาษม้วน) ──
 // หน้าเว็บส่งข้อมูลใบที่เซิร์ฟเวอร์ออกเลขแล้วมาใน orderData.taxInvoice (+ amountText = ยอดเป็นตัวอักษร)
+// ตัวอักษรต่อบรรทัด (Font A): กระดาษ 58mm = 32 · 80mm = 48
+// ใบลูกค้า (ใบเสร็จ/ใบแจ้งยอด/ใบกำกับ/ปิดยอด/บัตรคิว) ใช้ขนาดกระดาษที่ตั้งในหลังบ้าน > ใบเสร็จ · ใบครัวใช้ 32 แบบเดิม
+const COLS = { 58: 32, 80: 48 };
 const LINE = 32;
 // สระบน/ล่างและวรรณยุกต์ไทยไม่กินช่อง — นับความกว้างจริงเพื่อจัดชิดขวาให้ตรง
 const widthOf = (s) => String(s).replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '').length;
-const leftRight = (left, right) => {
-  const gap = LINE - widthOf(left) - widthOf(right);
-  return gap >= 1 ? left + ' '.repeat(gap) + right : `${left}\n${' '.repeat(Math.max(0, LINE - widthOf(right)))}${right}`;
+const leftRightAt = (cols, left, right) => {
+  const gap = cols - widthOf(left) - widthOf(right);
+  return gap >= 1 ? left + ' '.repeat(gap) + right : `${left}\n${' '.repeat(Math.max(0, cols - widthOf(right)))}${right}`;
 };
 // ตัดข้อความยาวเป็นหลายบรรทัดตามความกว้างกระดาษ (ตัดที่ช่องว่างถ้าทำได้)
-const wrap = (text, width = LINE) => {
+const wrapText = (text, width = LINE) => {
   const out = [];
   String(text || '').split(/\r?\n/).forEach(para => {
     let line = '';
@@ -98,6 +101,13 @@ const wrap = (text, width = LINE) => {
   });
   return out;
 };
+// การจัดหน้าตามความกว้างกระดาษของงานพิมพ์นั้น (ส่งเป็นพารามิเตอร์ — งานพิมพ์หลายใบพร้อมกันคนละขนาดไม่ปนกัน)
+const layout = (cols = LINE) => ({
+  cols,
+  sep: '-'.repeat(cols),
+  leftRight: (left, right) => leftRightAt(cols, left, right),
+  wrap: (text, width = cols) => wrapText(text, width)
+});
 // สถานประกอบการตาม ภ.พ.20: ว่าง / 00000 = สำนักงานใหญ่ · อื่น ๆ = สาขาที่ 00001
 const taxBranchText = (v) => {
   const d = String(v ?? '').replace(/\D/g, '');
@@ -126,16 +136,16 @@ const thaiDateTime = (iso) => {
   return d.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
-const printTaxInvoice = (printer, inv, copy) => {
+const printTaxInvoice = (printer, inv, copy, L = layout()) => {
   const seller = inv.seller || {};
   const buyer = inv.buyer || {};
-  const rule = () => printer.println('-'.repeat(LINE));
+  const rule = () => printer.println(L.sep);
 
   printer.alignCenter();
   printer.bold(true);
-  wrap(seller.name).forEach(l => printer.println(l));
+  L.wrap(seller.name).forEach(l => printer.println(l));
   printer.bold(false);
-  wrap(seller.address).forEach(l => printer.println(l));
+  L.wrap(seller.address).forEach(l => printer.println(l));
   if (seller.phone) printer.println(`โทร ${seller.phone}`);
   printer.println(`เลขผู้เสียภาษี ${fmtTaxId(seller.taxId)}`);
   printer.println(`(${seller.branchLabel || 'สำนักงานใหญ่'})`);
@@ -153,29 +163,29 @@ const printTaxInvoice = (printer, inv, copy) => {
   printer.println(`อ้างอิงบิล ${inv.orderNumber || '-'}`);
   rule();
   printer.println('ผู้ซื้อ');
-  wrap(buyer.name).forEach(l => printer.println(l));
+  L.wrap(buyer.name).forEach(l => printer.println(l));
   printer.println(`เลขผู้เสียภาษี ${fmtTaxId(buyer.taxId)}`);
   printer.println(buyerBranchText(buyer.branch));
-  wrap(buyer.address).forEach(l => printer.println(l));
+  L.wrap(buyer.address).forEach(l => printer.println(l));
   rule();
 
   (inv.items || []).forEach(it => {
-    if (it.adjustment) { printer.println(leftRight(it.name, money2(it.amount))); return; }
+    if (it.adjustment) { printer.println(L.leftRight(it.name, money2(it.amount))); return; }
     const name = `${it.qty}x ${it.name}`;
     const amount = money2(it.amount);
-    const lines = wrap(name, LINE - widthOf(amount) - 1);
-    lines.forEach((l, i) => printer.println(i === lines.length - 1 ? leftRight(l, amount) : l));
+    const lines = L.wrap(name, L.cols - widthOf(amount) - 1);
+    lines.forEach((l, i) => printer.println(i === lines.length - 1 ? L.leftRight(l, amount) : l));
     if (Number(it.qty) > 1) printer.println(`   @ ${money2(it.unitPrice)}`);
   });
   rule();
-  printer.println(leftRight('มูลค่าก่อนภาษี', money2(inv.subtotal)));
-  printer.println(leftRight(`ภาษีมูลค่าเพิ่ม ${inv.vatRate}%`, money2(inv.vatAmount)));
+  printer.println(L.leftRight('มูลค่าก่อนภาษี', money2(inv.subtotal)));
+  printer.println(L.leftRight(`ภาษีมูลค่าเพิ่ม ${inv.vatRate}%`, money2(inv.vatAmount)));
   printer.bold(true);
-  printer.println(leftRight('รวมทั้งสิ้น', money2(inv.total)));
+  printer.println(L.leftRight('รวมทั้งสิ้น', money2(inv.total)));
   printer.bold(false);
   if (inv.amountText) {
     printer.alignCenter();
-    wrap(`(${inv.amountText})`).forEach(l => printer.println(l));
+    L.wrap(`(${inv.amountText})`).forEach(l => printer.println(l));
   }
   printer.alignLeft();
   rule();
@@ -183,17 +193,17 @@ const printTaxInvoice = (printer, inv, copy) => {
   printer.println('ผู้รับเงิน ______________________');
   if (inv.cancelled && inv.cancelReason) {
     printer.println('');
-    wrap(`ยกเลิก: ${inv.cancelReason}`).forEach(l => printer.println(l));
+    L.wrap(`ยกเลิก: ${inv.cancelReason}`).forEach(l => printer.println(l));
   }
 };
 
 // รายงานปิดยอดประจำวัน — หน้าเว็บคำนวณยอดมาให้ (src/utils/dailyClosePrint.js) ฝั่งนี้จัดหน้าอย่างเดียว
-const printDailyClose = (printer, r) => {
-  const rule = () => printer.println('-'.repeat(LINE));
-  const row = (k, v) => printer.println(leftRight(k, v));
+const printDailyClose = (printer, r, L = layout()) => {
+  const rule = () => printer.println(L.sep);
+  const row = (k, v) => printer.println(L.leftRight(k, v));
 
   printer.alignCenter();
-  if (r.shopName) { printer.bold(true); wrap(r.shopName).forEach(l => printer.println(l)); printer.bold(false); }
+  if (r.shopName) { printer.bold(true); L.wrap(r.shopName).forEach(l => printer.println(l)); printer.bold(false); }
   if (r.taxId) printer.println(`เลขผู้เสียภาษี ${r.taxId}`);
   if (r.posId) printer.println(`POS ID: ${r.posId}`);
   rule();
@@ -230,8 +240,8 @@ const printDailyClose = (printer, r) => {
     printer.println('การใช้ส่วนลด');
     r.discounts.forEach(d => {
       const amount = money2(d.amount);
-      const lines = wrap(printable(`${d.count}x ${d.name}`), LINE - widthOf(amount) - 1);
-      lines.forEach((l, i) => printer.println(i === lines.length - 1 ? leftRight(l, amount) : l));
+      const lines = L.wrap(printable(`${d.count}x ${d.name}`), L.cols - widthOf(amount) - 1);
+      lines.forEach((l, i) => printer.println(i === lines.length - 1 ? L.leftRight(l, amount) : l));
     });
     row(`รวมส่วนลด ${r.discountBills || 0} บิล`, money2(r.discountTotal ?? r.discount));
     rule();
@@ -247,8 +257,8 @@ const printDailyClose = (printer, r) => {
     printer.println('ยอดขายตามเมนู');
     (r.menu || []).forEach(m => {
       const amount = money2(m.revenue);
-      const lines = wrap(`${m.qty}x ${m.name}`, LINE - widthOf(amount) - 1);
-      lines.forEach((l, i) => printer.println(i === lines.length - 1 ? leftRight(l, amount) : l));
+      const lines = L.wrap(`${m.qty}x ${m.name}`, L.cols - widthOf(amount) - 1);
+      lines.forEach((l, i) => printer.println(i === lines.length - 1 ? L.leftRight(l, amount) : l));
     });
     rule();
   }
@@ -260,12 +270,12 @@ const printDailyClose = (printer, r) => {
 // ให้ผู้เรียกตัดสินใจเองว่าจะตอบ HTTP อะไรหรือจะลองใหม่ไหม
 // ── บัตรคิว ──
 // q = { code, kindLabel, guests, ahead, estimateMin, name, issuedAt, qr: { image, url } }
-const printQueueTicket = async (printer, q, header) => {
+const printQueueTicket = async (printer, q, header, L = layout()) => {
   const clean = (v) => String(v || '').trim();
   let note = '';
   printer.alignCenter();
   if (clean(header.name)) printer.println(printable(clean(header.name)));
-  printer.println("--------------------------------");
+  printer.println(L.sep);
   printer.setTextDoubleHeight();
   printer.println('บัตรคิว / QUEUE');
   printer.setTextNormal();
@@ -277,17 +287,17 @@ const printQueueTicket = async (printer, q, header) => {
   printer.setTextDoubleHeight();
   printer.println(printable([clean(q.kindLabel), q.guests ? `${q.guests} ท่าน` : ''].filter(Boolean).join(' · ')));
   printer.setTextNormal();
-  printer.println("--------------------------------");
+  printer.println(L.sep);
   printer.alignLeft();
-  if (clean(q.name)) printer.println(printable(leftRight('ชื่อ', clean(q.name))));
-  printer.println(leftRight('รอก่อนหน้า', `${Number(q.ahead) || 0} คิว`));
+  if (clean(q.name)) printer.println(printable(L.leftRight('ชื่อ', clean(q.name))));
+  printer.println(L.leftRight('รอก่อนหน้า', `${Number(q.ahead) || 0} คิว`));
   const est = Number(q.estimateMin) || 0;
-  printer.println(leftRight('เวลารอโดยประมาณ', est > 0 ? `~${est} นาที` : 'เร็ว ๆ นี้'));
+  printer.println(L.leftRight('เวลารอโดยประมาณ', est > 0 ? `~${est} นาที` : 'เร็ว ๆ นี้'));
   const at = q.issuedAt ? new Date(q.issuedAt) : new Date();
   const when = at.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'Asia/Bangkok' })
     + ' ' + at.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
-  printer.println(leftRight('ออกบัตร', when));
-  printer.println("--------------------------------");
+  printer.println(L.leftRight('ออกบัตร', when));
+  printer.println(L.sep);
   printer.alignCenter();
   const qr = q.qr && typeof q.qr === 'object' ? q.qr : null;
   const m = qr ? /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(qr.image || '')) : null;
@@ -305,16 +315,29 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
   if (!ip) return { success: false, stage: 'connect', error: 'ยังไม่ได้ระบุ IP ของเครื่องพิมพ์' };
 
   try {
+    // ความกว้างบรรทัดตามกระดาษที่ตั้งในหลังบ้าน > ใบเสร็จ (header.paper) · หน้าเว็บรุ่นเก่าไม่ส่งมา = 32 แบบเดิม · ใบครัว = 32 เสมอ
+    const paper = orderData.header && typeof orderData.header === 'object' ? Number(orderData.header.paper) : 0;
+    const L = layout(printerType === 'kitchen' ? LINE : COLS[paper] || LINE);
     const printer = new ThermalPrinter({
       type: PrinterTypes.EPSON,
       interface: `tcp://${ip}:9100`,
       characterSet: 'PC858_EURO',
       removeSpecialCharacters: false,
       lineCharacter: '=',
+      // ใบลูกค้า: ตัดบรรทัดเองตามความกว้างจริง (สระบน/ล่างไม่กินช่อง) — ตัวตัดของไลบรารีนับสระเป็นตัวอักษร ทำให้บรรทัดกว้าง 48 ถูกตัดกลางบรรทัด
+      ...(printerType !== 'kitchen' ? { breakLine: 'NONE' } : {}),
       options: {
         timeout: 5000
       }
     });
+
+    if (printerType !== 'kitchen') {
+      const rawPrintln = printer.println.bind(printer);
+      printer.println = (text) => {
+        const t = String(text ?? '');
+        (t.trim() ? wrapText(t, L.cols) : ['']).forEach(line => rawPrintln(line));
+      };
+    }
 
     // ใช้ node-thermal-printer จัดหน้าอย่างเดียว ส่วนการส่งไปเครื่องทำเองใน printer-net.js
     // (เปิด socket ครั้งเดียว ถามสถานะกระดาษ/ฝา แล้วปิดแบบรอข้อมูลออกครบ)
@@ -333,7 +356,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
     // ใบกำกับภาษีเต็มรูป — รูปแบบของตัวเอง ไม่ใช้หัวใบเสร็จ และไม่เปิดลิ้นชัก
     if (printerType === 'taxinvoice') {
       if (!orderData.taxInvoice) return { success: false, stage: 'format', error: 'ไม่มีข้อมูลใบกำกับภาษี' };
-      printTaxInvoice(printer, orderData.taxInvoice, !!orderData.copy);
+      printTaxInvoice(printer, orderData.taxInvoice, !!orderData.copy, L);
       printer.cut();
       return send(`Tax invoice ${orderData.taxInvoice.invoiceNo}`);
     }
@@ -342,7 +365,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
     // บัตรคิว — ออกเครื่องใบเสร็จ (แคชเชียร์) · ไม่เปิดลิ้นชัก
     if (printerType === 'queue') {
       if (!orderData.queue) return { success: false, stage: 'format', error: 'ไม่มีข้อมูลบัตรคิว' };
-      const note = await printQueueTicket(printer, orderData.queue, orderData.header || {});
+      const note = await printQueueTicket(printer, orderData.queue, orderData.header || {}, L);
       printer.cut();
       const sent = await send(`Queue ticket ${orderData.queue.code}`);
       if (note && sent.success) sent.warning = [sent.warning, note].filter(Boolean).join(' · ');
@@ -351,7 +374,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
 
     if (printerType === 'closeday') {
       if (!orderData.closeDay) return { success: false, stage: 'format', error: 'ไม่มีข้อมูลรายงานปิดยอด' };
-      printDailyClose(printer, orderData.closeDay);
+      printDailyClose(printer, orderData.closeDay, L);
       printer.cut();
       return send('Daily close report');
     }
@@ -387,7 +410,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
     if (isCustomerCopy && showName && clean(header.name)) printer.println(clean(header.name));
     // ชื่อผู้ประกอบการตาม ภ.พ.20 (เช่น บริษัท ... จำกัด) — เฉพาะใบกำกับภาษีอย่างย่อ และเมื่อต่างจากชื่อร้าน
     if (isAbb && clean(header.legalName) && clean(header.legalName) !== clean(header.name)) {
-      wrap(clean(header.legalName)).forEach(l => printer.println(l));
+      L.wrap(clean(header.legalName)).forEach(l => printer.println(l));
     }
     if (isCustomerCopy) {
       if (header.showAddress !== false) clean(header.address).split(/\r?\n/).map(clean).filter(Boolean).forEach(line => printer.println(line));
@@ -397,7 +420,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       if (isAbb) printer.println(taxBranchText(header.taxBranch));
       if (isAbb && clean(header.posId)) printer.println(`POS ID: ${clean(header.posId)}`);
     }
-    printer.println("--------------------------------");
+    printer.println(L.sep);
 
     const isKitchen = printerType === 'kitchen';
     // ใบยกเลิกรายการ (หน้าขายกดยกเลิกรายการที่ส่งครัวแล้ว) — หัวใบตัวใหญ่ให้ครัวเห็นว่าต้องหยุดทำ
@@ -439,7 +462,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       printer.println("ใบเสร็จรับเงิน (RECEIPT)");
     }
 
-    printer.println("--------------------------------");
+    printer.println(L.sep);
     printer.alignLeft();
     if (isCustomerCopy) {
       // ใบเสร็จ/ใบแจ้งยอด: ภาษาไทย · เลขที่+โต๊ะ / วันที่+เวลา / พนักงาน
@@ -450,10 +473,10 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       const who = clean(orderData.customerDetails?.name);
       const place = who || (table ? `โต๊ะ ${table}` : '');
       const no = clean(orderData.orderNumber);
-      if (no && !/^โต๊ะ/.test(no)) printer.println(printable(leftRight(`เลขที่ ${no}`, place)));
+      if (no && !/^โต๊ะ/.test(no)) printer.println(printable(L.leftRight(`เลขที่ ${no}`, place)));
       else if (place) printer.println(printable(place));
-      printer.println(leftRight(`วันที่ ${day}`, time));
-      if (clean(orderData.staff)) printer.println(printable(leftRight('พนักงาน', clean(orderData.staff))));
+      printer.println(L.leftRight(`วันที่ ${day}`, time));
+      if (clean(orderData.staff)) printer.println(printable(L.leftRight('พนักงาน', clean(orderData.staff))));
     } else {
       printer.println(`Order No: ${orderData.orderNumber || '-'}`);
       printer.println(`Date: ${new Date().toLocaleString('th-TH')}`);
@@ -462,7 +485,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
         printer.println(`Customer: ${orderData.customerDetails.name}`);
       }
     }
-    printer.println("--------------------------------");
+    printer.println(L.sep);
 
     // Print Items
     if (orderData.items && Array.isArray(orderData.items)) {
@@ -483,8 +506,8 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
         if (isCustomerCopy && item.amount !== undefined && item.amount !== null && item.amount !== '') {
           // V = สินค้าที่เสียภาษีมูลค่าเพิ่ม (ร้านไม่มีสินค้ายกเว้นภาษี)
           const amount = money2(item.amount) + (isAbb ? ' V' : '');
-          const lines = wrap(`${qty}x ${itemName}`, LINE - widthOf(amount) - 1);
-          lines.forEach((l, i) => printer.println(i === lines.length - 1 ? leftRight(printable(l), amount) : printable(l)));
+          const lines = L.wrap(`${qty}x ${itemName}`, L.cols - widthOf(amount) - 1);
+          lines.forEach((l, i) => printer.println(i === lines.length - 1 ? L.leftRight(printable(l), amount) : printable(l)));
         } else if (cancel) {
           printer.setTextDoubleHeight();
           printer.println(printable(`ยกเลิก ${qty}x ${itemName}`));
@@ -514,7 +537,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       });
     }
 
-    printer.println("--------------------------------");
+    printer.println(L.sep);
 
     if (printerType === 'receipt' || isPreBill) {
       // บรรทัดสรุป (ยอดอาหาร / ส่วนลด / เซอร์วิสชาร์จ / VAT) ส่งมาจากหน้าเว็บ
@@ -523,31 +546,31 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       const rows = Array.isArray(orderData.summary) ? orderData.summary.filter(r => r && r.label) : [];
       const sumRows = rows.filter(r => r.group !== 'pay');
       const payRows = rows.filter(r => r.group === 'pay');
-      const rowLine = (r) => wrap(leftRight(printable(r.label), printable(r.value ?? ''))).forEach(l => printer.println(l));
+      const rowLine = (r) => L.wrap(L.leftRight(printable(r.label), printable(r.value ?? ''))).forEach(l => printer.println(l));
       printer.alignLeft();
       sumRows.forEach(rowLine);
-      if (sumRows.length) printer.println("--------------------------------");
+      if (sumRows.length) printer.println(L.sep);
       // ยอดสุทธิ ตัวสูงสองเท่า · ใบแจ้งยอด = ยอดที่ลูกค้าต้องจ่าย (หัก Voucher แล้ว)
       const totalNum = Number.isFinite(Number(orderData.totalAmount)) && orderData.totalAmount !== '' && orderData.totalAmount != null
         ? Number(orderData.totalAmount) : parseMoney(orderData.total);
       printer.setTextDoubleHeight();
-      printer.println(leftRight(isPreBill ? 'ยอดที่ต้องชำระ' : 'ยอดสุทธิ', money2(totalNum)));
+      printer.println(L.leftRight(isPreBill ? 'ยอดที่ต้องชำระ' : 'ยอดสุทธิ', money2(totalNum)));
       printer.setTextNormal();
-      printer.println("--------------------------------");
+      printer.println(L.sep);
       if (isAbb) {
         const { rate, vatable, vat } = vatBreakdown(parseMoney(orderData.total), header.vatRate);
         printer.alignLeft();
-        printer.println(leftRight('มูลค่าสินค้าเสียภาษี (V)', money2(vatable)));
-        printer.println(leftRight(`ภาษีมูลค่าเพิ่ม ${rate}%`, money2(vat)));
+        printer.println(L.leftRight('มูลค่าสินค้าเสียภาษี (V)', money2(vatable)));
+        printer.println(L.leftRight(`ภาษีมูลค่าเพิ่ม ${rate}%`, money2(vat)));
         printer.alignCenter();
         printer.println('ราคารวมภาษีมูลค่าเพิ่มแล้ว');
         printer.println('(VAT Included)');
-        printer.println("--------------------------------");
+        printer.println(L.sep);
       }
       if (payRows.length) {
         printer.alignLeft();
         payRows.forEach(rowLine);
-        printer.println("--------------------------------");
+        printer.println(L.sep);
       }
       printer.alignCenter();
       // ใบแจ้งยอด + QR สแกนจ่าย (หน้าเว็บสร้างรูป QR ของสาขาให้แล้ว) · พิมพ์รูปไม่ได้ก็ยังออกใบแจ้งยอดแบบเดิม
@@ -569,7 +592,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       }
       if (!qrPrinted) printer.println(isPreBill ? "กรุณาชำระเงินที่เคาน์เตอร์" : (clean(header.footer) || "ขอบคุณที่ใช้บริการ"));
       if (isPreBill) {
-        printer.println("--------------------------------");
+        printer.println(L.sep);
         printer.println(clean(header.taxId) ? "ใบกำกับภาษีอย่างย่อออกให้หลังชำระเงิน" : "ใบเสร็จรับเงินออกให้หลังชำระเงิน");
       }
     } else if (cancel) {
