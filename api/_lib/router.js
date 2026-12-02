@@ -13,6 +13,7 @@ import { kioskPaymentRequest, getKioskPayment, getPendingKioskPayments, respondK
 import { memberOnlyProblem } from './memberOnly.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
+import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
 import { syncMenuToCrm, lookupMember, crmStatus, flushCrmQueue, memberWallet, reserveCoupon, releaseCoupon, redeemReward, cancelRedeem, sendMemberCode, checkMemberCode, joinLink, checkVoucher, releaseVoucher, verifyKioskMember } from './crm.js';
 import { branchForWrite, resolveBranchAlias, saveBranchAliases } from './branch.js';
 import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob } from './printQueue.js';
@@ -104,6 +105,11 @@ const POST_ACTIONS = {
   saveUsers:               admin.saveUsers,
   saveBranches:            admin.saveBranches,
   saveBranchAliases,
+  // หลังบ้าน > สาขา > เชื่อมระบบสมาชิก (กุญแจ POS ของ CRM ไม่ส่งกลับหน้าเว็บ)
+  getCrmKeys,
+  saveCrmKey,
+  testCrmKey,
+  deleteCrmKey,
   saveBranchTables:        admin.saveBranchTables,
   saveMenuBranch:          admin.saveMenuBranch,
   saveMenuOrder:           admin.saveMenuOrder,
