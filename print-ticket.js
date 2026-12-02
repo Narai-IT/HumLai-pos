@@ -391,7 +391,6 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
     const header = orderData.header && typeof orderData.header === 'object' ? orderData.header : {};
     const clean = (v) => String(v || '').trim();
     // ใบเสร็จของบิลที่ชำระแล้ว + สาขามีเลขผู้เสียภาษี → ใบกำกับภาษีอย่างย่อ ตามแบบสรรพากร (ม.86/6)
-    // ใบที่ส่งไปเครื่องใบเสร็จตามหมวดเมนู (ไม่มี paid) ยังเป็นใบรายการแบบเดิม
     const isAbb = printerType === 'receipt' && !!orderData.paid && !!clean(header.taxId);
 
     // ====== Format Receipt ======
