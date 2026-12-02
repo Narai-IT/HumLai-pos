@@ -246,6 +246,14 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
 // (ตั้งที่ จัดการหลังบ้าน > ตั้งค่าเครื่องพิมพ์) ไม่ได้ตั้ง = รวมใบเดียวเหมือนเดิม
 // เลือกได้เฉพาะครัวกับบาร์ — ใบเสร็จต้องรวมใบเดียวเสมอ ถึงจะมีค่าค้างอยู่ก็ไม่สน
 const SEPARATE_ALLOWED_TYPES = ['kitchen', 'bar'];
+// ขนาด/ฟอนต์ที่ส่งไปกับใบครัว — เครื่องครัว/บาร์ใช้ฟอนต์คณิต (พิมพ์เป็นรูป) เป็นค่าเริ่มต้น เลือกกลับเป็นฟอนต์ในเครื่องพิมพ์ได้
+// เครื่องประเภทอื่น (เช่น ใบเสร็จที่รับใบครัวบางหมวด) ใช้ฟอนต์ในเครื่องพิมพ์
+export const effectivePrintStyle = (printer) => {
+  const st = printer && printer.printStyle && typeof printer.printStyle === 'object' && !Array.isArray(printer.printStyle) ? printer.printStyle : {};
+  const kitchenish = ['kitchen', 'bar'].includes(printer && printer.type);
+  return { ...st, font: kitchenish && st.font !== 'printer' ? 'kanit' : 'printer' };
+};
+
 export const printsSeparately = (printer) =>
   !!printer && printer.printMode === 'separate' && SEPARATE_ALLOWED_TYPES.includes(printer.type);
 
@@ -273,7 +281,7 @@ export const printKitchenOrder = async (order, allMenu = []) => {
         // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (ร้านที่มีเครื่องเดียว)
         // — เดิมส่งเป็นใบเสร็จ เลยมีหัวร้าน/ที่อยู่ และเปิดลิ้นชักเก็บเงินทุกครั้งที่ส่งครัว
         printerType: 'kitchen',
-        orderData: { ...order, items: ticketItems, printStyle: printer.printStyle || null }
+        orderData: { ...order, items: ticketItems, printStyle: effectivePrintStyle(printer) }
       });
       results.push({ printer, ...res });
     }

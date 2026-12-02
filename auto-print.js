@@ -200,6 +200,13 @@ const printersForItem = (item, menu) => {
   return general ? [general] : [];
 };
 
+// ขนาด/ฟอนต์ของใบครัว — ตรรกะเดียวกับ printerRouting.js (ครัว/บาร์ = ฟอนต์คณิตเป็นค่าเริ่มต้น)
+const effectivePrintStyle = (printer) => {
+  const st = printer && printer.printStyle && typeof printer.printStyle === 'object' && !Array.isArray(printer.printStyle) ? printer.printStyle : {};
+  const kitchenish = ['kitchen', 'bar'].includes(printer && printer.type);
+  return { ...st, font: kitchenish && st.font !== 'printer' ? 'kanit' : 'printer' };
+};
+
 const printsSeparately = (printer) =>
   !!printer && printer.printMode === 'separate' && ['kitchen', 'bar'].includes(printer.type);
 
@@ -318,7 +325,7 @@ const printOrder = async (order, menu) => {
         ip: printer.ip,
         // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (เดิมออกเป็นใบเสร็จมีหัวร้าน + เปิดลิ้นชัก)
         printerType: 'kitchen',
-        orderData: { ...order, items: ticketItems, printStyle: printer.printStyle || null, ...(config.header ? { header: config.header } : {}) }
+        orderData: { ...order, items: ticketItems, printStyle: effectivePrintStyle(printer), ...(config.header ? { header: config.header } : {}) }
       });
       results.push({ printer, ...res });
     }

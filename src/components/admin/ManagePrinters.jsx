@@ -19,6 +19,7 @@ import {
   supportsAutoPrint,
   getReceiptHeader
 } from '../../utils/printServer';
+import { effectivePrintStyle } from '../../utils/printerRouting';
 import { API_URL, apiUrlAbsolute } from '../../utils/api';
 
 const PRINTER_TYPES = [
@@ -48,12 +49,14 @@ const FONT_SIZES = [
 ];
 const styleOf = (p) => {
   const o = p && p.printStyle && typeof p.printStyle === 'object' && !Array.isArray(p.printStyle) ? p.printStyle : {};
-  return { fontSize: FONT_SIZES.some(f => f.value === o.fontSize) ? o.fontSize : 'normal', subLarge: o.subLarge !== false, bold: !!o.bold };
+  return { fontSize: FONT_SIZES.some(f => f.value === o.fontSize) ? o.fontSize : 'normal', subLarge: o.subLarge !== false, bold: !!o.bold,
+    font: o.font === 'printer' ? 'printer' : 'kanit' };
 };
 function FontSizePicker({ printer, onChange }) {
   const st = styleOf(printer);
   const set = (patch) => onChange({ ...st, ...patch });
   const isReceipt = printer.type === 'receipt';
+  const isKitchenish = printer.type === 'kitchen' || printer.type === 'bar';
   const lineStyle = (sub) => {
     const on = !sub || st.subLarge;
     const size = on ? st.fontSize : 'normal';
@@ -65,6 +68,24 @@ function FontSizePicker({ printer, onChange }) {
   };
   return (
     <div className="admin-form-group" style={{ margin: '0 0 0.75rem 0' }}>
+      {isKitchenish && (
+        <div style={{ marginBottom: '0.6rem' }}>
+          <label style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 600 }}>ฟอนต์ใบครัว/บาร์</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.4rem' }}>
+            {[['kanit', 'คณิต (Kanit)', 'พิมพ์เป็นรูป · ตัวหนาชัด อ่านง่าย'], ['printer', 'ฟอนต์ในเครื่องพิมพ์', 'แบบเดิม · พิมพ์เร็วสุด']].map(([v, label, hint]) => {
+              const on = st.font === v;
+              return (
+                <button key={v} type="button" onClick={() => set({ font: v })} aria-pressed={on}
+                  style={{ textAlign: 'left', padding: '0.45rem 0.6rem', borderRadius: 10, cursor: 'pointer', fontFamily: v === 'kanit' ? "'Kanit', inherit" : 'inherit',
+                    border: `2px solid ${on ? '#ea580c' : '#e2e8f0'}`, background: on ? '#fff7ed' : '#fff' }}>
+                  <b style={{ display: 'block', fontSize: '0.88rem', color: on ? '#c2410c' : '#0f172a' }}>{label}</b>
+                  <small style={{ fontSize: '0.7rem', color: '#64748b' }}>{hint}</small>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <label style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 600 }}>ขนาดตัวอักษรรายการอาหาร</label>
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 210px', gap: '0.75rem', alignItems: 'start' }}>
         <div>
@@ -380,7 +401,7 @@ const ManagePrinters = ({ branchId = '', branches = [] }) => {
           orderNumber: 'TEST-001',
           total: 0,
           // ตัวอย่างรายการ + ตัวเลือก ให้เห็นขนาดตัวอักษรที่ตั้งไว้
-          printStyle: printer.printStyle || null,
+          printStyle: effectivePrintStyle(printer),
           items: [
             { name: `ทดสอบ: ${printer.name || printer.ip}`, quantity: 1, isFlattened: true },
             { name: 'ข้าวมันไก่ต้ม (x2)', isFlattened: true, subItems: ['↳ พิเศษ', '↳ ไม่เอาแตง'] }
