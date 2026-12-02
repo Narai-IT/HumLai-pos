@@ -2056,6 +2056,7 @@ function App() {
             currentUser={currentUser}
             tableNo={tableNumber}
             menu={allMenu.length > 0 ? allMenu : liveMenu}
+            allowCash={isCashier}
           />
         </Suspense>
         </ChunkErrorBoundary>

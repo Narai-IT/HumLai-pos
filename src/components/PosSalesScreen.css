@@ -284,7 +284,15 @@
 .pos2-grand { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid var(--pos2-line); padding-top: 0.45rem; margin-top: 0.35rem; }
 .pos2-grand span { font-size: 0.95rem; font-weight: 900; color: #0f172a; }
 .pos2-grand b { font-size: 1.35rem; font-weight: 900; color: var(--pos2-primary); }
-.pos2-actions { display: flex; gap: 0.4rem; margin-top: 0.6rem; }
+.pos2-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin-top: 0.6rem; }
+.pos2-actions > .pos2-bill, .pos2-actions > .pos2-close-table { grid-column: 1 / -1; min-height: 46px; }
+.pos2-prebill {
+  border-radius: 10px; cursor: pointer; font-family: inherit;
+  border: 1.5px solid #93c5fd; background: #eff6ff; color: #1d4ed8;
+  padding: 0.75rem; font-size: 0.9rem; font-weight: 900;
+}
+.pos2-prebill:hover { background: #dbeafe; }
+.pos2-prebill:disabled { opacity: 0.5; cursor: not-allowed; }
 .pos2-send {
   flex: 2; border: none; border-radius: 10px;
   background: var(--pos2-primary); color: #fff;
