@@ -203,16 +203,49 @@ const printersForItem = (item, menu) => {
 const printsSeparately = (printer) =>
   !!printer && printer.printMode === 'separate' && ['kitchen', 'bar'].includes(printer.type);
 
+// ตัวเลือกในป๊อปอัพที่เป็นเมนูของหมวดที่มีเครื่องเฉพาะ (เช่น เครื่องดื่มในชุด → บาร์) — ตรรกะเดียวกับ printerRouting.js
+const parseOptionText = (raw) => {
+  let name = String(raw || '').replace(/^\s*(↳|•)\s*/, '').trim();
+  let count = 1;
+  const m = name.match(/\s*×\s*(\d+)\s*$/);
+  if (m) { count = parseInt(m[1], 10) || 1; name = name.slice(0, m.index).trim(); }
+  return { name, count };
+};
+const dedicatedPrintersFor = (menuItem) => {
+  if (!menuItem) return [];
+  const byId = menuItem.printerId ? printersWithIp().find(p => String(p.id) === String(menuItem.printerId)) : null;
+  if (byId) return [byId];
+  const category = String(menuItem.category || '');
+  if (!category) return [];
+  return printersWithIp().filter(p => ['kitchen', 'bar', 'receipt'].includes(p.type) && printerCategories(p).includes(category));
+};
+
 // พิมพ์ 1 บิล แยกใบตามเครื่องพิมพ์ของแต่ละเมนู — คืน { success, printed, total, error }
 const printOrder = async (order, menu) => {
   const groups = new Map();
+  // รวมตามเครื่องจริง (IP) — เครื่องเดียวกันที่ตั้งไว้สองรายการออกใบเดียว
+  const keyOf = (printer) => String(printer.ip || printer.id).trim().toLowerCase();
+  const add = (printer, item) => {
+    const key = keyOf(printer);
+    if (!groups.has(key)) groups.set(key, { printer, items: [] });
+    const g = groups.get(key);
+    if (!g.items.includes(item)) g.items.push(item);
+  };
   (order.items || []).forEach(item => {
-    printersForItem(item, menu).forEach(printer => {
-      // รวมตามเครื่องจริง (IP) — เครื่องเดียวกันที่ตั้งไว้สองรายการออกใบเดียว
-      const key = String(printer.ip || printer.id).trim().toLowerCase();
-      if (!groups.has(key)) groups.set(key, { printer, items: [] });
-      const g = groups.get(key);
-      if (!g.items.includes(item)) g.items.push(item);
+    const targets = printersForItem(item, menu);
+    targets.forEach(printer => add(printer, item));
+    // ตัวเลือกที่เป็นเมนูของหมวดที่มีเครื่องเฉพาะ → ส่งไปเครื่องนั้นด้วย (ข้ามเครื่องที่ได้รายการหลักอยู่แล้ว)
+    const parentName = stripQty(item.name);
+    const parentQty = parseInt((String(item.name || '').match(/\(x(\d+)\)\s*$/) || [])[1], 10) || 1;
+    const parentKeys = new Set(targets.map(keyOf));
+    (item.subItems || []).forEach(raw => {
+      const { name: optName, count } = parseOptionText(raw);
+      const optMenu = optName ? menu.find(m => stripQty(m.name) === optName || (m.nameEn && stripQty(m.nameEn) === optName)) : null;
+      dedicatedPrintersFor(optMenu).forEach(printer => {
+        if (parentKeys.has(keyOf(printer))) return;
+        const q = parentQty * count;
+        add(printer, { isFlattened: true, name: q > 1 ? `${optName} (x${q})` : optName, subItems: [`↳ จากชุด ${parentName}`] });
+      });
     });
   });
 
