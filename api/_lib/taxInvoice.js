@@ -117,18 +117,26 @@ export async function issueTaxInvoice(data) {
 
   const mainBranch = await defaultBranchId().catch(() => '');
   const branchId = String(rows[0].BranchId || '').trim() || mainBranch || '';
-  const branchRes = await query(
-    `SELECT id, name, billPrefix, phone, [address], taxId FROM dbo.Branches WHERE id = @id`,
-    { id: branchId }
-  ).catch(() => ({ recordset: [] }));
+  // ฐานข้อมูลที่ยังไม่ได้รัน sql:init ไม่มีช่องสาขาที่/ชื่อผู้ประกอบการ → อ่านแบบเดิม
+  const branchSql = (extra) => `SELECT id, name, billPrefix, phone, [address], taxId${extra} FROM dbo.Branches WHERE id = @id`;
+  const branchRes = await query(branchSql(', taxBranch, legalName'), { id: branchId })
+    .catch(() => query(branchSql(''), { id: branchId }))
+    .catch(() => ({ recordset: [] }));
   const b = branchRes.recordset[0] || {};
+  const shopName = String(b.name || branchId || '').trim();
+  const taxBranch = String(b.taxBranch || '').replace(/\D/g, '');
   const seller = {
-    name: String(b.name || branchId || ''),
+    // ใบกำกับเต็มรูปต้องเป็นชื่อผู้ประกอบการตาม ภ.พ.20 (ชื่อบริษัท) — ไม่ได้ตั้งไว้ใช้ชื่อร้าน
+    name: String(b.legalName || '').trim() || shopName,
+    shopName,
     address: String(b.address || ''),
     phone: String(b.phone || ''),
     taxId: String(b.taxId || ''),
-    // สาขาหลัก = สำนักงานใหญ่ / สาขาอื่นระบุชื่อสาขา (กรมสรรพากรให้ระบุสถานประกอบการที่ออกใบ)
-    branchLabel: !mainBranch || branchId === mainBranch ? 'สำนักงานใหญ่' : `สาขา ${String(b.name || branchId)}`
+    // สถานประกอบการที่ออกใบ — ตั้ง "สาขาที่" ไว้ในหน้าสาขา ใช้ตามนั้น (เหมือนใบเสร็จอย่างย่อ)
+    // ไม่ได้ตั้ง: สาขาหลัก = สำนักงานใหญ่ / สาขาอื่นระบุชื่อสาขา (แบบเดิม)
+    branchLabel: taxBranch
+      ? (/^0+$/.test(taxBranch) ? 'สำนักงานใหญ่' : `สาขาที่ ${taxBranch.padStart(5, '0').slice(-5)}`)
+      : (!mainBranch || branchId === mainBranch ? 'สำนักงานใหญ่' : `สาขา ${shopName}`)
   };
   if (!/^\d{13}$/.test(seller.taxId.replace(/[\s-]/g, ''))) {
     return { success: false, error: 'ยังไม่ได้ตั้งเลขประจำตัวผู้เสียภาษีของร้าน — ไปตั้งที่ หลังบ้าน > สาขา ก่อน' };
