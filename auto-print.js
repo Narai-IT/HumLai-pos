@@ -221,6 +221,24 @@ const parseOptionText = (raw) => {
   if (m) { count = parseInt(m[1], 10) || 1; name = name.slice(0, m.index).trim(); }
   return { name, count };
 };
+// (ตรรกะเดียวกับ printerRouting.js) ตัวเลือกหลายอย่างที่บันทึกรวมเป็นบรรทัดเดียว (บิลจากหน้าลูกค้าสั่งเอง/QR: "↳ เป๊บซี่, สละลอยแก้ว") → แยกทีละตัว
+// ไม่งั้นจับคู่ชื่อเมนูไม่ได้ ของในชุดที่ต้องไปเครื่องอื่น (เครื่องดื่ม/ของหวาน) เลยค้างอยู่ในใบครัว
+// หมายเหตุ (📝 …) อยู่ท้ายสุดเสมอและอาจมีจุลภาคในข้อความ → ไม่แยกตั้งแต่หมายเหตุเป็นต้นไป
+// ข้อความทั้งบรรทัดตรงกับชื่อเมนูอยู่แล้ว (ชื่อเมนูมีจุลภาค) → ไม่แยก
+const splitOptionList = (list = [], isMenuName = () => false) => (Array.isArray(list) ? list : []).flatMap(raw => {
+  const s = String(raw ?? '');
+  const prefix = (s.match(/^\s*↳\s*/) || [''])[0];
+  const text = s.slice(prefix.length);
+  if (!text.includes(', ') || /^\s*📝/.test(text) || isMenuName(text.trim())) return [raw];
+  const parts = text.split(', ');
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (/^\s*📝/.test(parts[i])) { out.push(parts.slice(i).join(', ')); break; }
+    if (parts[i].trim()) out.push(parts[i].trim());
+  }
+  return out.map(p => prefix + p);
+});
+
 const dedicatedPrintersFor = (menuItem) => {
   if (!menuItem) return [];
   const byId = menuItem.printerId ? printersWithIp().find(p => String(p.id) === String(menuItem.printerId)) : null;
@@ -288,7 +306,11 @@ const printOrder = async (order, menu) => {
   const containerIds = containerMenuIds(menu, (m) => dedicatedPrintersFor(m).length > 0);
   // ของในชุดแบบแยกรายการ (SET A) ตามหลังบรรทัดชุดในออเดอร์ — ติดป้าย "จากชุด ..." ให้รายการเหล่านั้น
   let currentSet = null;   // { name, ids }
-  (order.items || []).forEach(rawItem => {
+  const isMenuName = (n) => menu.some(m => stripQty(m.name) === stripQty(n) || (m.nameEn && stripQty(m.nameEn) === stripQty(n)));
+  (order.items || []).forEach(original => {
+    const rawItem = (original.subItems || []).some(x => String(x ?? '').includes(', '))
+      ? { ...original, subItems: splitOptionList(original.subItems, isMenuName) }
+      : original;
     let item = (rawItem.subItems || []).some(isChannelPriceLabel)
       ? { ...rawItem, subItems: rawItem.subItems.filter(x => !isChannelPriceLabel(x)) }
       : rawItem;
