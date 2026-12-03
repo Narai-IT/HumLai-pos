@@ -16,7 +16,7 @@ import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSett
 import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
 import { syncMenuToCrm, lookupMember, crmStatus, flushCrmQueue, memberWallet, reserveCoupon, releaseCoupon, redeemReward, cancelRedeem, sendMemberCode, checkMemberCode, joinLink, checkVoucher, releaseVoucher, verifyKioskMember } from './crm.js';
 import { branchForWrite, resolveBranchAlias, saveBranchAliases } from './branch.js';
-import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob } from './printQueue.js';
+import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob, noteKitchenPoll, kitchenAutoPrintStatus } from './printQueue.js';
 import { getVoidableBills, voidBill } from './billVoid.js';
 import { editBill } from './billEdit.js';
 import { logClientActivity, getActivityLog } from './activity.js';
@@ -207,6 +207,8 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getPendingKioskPayments': return await getPendingKioskPayments(params);
     case 'getPrintQueue':     return await getPrintQueue(params);
     case 'getCrmStatus':      return { success: true, ...(await crmStatus()) };
+    // มี Print Server ดึงใบครัว (QR) ของสาขานี้อยู่ไหม / กี่เครื่อง
+    case 'getKitchenAutoPrint': return { success: true, ...kitchenAutoPrintStatus(params.branch) };
     case 'getVoidableBills':  return await getVoidableBills(params);
     // ดูได้เฉพาะหัวหน้า/แอดมิน (ตรวจซ้ำแม้ไม่ได้เปิดบังคับล็อกอิน)
     case 'getActivityLog':    return user && user.role === 'admin' ? await getActivityLog(params) : { success: false, auth: 'forbidden', error: 'รายงานนี้ดูได้เฉพาะหัวหน้าและแอดมิน' };
@@ -271,6 +273,8 @@ export async function route({ method, params = {}, body, ip = '' }) {
     const auth = await authorize(action, token, null, params);
     if (!auth.ok) return auth.response;
     if (action === 'ping') return await ping();
+    // Print Server พิมพ์ออเดอร์ QR อัตโนมัติ มาดึงคิวใบครัว — จำไว้ว่าสาขานี้มีใครพิมพ์ให้อยู่ (agent = ชื่อเครื่อง จาก Print Server 1.16.0+)
+    if (action === 'getKitchenQueue') noteKitchenPoll(params.branch, params.agent, ip);
     const fromRead = await handleGet(action, params);
     if (fromRead) return fromRead;
     const extra = await handleExtraGet(action, params, auth.user || null);

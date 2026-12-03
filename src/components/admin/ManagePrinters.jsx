@@ -17,7 +17,8 @@ import {
   saveAutoPrint,
   runAutoPrintNow,
   supportsAutoPrint,
-  getReceiptHeader
+  getReceiptHeader,
+  getKitchenAutoPrintStatus
 } from '../../utils/printServer';
 import { effectivePrintStyle } from '../../utils/printerRouting';
 import { API_URL, apiUrlAbsolute } from '../../utils/api';
@@ -265,6 +266,16 @@ const ManagePrinters = ({ branchId = '', branches = [] }) => {
     setAutoPrint(res && res.success ? res : null);
     return res;
   }, []);
+
+  // Print Server เครื่องไหนบ้างที่ดึงใบครัว QR ของสาขานี้อยู่ (ระบบจำจากการดึงคิว) — มากกว่า 1 เครื่อง = ใบครัวออกซ้ำ
+  const [kitchenPollers, setKitchenPollers] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => getKitchenAutoPrintStatus().then(st => { if (alive) setKitchenPollers(st ? st.pollers || [] : null); });
+    load();
+    const t = setInterval(load, 30000);
+    return () => { alive = false; clearInterval(t); };
+  }, [branchId]);
 
   // เครื่องที่รันโค้ดเก่าไม่มี route /auto-print — อย่าไปยิงให้ได้ 404 เปล่า ๆ
   const autoPrintReady = health.status === 'online' && supportsAutoPrint(health.info);
@@ -662,6 +673,23 @@ const ManagePrinters = ({ branchId = '', branches = [] }) => {
             เปิดสวิตช์นี้แล้ว Print Server เครื่องนี้จะคอยดึงออเดอร์จากระบบมาพิมพ์เข้าครัวให้เอง
             โดยไม่ต้องเปิดหน้า “ครัว” ค้างไว้ (ควรเปิดที่เครื่องเดียวพอ ไม่งั้นใบจะออกซ้ำ)
           </div>
+
+          {kitchenPollers && kitchenPollers.length > 1 && (
+            <div data-testid="kitchen-pollers-warning" style={{ background: '#fef2f2', border: '1.5px solid #fca5a5', color: '#991b1b', borderRadius: '10px', padding: '0.75rem 0.85rem', fontSize: '0.84rem', fontWeight: 700, lineHeight: 1.6, marginBottom: '0.75rem' }}>
+              <div style={{ fontWeight: 900 }}>⚠️ มี Print Server {kitchenPollers.length} เครื่อง กำลังพิมพ์ใบครัว QR ของสาขานี้อยู่ — ใบครัวจะออกซ้ำ</div>
+              <ul style={{ margin: '0.3rem 0 0.35rem', paddingLeft: '1.2rem', fontWeight: 600 }}>
+                {kitchenPollers.map((p, i) => (
+                  <li key={i}>{p.agent || 'Print Server รุ่นเก่า (ไม่บอกชื่อเครื่อง)'}{p.allBranches ? ' · ตั้งไว้แบบไม่ระบุสาขา (ดึงทุกสาขา)' : ''} · ดึงล่าสุด {p.secondsAgo} วินาทีที่แล้ว</li>
+                ))}
+              </ul>
+              <div style={{ fontWeight: 600 }}>ให้เหลือเครื่องเดียว: ที่เครื่องที่ไม่ใช้ เปิดหน้านี้แล้วกด “ปิดการพิมพ์อัตโนมัติ” หรือปิด Print Server ของเครื่องนั้น</div>
+            </div>
+          )}
+          {kitchenPollers && kitchenPollers.length === 1 && (
+            <div style={{ fontSize: '0.8rem', color: '#166534', fontWeight: 700, marginBottom: '0.65rem' }}>
+              ✅ ตอนนี้ Print Server ที่พิมพ์ใบครัว QR ให้สาขานี้: {kitchenPollers[0].agent || 'Print Server รุ่นเก่า'} (เครื่องเดียว){kitchenPollers[0].allBranches ? ' · ตั้งไว้แบบไม่ระบุสาขา' : ''}
+            </div>
+          )}
 
           {health.status !== 'online' ? (
             <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: '10px', padding: '0.7rem 0.85rem', fontSize: '0.82rem', fontWeight: 700 }}>

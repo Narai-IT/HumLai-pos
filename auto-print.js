@@ -18,9 +18,12 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { printTicket } from './print-ticket.js';
+import os from 'node:os';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_FILE = path.join(HERE, 'print-auto-config.json');
+// ชื่อเครื่องที่รัน Print Server — ส่งไปตอนดึงคิวใบครัว ระบบจะเตือนได้ถ้ามีหลายเครื่องพิมพ์ใบครัวสาขาเดียวกัน (ใบออกซ้ำ)
+const AGENT_NAME = (() => { try { return os.hostname() || 'print-server'; } catch { return 'print-server'; } })();
 const STATE_FILE = path.join(HERE, 'print-auto-state.json');
 
 const DEFAULT_CONFIG = {
@@ -102,7 +105,7 @@ const fetchGas = async (action, timeoutMs = 20000) => {
 // คิวใบครัวแบบเบา ๆ — ถ้าปลายทางที่ตั้งไว้ยังไม่มี action นี้ ให้ถอยไปใช้ getLive แบบเดิม
 const fetchQueue = async () => {
   if (!legacyGas) {
-    const data = await fetchGas('getKitchenQueue');
+    const data = await fetchGas('getKitchenQueue&agent=' + encodeURIComponent(AGENT_NAME));
     if (!data || data.error !== 'Unknown GET action') return data;
     legacyGas = true;
     console.warn('[auto-print] ปลายทางที่ตั้งไว้ยังไม่รู้จัก getKitchenQueue — ใช้ getLive แทน (อัปเดต API เป็นเวอร์ชันใหม่จะเบากว่า)');

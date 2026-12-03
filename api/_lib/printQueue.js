@@ -274,3 +274,33 @@ export async function reportPrintJob(data) {
   );
   return { success: true, updated: res.rowsAffected[0] > 0 };
 }
+
+// ── Print Server ที่ดึงคิวใบครัว (พิมพ์ออเดอร์ QR อัตโนมัติ) ของแต่ละสาขา ──
+// ใช้ 2 อย่าง: (1) เครื่องที่ยืนยันเงินโอนจาก QR ติดต่อ Print Server ตรงไม่ได้ → รู้ว่ามี Print Server พิมพ์ให้อยู่แล้ว ไม่ต้องสั่งพิมพ์ซ้ำ
+//             (2) มี Print Server มากกว่า 1 เครื่องดึงใบครัวสาขาเดียวกัน = ใบครัวออกซ้ำ → เตือนที่หน้าตั้งค่าเครื่องพิมพ์
+// เก็บในหน่วยความจำพอ (หายตอนรีสตาร์ท API แล้วกลับมาเองในรอบดึงถัดไป)
+const KITCHEN_POLL_ACTIVE_SEC = 90;
+const kitchenPollers = new Map();     // branch → Map(agentKey → { at, agent, ip })
+export function noteKitchenPoll(branch, agent, ip) {
+  const b = String(branch || '');
+  const name = text(agent, 120);
+  const key = name || ('ip:' + text(ip, 64));
+  if (!kitchenPollers.has(b)) kitchenPollers.set(b, new Map());
+  kitchenPollers.get(b).set(key, { at: Date.now(), agent: name, ip: text(ip, 64) });
+}
+export function kitchenAutoPrintStatus(branch) {
+  const b = String(branch || '');
+  const cutoff = Date.now() - KITCHEN_POLL_ACTIVE_SEC * 1000;
+  const list = [];
+  // Print Server ที่ไม่ได้ระบุสาขา (?branch= ว่าง) ดึงใบครัวทุกสาขา → นับด้วย
+  for (const key of new Set([b, ''])) {
+    const m = kitchenPollers.get(key);
+    if (!m) continue;
+    for (const [k, v] of m) {
+      if (v.at < cutoff) { m.delete(k); continue; }
+      list.push({ agent: v.agent || '', secondsAgo: Math.round((Date.now() - v.at) / 1000), allBranches: key === '' && b !== '' });
+    }
+  }
+  list.sort((x, y) => x.secondsAgo - y.secondsAgo);
+  return { active: list.length > 0, pollers: list };
+}

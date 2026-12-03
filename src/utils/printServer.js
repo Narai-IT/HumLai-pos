@@ -395,6 +395,14 @@ export const sendPrintJob = async ({ ip, printerType = 'receipt', orderData: raw
   return result;
 };
 
+// มี Print Server ดึงใบครัว (ออเดอร์ QR) ของสาขานี้อยู่ไหม — { active, pollers: [{ agent, secondsAgo, allBranches }] } · ถามไม่ได้ = null
+export const getKitchenAutoPrintStatus = async () => {
+  try {
+    const data = await apiGet({ action: 'getKitchenAutoPrint' }, 6000);
+    return data && data.success ? data : null;
+  } catch (e) { return null; }
+};
+
 // ── หน้าตั้งค่าเครื่องพิมพ์: สถานะคิวงานพิมพ์ของสาขา ──
 // คืนค่า { success, agent: { online, lastSeen, secondsAgo, agent, version } } หรือ { success:false, unsupported }
 export const getPrintQueueStatus = async () => {
