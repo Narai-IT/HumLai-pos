@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Store, Save, Search, RotateCcw } from 'lucide-react';
+import { Store, Save, Search, RotateCcw, Printer } from 'lucide-react';
 import { API_URL } from '../../utils/api';
 import { getPriceOptions } from '../../utils/popupConfig';
+import { printersForMenuItem } from '../../utils/printerRouting';
 
 // ── เมนูรายสาขา ──
 // เมนูกลางแก้ที่หน้า "จัดการเมนู" ตามเดิม หน้านี้ปรับเฉพาะที่สาขาหนึ่งต่างจากเมนูกลาง:
@@ -30,6 +31,7 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
+  const [bulkMsg, setBulkMsg] = useState(null);   // { slug, text } — ผลการเปลี่ยนเครื่องพิมพ์ทั้งหมวด
 
   useEffect(() => {
     if (!branchId && initialBranch) setBranchId(initialBranch);
@@ -81,6 +83,37 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
   useEffect(() => { loadOverrides(branchId); }, [branchId, loadOverrides]);
 
   const branchPrinters = printers.filter(p => !p.branchId || String(p.branchId) === String(branchId));
+  // เครื่องที่รับใบครัว/บาร์ได้ (เครื่องบัตรคิวไม่รับใบสั่งอาหาร)
+  const ticketPrinters = branchPrinters.filter(p => p.type !== 'queue');
+  const printerLabel = (p) => p ? `${p.name || p.ip || p.id}${p.ip ? ` · ${p.ip}` : ''}` : '';
+
+  // ปริ้นเตอร์ของเมนูกลางที่สาขานี้ใช้ — แบบเดียวกับ API (menuBranch.js): ชี้ปริ้นเตอร์ของอีกสาขา → ตัวที่ชื่อเดียวกันในสาขานี้
+  const localPrinterFor = (printerId) => {
+    const id = String(printerId || '');
+    if (!id || branchPrinters.some(p => String(p.id) === id)) return id;
+    const source = printers.find(p => String(p.id) === id);
+    const norm = (v) => String(v ?? '').trim().toLowerCase();
+    const twin = source && branchPrinters.find(p => norm(p.name) && norm(p.name) === norm(source.name));
+    return twin ? String(twin.id) : id;
+  };
+  // ใบของเมนูนี้ออกเครื่องไหนจริง (ตามที่ปรับไว้ในหน้านี้ ยังไม่บันทึกก็เห็นผล) — ใช้ตัวจับคู่เดียวกับตอนสั่งพิมพ์
+  const actualPrinters = (m, o) => printersForMenuItem({ ...m, printerId: o.printerId || localPrinterFor(m.printerId) }, ticketPrinters);
+
+  // เปลี่ยนเครื่องพิมพ์ของทุกเมนูในหมวด (หมวดหลักของเมนู) — '' = กลับไปใช้ตามเมนูกลาง
+  const setCategoryPrinter = (slug, groupName, printerId) => {
+    const ids = menu.filter(m => String(m.category || '') === String(slug)).map(m => String(m.id));
+    if (!ids.length) return;
+    setOverrides(prev => {
+      const next = { ...prev };
+      ids.forEach(id => { next[id] = { ...(next[id] || EMPTY), printerId }; });
+      return next;
+    });
+    setDirty(true);
+    const p = branchPrinters.find(x => String(x.id) === String(printerId));
+    setBulkMsg({ slug, text: p
+      ? `ตั้ง ${ids.length} เมนูในหมวด "${groupName}" ให้ออกเครื่อง ${printerLabel(p)} แล้ว — กด "บันทึก" ด้านบนเพื่อใช้จริง`
+      : `ให้ ${ids.length} เมนูในหมวด "${groupName}" ใช้เครื่องตามเมนูกลางแล้ว — กด "บันทึก" ด้านบนเพื่อใช้จริง` });
+  };
 
   const setOverride = (menuId, patch) => {
     setOverrides(prev => {
@@ -109,6 +142,7 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
   const changeBranch = (id) => {
     if (dirty && !window.confirm('ยังไม่ได้บันทึกการแก้ไขของสาขานี้ — เปลี่ยนสาขาแล้วการแก้ไขจะหาย?')) return;
     setBranchId(id);
+    setBulkMsg(null);
   };
 
   const handleSave = async () => {
@@ -128,6 +162,7 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
           : (json && json.error) || 'เซิร์ฟเวอร์ไม่ตอบ success');
       }
       setDirty(false);
+      setBulkMsg(null);
       setSaveMsg(`✅ บันทึกแล้ว — ปรับ ${json.saved} เมนู หน้าร้านสาขานี้เห็นภายใน 1 นาที`);
       setTimeout(() => setSaveMsg(''), 4000);
     } catch (e) {
@@ -208,7 +243,30 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
         <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>ไม่พบเมนู</div>
       ) : groups.map(group => (
         <div key={group.slug} style={{ marginBottom: '1.25rem' }}>
-          <h3 style={{ margin: '0 0 0.5rem', fontSize: '0.95rem', color: 'var(--text-muted)' }}>{group.name}</h3>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', margin: '0 0 0.5rem' }}>
+            <h3 style={{ margin: 0, fontSize: '0.95rem', color: 'var(--text-muted)' }}>{group.name}</h3>
+            {ticketPrinters.length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                <Printer size={15} /> ทั้งหมวด
+                <select
+                  value=""
+                  data-testid={`category-printer-${group.slug}`}
+                  aria-label={`เปลี่ยนเครื่องพิมพ์ทั้งหมวด ${group.name}`}
+                  onChange={e => { if (e.target.value) setCategoryPrinter(group.slug, group.name, e.target.value === '__global' ? '' : e.target.value); }}
+                  style={{ ...inp, fontWeight: 700, borderColor: 'rgba(59,130,246,0.45)', background: '#eff6ff', minWidth: 210 }}
+                >
+                  <option value="">เปลี่ยนเครื่องพิมพ์ทั้งหมวด…</option>
+                  {ticketPrinters.map(p => <option key={p.id} value={p.id}>🖨️ {printerLabel(p)}</option>)}
+                  <option value="__global">↩ ใช้ตามเมนูกลางทั้งหมวด</option>
+                </select>
+              </label>
+            )}
+          </div>
+          {bulkMsg && bulkMsg.slug === group.slug && (
+            <div data-testid="category-printer-msg" style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: 10, padding: '0.5rem 0.8rem', marginBottom: '0.5rem', fontSize: '0.85rem', fontWeight: 700 }}>
+              🖨️ {bulkMsg.text}
+            </div>
+          )}
           <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(0,0,0,0.08)', borderRadius: 14, overflow: 'hidden' }}>
             {group.items.map((m, idx) => {
               const id = String(m.id);
@@ -221,6 +279,11 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
                   <div style={{ flex: '1 1 180px', minWidth: 0 }}>
                     <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</div>
                     {globallyOff && <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>ปิดขายในเมนูกลาง (ทุกสาขา)</div>}
+                    {ticketPrinters.length > 0 && (
+                      <div style={{ fontSize: '0.74rem', color: o.printerId ? '#1d4ed8' : 'var(--text-muted)' }}>
+                        ใบออก: {actualPrinters(m, o).map(printerLabel).join(', ') || '—'}
+                      </div>
+                    )}
                   </div>
 
                   <button
