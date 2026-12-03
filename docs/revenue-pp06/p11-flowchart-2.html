@@ -50,7 +50,7 @@
     <div style="width:74px;background:#fff;border:1px solid #bbb;padding:3px;font-size:6.8px;line-height:1.35">
       <div style="text-align:center;font-weight:700">รายงานปิดยอดประจำวัน</div>
       <div>จำนวนบิล 5</div><div>ยอดขายรวม 1,496.00</div><div>VAT 7% 97.87</div>
-      <div>เงินสด 906.00</div><div>โอน 590.00</div><div>ใบแรก #027</div><div>ใบสุดท้าย #031</div>
+      <div>เงินสด 906.00</div><div>โอน 590.00</div><div>ใบแรก 261001-#001</div><div>ใบสุดท้าย #005</div>
       <div>บิลยกเลิก 0</div><div style="margin-top:3px">ผู้ตรวจนับ ____</div>
     </div>
   </div>
@@ -77,10 +77,10 @@
       <span class="tile">สรุปประจำวัน</span><span class="tile">ยอดขาย</span><span class="tile g">ภาษีขาย</span><span class="tile">ตามเมนู</span><span class="tile">ยกเลิก</span>
     </div>
     <div style="background:#fff;border:1px solid #bbb">
-      <div style="display:grid;grid-template-columns:1fr 1.3fr 1fr 0.8fr;font-weight:700;border-bottom:1px solid #bbb;padding:1px 3px"><span>วันที่</span><span>ใบอย่างย่อ</span><span>มูลค่า</span><span>ภาษี</span></div>
-      <div style="display:grid;grid-template-columns:1fr 1.3fr 1fr 0.8fr;padding:1px 3px"><span>01/10/69</span><span>XXXX-#027</span><span>282.24</span><span>19.76</span></div>
-      <div style="display:grid;grid-template-columns:1fr 1.3fr 1fr 0.8fr;padding:1px 3px"><span>01/10/69</span><span>XXXX-#028</span><span>134.58</span><span>9.42</span></div>
-      <div style="display:grid;grid-template-columns:1fr 1.3fr 1fr 0.8fr;padding:1px 3px"><span>01/10/69</span><span>XXXX-#029</span><span>83.18</span><span>5.82</span></div>
+      <div style="display:grid;grid-template-columns:0.9fr 1.9fr 0.8fr 0.6fr;font-weight:700;border-bottom:1px solid #bbb;padding:1px 3px"><span>วันที่</span><span>ใบอย่างย่อ</span><span>มูลค่า</span><span>ภาษี</span></div>
+      <div style="display:grid;grid-template-columns:0.9fr 1.9fr 0.8fr 0.6fr;padding:1px 3px"><span>01/10/69</span><span>XXXX-261001-#001</span><span>282.24</span><span>19.76</span></div>
+      <div style="display:grid;grid-template-columns:0.9fr 1.9fr 0.8fr 0.6fr;padding:1px 3px"><span>01/10/69</span><span>XXXX-261001-#002</span><span>134.58</span><span>9.42</span></div>
+      <div style="display:grid;grid-template-columns:0.9fr 1.9fr 0.8fr 0.6fr;padding:1px 3px"><span>01/10/69</span><span>XXXX-261001-#003</span><span>83.18</span><span>5.82</span></div>
     </div>
     <div style="text-align:right;margin-top:4px"><span class="tile" style="color:#15803d">⬇ Export แท็บนี้ (.csv)</span></div>
   </div>
@@ -93,7 +93,7 @@
   <div class="h1line" style="left:124px;top:95px;width:26px"></div>
   <div class="txt" style="min-height:190px"><ol>
     <li>ทุกบิลที่ชำระเงินถูกบันทึกเข้าฐานข้อมูล SQL Server ที่เครื่องควบคุมกลางทันที (เลขที่บิล วันเวลา รายการ ยอดเงิน ผู้บันทึก)</li>
-    <li>ไม่ต้องสั่งปิดวันในโปรแกรม วันที่ของบิลอิงเวลาประเทศไทย ระบบขึ้นวันใหม่เอง และเลขที่บิลนับต่อเนื่อง</li>
+    <li>ไม่ต้องสั่งปิดวันในโปรแกรม วันที่ของบิลอิงเวลาประเทศไทย ระบบขึ้นวันใหม่เอง และเลขที่บิลเริ่ม #001 ใหม่ทุกวัน (มีวันที่อยู่ในเลข เช่น XXXX-261001-#001 จึงไม่ซ้ำ)</li>
     <li>สำเนาใบกำกับภาษีเก็บในรูปข้อมูลอิเล็กทรอนิกส์ ไม่มีม้วนสำเนา</li>
     <li>ผู้ดูแลระบบสำรองฐานข้อมูล (SQL Server Backup) ทุก ............ เก็บไว้ที่ ............................</li>
   </ol></div>

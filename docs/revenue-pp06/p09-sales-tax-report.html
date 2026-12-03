@@ -29,7 +29,7 @@
 <table id="t"></table>
 
 <div class="note">
-  <b>หมายเหตุ</b> &nbsp; เลขที่ใบกำกับภาษีอย่างย่อ = เลขที่บิล เรียงต่อเนื่อง &nbsp;·&nbsp; บิลที่ขอใบกำกับเต็มรูป แสดงเลขที่ใบและข้อมูลผู้ซื้อในแถวเดียวกัน<br>
+  <b>หมายเหตุ</b> &nbsp; เลขที่ใบกำกับภาษีอย่างย่อ = เลขที่บิล (รหัสสาขา-ปีเดือนวัน-#ลำดับ) เรียงต่อเนื่องภายในวัน เริ่ม #001 ใหม่ทุกวัน &nbsp;·&nbsp; บิลที่ขอใบกำกับเต็มรูป แสดงเลขที่ใบและข้อมูลผู้ซื้อในแถวเดียวกัน<br>
   ยอดบิลรวม VAT แล้ว มูลค่าสินค้า = ยอดบิล × 100 / 107 &nbsp;·&nbsp; บิลที่ยกเลิกไม่นำมารวม (ดูแท็บประวัติการยกเลิก) &nbsp;·&nbsp; ส่งออกเป็นไฟล์ CSV ได้<br>
   ข้อมูลในตัวอย่างเป็นข้อมูลสมมติ
 </div>
@@ -50,7 +50,7 @@ const rows = totals.map((total, i) => {
   sv += vatable; st += vat; sa += total;
   const f = full[i] || ['—', '—', '—', '—'];
   const day = String(1 + Math.floor(i / 3)).padStart(2, '0');
-  return `<tr><td class="c">${i + 1}</td><td class="c">${day}/10/69</td><td>XXXX-#${String(27 + i).padStart(3, '0')}</td><td>${f[0]}</td><td>${f[1]}</td><td>${f[2]}</td><td>${f[3]}</td><td class="n">${m(vatable)}</td><td class="n">${m(vat)}</td><td class="n">${m(total)}</td></tr>`;
+  return `<tr><td class="c">${i + 1}</td><td class="c">${day}/10/69</td><td>XXXX-2610${day}-#${String(1 + i % 3).padStart(3, '0')}</td><td>${f[0]}</td><td>${f[1]}</td><td>${f[2]}</td><td>${f[3]}</td><td class="n">${m(vatable)}</td><td class="n">${m(vat)}</td><td class="n">${m(total)}</td></tr>`;
 }).join('');
 document.getElementById('t').innerHTML = `
   <tr><th>ลำดับ</th><th>วันที่</th><th>ใบกำกับอย่างย่อ</th><th>ใบกำกับเต็มรูป</th><th>ชื่อผู้ซื้อ</th><th>เลขผู้เสียภาษีผู้ซื้อ</th><th>สถานประกอบการ</th><th>มูลค่าสินค้า</th><th>ภาษี</th><th>รวม</th></tr>
