@@ -306,27 +306,14 @@
   font-size: 0.85rem; font-weight: 800;
 }
 
-/* ── แท็บเล็ต (แนวนอน 1024 / แนวตั้ง 768–820): ตะกร้ายังอยู่ด้านขวา แค่แคบลง ──
-   เดิมจอ ≤1024 ย้ายตะกร้าไปต่อท้ายเมนู — แท็บเล็ตต้องเลื่อนลงไปหาตะกร้า/ปุ่มส่งครัว และกล่องเมนูถูกบีบจนการ์ดล้นทับตะกร้า */
-@media (max-width: 1100px) {
-  .pos2-body { gap: 0.55rem; padding: 0.55rem; }
-  .pos2-cart { width: 290px; }
-  .pos2-main .pos-food-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.6rem; }
-  .pos2-top { flex-wrap: wrap; gap: 0.4rem; }
-}
-@media (max-width: 900px) {
-  .pos2-cart { width: 270px; }
-  .pos2-main .pos-food-grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
-}
-
-/* ── มือถือ: ตะกร้าลงมาต่อท้ายเมนู แล้วให้ทั้งหน้าเลื่อนในกรอบเดียว ── */
-@media (max-width: 720px) {
+/* ── จอเล็ก: ตะกร้าลงมาต่อท้ายเมนู แล้วให้ทั้งหน้าเลื่อนในกรอบเดียว ── */
+@media (max-width: 1024px) {
   .pos2-body { flex-direction: column; overflow-y: auto; }
-  /* สูงตามเนื้อหา — ถ้ายังยืด/หดตามกรอบ (flex: 1) เมนูจะล้นทับตะกร้าที่อยู่ด้านล่าง */
-  .pos2-main { flex: none; min-height: auto; }
+  .pos2-main { min-height: 0; }
   .pos2-grid-wrap { overflow: visible; flex: none; }
   .pos2-cart { width: auto; flex-shrink: 0; }
   .pos2-cart-items { max-height: 45vh; }
+  .pos2-top { flex-wrap: wrap; gap: 0.4rem; }
 }
 
 /* ── แถบเตือน (ยังไม่เปิดกะ / ยังไม่เลือกโต๊ะ) ── */
