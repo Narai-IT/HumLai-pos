@@ -4,7 +4,7 @@ import { getPrinters, getReceiptPrinter } from './printerRouting';
 import { sendPrintJob } from './printServer';
 import { print80mm } from './print80mm';
 
-// เลขบิล → ตัวนำหน้า + ลำดับ (XXX-#031 → { prefix: 'XXX', seq: 31 })
+// เลขบิล → ตัวนำหน้า + ลำดับ (XXX-#031 → { prefix: 'XXX', seq: 31 } · XXX-261203-#031 → { prefix: 'XXX-261203', seq: 31 })
 const splitBillNo = (no) => {
   const m = /^(.*?)-?#?(\d+)\s*$/.exec(String(no || '').trim());
   return m ? { prefix: m[1], seq: parseInt(m[2], 10) } : { prefix: String(no || ''), seq: NaN };

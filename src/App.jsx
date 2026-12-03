@@ -65,6 +65,9 @@ const MENU_ITEMS = [];
 
 // รหัสสาขานำหน้าเลขบิล — ตัดช่องว่าง/อักขระพิเศษ เป็นตัวพิมพ์ใหญ่ (เช่น "xum" → "XUM")
 // กันเลขบิลชนกันข้ามสาขา (แต่ละสาขานับเลขของตัวเองแยกกัน)
+// วันที่ในเลขบิล (เวลาไทย ปีเดือนวัน ค.ศ. เช่น 261203) — ตรงกับ billDay() ฝั่งเซิร์ฟเวอร์ (api/_lib/write.js)
+const thaiBillDay = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(2, 10).replace(/-/g, '');
+
 const branchPrefix = (b) => {
   const p = String(b || '').trim().toUpperCase().replace(/\s+/g, '').replace(/[^0-9A-Zก-๙]/g, '');
   return p || 'POS';
@@ -334,7 +337,7 @@ function App() {
 
   // รายการบิลล่าสุด — เดิมใช้แสดงหน้าจอครัว (ตัดออกแล้ว) ยังอัปเดตไว้เผื่อหน้าอื่นใช้ภายหลัง
   const [, setOrders] = useState([]);
-  // เลขบิลล่าสุดแยกตามสาขา (RecordedBy) — { [สาขา]: เลขสูงสุด } เพื่อให้แต่ละสาขานับต่อของตัวเอง
+  // เลขบิลล่าสุดแยกตามสาขาและวัน — { 'สาขา|ปีเดือนวัน': เลขสูงสุด } แต่ละสาขานับของตัวเอง และเริ่มใหม่ทุกวัน
   const [branchMaxMap, setBranchMaxMap] = useState({});
   // ข้อมูลสาขาจากหลังบ้าน (ตาราง Branches) — อ่านจาก cache ก่อน เพื่อให้เลขบิลใช้ตัวนำหน้าที่ถูกตั้งแต่เปิดแอป
   const [branches, setBranches] = useState(() => {
@@ -575,13 +578,17 @@ function App() {
       const sortedOrders = Object.values(groupedOrders).sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
       setOrders(sortedOrders);
       // หาเลขบิลสูงสุดแยกตามสาขา (RecordedBy) — บิลเก่าที่ไม่มี RecordedBy รวมเป็นสาขาว่าง
+      // เลขบิลเริ่มใหม่ทุกวัน (XXX-261203-#031) → นับเฉพาะบิลของวันนี้ เก็บแยกคีย์ "สาขา|วัน" ข้ามเที่ยงคืนแล้วเริ่ม #001 เอง
       const branchMaxes = {};
+      const day = thaiBillDay();
       data.orders.forEach(row => {
         if (!row.OrderNumber) return;
         const by = String(row.RecordedBy || '').trim();
-        // เลขลำดับท้ายเลขบิลเท่านั้น (XXX-#031 → 31) — ตัวนำหน้าที่มีตัวเลขไม่ทำให้เลขกระโดด
-        const val = parseInt((/#(\d+)\s*$/.exec(String(row.OrderNumber)) || [])[1], 10);
-        if (!isNaN(val)) branchMaxes[by] = Math.max(branchMaxes[by] || 0, val);
+        // เลขลำดับท้ายเลขบิลเท่านั้น (XXX-261203-#031 → 31) — ตัวนำหน้าที่มีตัวเลขไม่ทำให้เลขกระโดด
+        const m = /-(\d{6})-#(\d+)\s*$/.exec(String(row.OrderNumber));
+        if (!m || m[1] !== day) return;
+        const key = by + '|' + day;
+        branchMaxes[key] = Math.max(branchMaxes[key] || 0, parseInt(m[2], 10));
       });
       setBranchMaxMap(prev => {
         const merged = { ...prev };
@@ -1248,9 +1255,11 @@ function App() {
       ? Math.round(grandTotal * 100) / 100
       : checkoutTotal;
 
-    const nextNum = (branchMaxMap[branch] || 0) + 1;
-    setBranchMaxMap(prev => ({ ...prev, [branch]: nextNum }));
-    const newOrderNumber = `${billPrefix}-#${String(nextNum).padStart(3, '0')}`;
+    const day = thaiBillDay();
+    const maxKey = branch + '|' + day;
+    const nextNum = (branchMaxMap[maxKey] || 0) + 1;
+    setBranchMaxMap(prev => ({ ...prev, [maxKey]: nextNum }));
+    const newOrderNumber = `${billPrefix}-${day}-#${String(nextNum).padStart(3, '0')}`;
     const timestamp = getThaiTimeISO();
 
     const count = localStorage.getItem('customer_count_' + tableNumber) || '';
@@ -1359,8 +1368,8 @@ function App() {
     // เลขจริงจากเซิร์ฟเวอร์ → แก้เลขชั่วคราวบนจอ
     if (finalNo && finalNo !== newOrderNumber) {
       setOrders(prev => prev.map(o => (o.id === newOrderNumber ? { ...o, id: finalNo, orderNumber: finalNo } : o)));
-      const seq = parseInt((/#(\d+)\s*$/.exec(finalNo) || [])[1], 10);
-      if (!isNaN(seq)) setBranchMaxMap(prev => ({ ...prev, [branch]: Math.max(prev[branch] || 0, seq) }));
+      const m = /-(\d{6})-#(\d+)\s*$/.exec(finalNo);
+      if (m) { const k = branch + '|' + m[1]; setBranchMaxMap(prev => ({ ...prev, [k]: Math.max(prev[k] || 0, parseInt(m[2], 10)) })); }
     }
 
     // ── พิมพ์ใบเสร็จหลังได้เลขบิลจากเซิร์ฟเวอร์ ──
@@ -2042,7 +2051,7 @@ function App() {
             tableOrderItems={checkoutItems}
             total={checkoutTotal}
             lang={lang}
-            orderNumber={`${billPrefix}-#${String((branchMaxMap[branch] || 0) + 1).padStart(3, '0')}`}
+            orderNumber={`${billPrefix}-${thaiBillDay()}-#${String((branchMaxMap[branch + '|' + thaiBillDay()] || 0) + 1).padStart(3, '0')}`}
             onClose={() => setIsCheckoutOpen(false)}
             onComplete={handleCheckoutComplete}
             settings={checkoutSettings}

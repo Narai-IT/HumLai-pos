@@ -56,7 +56,7 @@ async function maxBillNumber(runner, prefix) {
 
 const formatBill = (prefix, n) => `${prefix}-#${String(n).padStart(3, '0')}`;
 
-// เลขบิลถัดไป (เช่น A-#007) — ต้องเรียกหลัง lockBill(runner, prefix) ในทรานแซกชันเดียวกัน
+// เลขบิลถัดไป (เช่น A-261203-#007 — prefix รวมวันที่แล้ว) — ต้องเรียกหลัง lockBill(runner, prefix) ในทรานแซกชันเดียวกัน
 async function nextOrderNumber(runner, prefix) {
   if (!(await hasBillCounters(runner))) return formatBill(prefix, (await maxBillNumber(runner, prefix)) + 1);
   const up = await runner(
@@ -77,13 +77,16 @@ async function bumpCounter(runner, prefix, n) {
 // ตัวนำหน้าเลขบิลของสาขา (หลังบ้าน > สาขา) — ไม่ได้ตั้งใช้รหัสสาขา ตรงกับ branchPrefix() ฝั่งหน้าเว็บ
 // เลขบิล = เลขที่ใบกำกับภาษีอย่างย่อ ต้องเรียงต่อเนื่องชุดเดียวต่อสาขา ทั้งบิลหน้าร้านและบิลที่ลูกค้าสแกน QR
 const cleanPrefix = (v) => String(v || '').trim().toUpperCase().replace(/\s+/g, '').replace(/[^0-9A-Zก-๙]/g, '');
+// เลขบิลเริ่ม #001 ใหม่ทุกวัน (ตามวันที่เวลาไทย) — ใส่วันที่ (ปีเดือนวัน ค.ศ.) ไว้ในเลข เช่น A-261203-#001
+// เลขจึงไม่ซ้ำข้ามวัน (ยังใช้เป็นเลขที่ใบกำกับภาษีอย่างย่อได้) และตัวนับ BillCounters แยกแถวต่อสาขาต่อวันเอง
+export const billDay = (iso = thaiTimeISO()) => iso.slice(2, 4) + iso.slice(5, 7) + iso.slice(8, 10);
 async function branchBillPrefix(runner, branchId) {
   let set = '';
   try {
     const res = await runner(`SELECT billPrefix FROM dbo.Branches WHERE id = @id`, { id: String(branchId || '') });
     set = res.recordset.length ? res.recordset[0].billPrefix : '';
   } catch { /* ยังไม่มีตารางสาขา */ }
-  return cleanPrefix(set) || cleanPrefix(branchId) || 'POS';
+  return `${cleanPrefix(set) || cleanPrefix(branchId) || 'POS'}-${billDay()}`;
 }
 
 // PaymentSummary.ClientRef (กันบิลซ้ำตอนหน้าเว็บส่งซ้ำ) — ฐานข้อมูลที่ยังไม่ได้รัน sql:init ไม่มีคอลัมน์นี้
