@@ -123,6 +123,24 @@ export const parseOptionText = (raw) => {
   return { name, count };
 };
 
+// ตัวเลือกหลายอย่างที่บันทึกรวมเป็นบรรทัดเดียว (บิลจากหน้าลูกค้าสั่งเอง/QR: "↳ เป๊บซี่, สละลอยแก้ว") → แยกทีละตัว
+// ไม่งั้นจับคู่ชื่อเมนูไม่ได้ ของในชุดที่ต้องไปเครื่องอื่น (เครื่องดื่ม/ของหวาน) เลยค้างอยู่ในใบครัว
+// หมายเหตุ (📝 …) อยู่ท้ายสุดเสมอและอาจมีจุลภาคในข้อความ → ไม่แยกตั้งแต่หมายเหตุเป็นต้นไป
+// ข้อความทั้งบรรทัดตรงกับชื่อเมนูอยู่แล้ว (ชื่อเมนูมีจุลภาค) → ไม่แยก
+export const splitOptionList = (list = [], isMenuName = () => false) => (Array.isArray(list) ? list : []).flatMap(raw => {
+  const s = String(raw ?? '');
+  const prefix = (s.match(/^\s*↳\s*/) || [''])[0];
+  const text = s.slice(prefix.length);
+  if (!text.includes(', ') || /^\s*📝/.test(text) || isMenuName(text.trim())) return [raw];
+  const parts = text.split(', ');
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (/^\s*📝/.test(parts[i])) { out.push(parts.slice(i).join(', ')); break; }
+    if (parts[i].trim()) out.push(parts[i].trim());
+  }
+  return out.map(p => prefix + p);
+});
+
 // เครื่องเฉพาะของเมนู: เมนูตั้งเครื่องไว้เอง หรือเครื่องที่เลือกหมวดของเมนูนี้ (ไม่รวมเครื่องครัวหลัก)
 const dedicatedPrinters = (menuItem, printers) => {
   const byId = getPrinterById(menuItem?.printerId, printers);
@@ -197,7 +215,12 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
   const withSetLabel = (it, setName) => (it.isFlattened
     ? { ...it, subItems: [...(it.subItems || []), `↳ จากชุด ${setName}`] }
     : { ...it, allPopups: [...(it.allPopups || []), { name: `จากชุด ${setName}`, price: 0 }] });
-  items.forEach(rawItem => {
+  const isMenuName = (n) => !!findMenu(stripQty(n));
+  items.forEach(original => {
+    let rawItem = original;
+    if (rawItem.isFlattened && (rawItem.subItems || []).some(x => String(x ?? '').includes(', '))) {
+      rawItem = { ...rawItem, subItems: splitOptionList(rawItem.subItems, isMenuName) };
+    }
     let item = rawItem.isFlattened && (rawItem.subItems || []).some(isChannelPriceLabel)
       ? { ...rawItem, subItems: rawItem.subItems.filter(x => !isChannelPriceLabel(x)) }
       : rawItem;
@@ -230,7 +253,7 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
     let notes = [];
     const movedIdx = new Set(moved.map(m => m.idx));
     const keepIdx = options.map((_, k) => k).filter(k => !movedIdx.has(k));
-    notes = keepIdx.map(k => options[k]).filter(o => /^\s*📝/.test(String(o || '')));
+    notes = keepIdx.map(k => options[k]).filter(o => /^\s*(↳\s*)?📝/.test(String(o || '')));
     // ชุดที่ไม่มีอาหารของตัวเอง (SET A: ของในชุดพิมพ์เป็นบรรทัดของตัวเอง · SET B: ของในชุดไปออกเครื่องอื่น)
     // ไม่เหลืออะไรให้ครัวทำ → ไม่พิมพ์บรรทัดชุด (หมายเหตุของชุดตามไปกับของที่ย้ายไป ถ้าไม่มีของที่ย้าย ยังพิมพ์ชุดพร้อมหมายเหตุ)
     if (isContainer(menuItem) && keepIdx.length === notes.length && (moved.length || !notes.length)) parent = null;
