@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { API_URL } from '../utils/api';
 import { printKitchenOrder } from '../utils/printerRouting';
-import { runAutoPrintNow } from '../utils/printServer';
+import { runAutoPrintNow, getKitchenAutoPrintStatus } from '../utils/printServer';
 
 // ── ลูกค้าสแกน QR แจ้งโอนเงิน → เด้งการ์ดที่หน้าขายของสาขานั้น ──
 // หลายโต๊ะพร้อมกัน = การ์ดซ้อนกัน รอนานสุดอยู่บน · การ์ดเต็ม 2 ใบแรก ที่เหลือย่อเป็นแถบ (กดเพื่อขยาย)
@@ -92,11 +92,17 @@ const alarm = () => {
 
 // ใบครัวของบิลที่เพิ่งยืนยัน — ปกติ Print Server (พิมพ์อัตโนมัติ) พิมพ์เอง สั่งให้ดึงเดี๋ยวนี้เลยจะได้ไม่ต้องรอรอบ
 // Print Server ยังไม่ได้ตั้งพิมพ์อัตโนมัติ (ไม่มี URL API) หรือเพิ่งเริ่มรอบแรก → เครื่องนี้สั่งพิมพ์เองแทน
+// ห้ามสั่งพิมพ์เองถ้ามี Print Server พิมพ์อัตโนมัติอยู่ — ไม่งั้นใบครัวออก 2 ใบ (ใบจากเครื่องนี้ + ใบที่ Print Server ดึงไปพิมพ์เองรอบถัดไป)
 const printKitchen = async (payment, allMenu) => {
   const r = await runAutoPrintNow().catch(() => null);
   const res = r && r.result;
-  const autoHandled = r && r.success && res && !('baseline' in res) && !(res.skipped && /URL/.test(res.skipped));
-  if (autoHandled) return { success: true };
+  // ติดต่อ Print Server ได้และเปิดพิมพ์อัตโนมัติอยู่ = Print Server พิมพ์ให้ (รอบนี้ไม่สำเร็จ เช่นเน็ตสะดุด ก็ลองเองรอบถัดไป)
+  if (res && !('baseline' in res) && !(res.skipped && /URL/.test(res.skipped))) return { success: true };
+  // เครื่องนี้ติดต่อ Print Server ตรงไม่ได้ (แท็บเล็ต/มือถือ/หน้าเว็บ https) — ถามระบบว่ามี Print Server ดึงใบครัวสาขานี้อยู่ไหม
+  if (!res) {
+    const st = await getKitchenAutoPrintStatus();
+    if (st && st.active) return { success: true, auto: true };
+  }
   const table = String(payment.tableNo || '');
   return printKitchenOrder({
     id: payment.orderNumber,
