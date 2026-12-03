@@ -9,7 +9,7 @@ import { deductStock, recordStockIn, saveBOM, upsertIngredient, deleteIngredient
 import { getPool, query, explainConnectError } from './db.js';
 import { nextIds } from './ids.js';
 import { login, authorize, clearEnforceCache } from './auth.js';
-import { kioskPaymentRequest, getKioskPayment, getPendingKioskPayments, respondKioskPayment } from './kioskPayment.js';
+import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment } from './kioskPayment.js';
 import { memberOnlyProblem } from './memberOnly.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
@@ -46,6 +46,7 @@ const POST_ACTIONS = {
     return (await memberOnlyProblem(order.items, order, branchId)) || write.handleKioskPaidOrder(order);
   },
   kioskPaymentRequest,
+  kioskPaymentCancel,
   respondKioskPayment,
   issueTaxInvoice,
   cancelTaxInvoice,

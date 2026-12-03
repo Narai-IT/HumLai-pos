@@ -284,7 +284,7 @@ async function composeQrImage(qrSrc, { shopName, tableNo, amount, th }) {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'));
 }
 
-const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCheckPayment, lang: initialLang = 'th', tables = [], branchId = '', shopName = '' }) => {
+const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, lang: initialLang = 'th', tables = [], branchId = '', shopName = '' }) => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   // QR โต๊ะมีเลขโต๊ะในลิงก์ (ส่งไปหลังบ้านให้พนักงานรู้โต๊ะ แต่ไม่แสดงให้ลูกค้าเห็น)
@@ -463,7 +463,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [orderNumber, setOrderNumber] = useState('');   // เลขบิลที่ระบบออกให้ ใช้อ้างอิงกับพนักงาน
   // รหัสอ้างอิงการชำระครั้งนี้ — ส่งค่าเดิมทุกครั้งที่กดส่งซ้ำ ระบบหลังบ้านจะได้ไม่ออกบิลซ้อน
-  const paySessionRef = React.useRef('');
+  // จำไว้ในตะกร้าที่ค้าง (sessionStorage) ด้วย — มือถือโหลดหน้าใหม่ตอนสลับไปแอปธนาคาร จะได้ไม่เด้งการ์ดซ้ำที่หน้าขาย
+  const paySessionRef = React.useRef((draft && draft.paySession) || '');
 
   // ── ลูกค้ากด "ฉันโอนเงินแล้ว" → รอพนักงานหน้าขายยืนยันยอด ──
   // payStage: '' (ยังไม่แจ้ง) / 'waiting' (รอตรวจสอบ) / 'rejected' (ร้านยังไม่พบยอด) / 'approved' (สำเร็จ)
@@ -548,7 +549,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
 
   useEffect(() => { setQrSaveState(''); }, [isCheckoutOpen, payTotal]);
   // จำตะกร้า/หน้าที่อยู่ไว้ทุกครั้งที่เปลี่ยน
-  useEffect(() => { saveKioskDraft({ orderType, tableNo, cart, screen }); }, [orderType, tableNo, cart, screen]);
+  useEffect(() => { saveKioskDraft({ orderType, tableNo, cart, screen, paySession: paySessionRef.current }); }, [orderType, tableNo, cart, screen]);
 
   // ฟังก์ชันคูปอง (ใช้ cartSubtotal จึงต้องอยู่หลังคำนวณยอด)
   const loadKWallet = async () => {
@@ -981,40 +982,99 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     } catch { /* ข้อมูลเสีย ข้าม */ }
   }, []);
 
-  // ลูกค้ากด "ฉันโอนเงินแล้ว" (หรือแจ้งอีกครั้งหลังร้านยังไม่พบยอด)
-  const handleTransferDone = async () => {
-    if (cart.length === 0 || payBusy) return;
-    if (!paySessionRef.current) paySessionRef.current = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const snap = {
-      id: paySessionRef.current,
-      total: payTotal,
-      orderType,
-      tableNo,
-      items: cart.map(item => {
-        const unit = (Number(item.food.price) || 0) + (item.allPopups || []).reduce((sum, p) => sum + (Number(p.price) || 0), 0);
-        return {
-          name: lang === 'th' ? item.food.name : (item.food.nameEn || item.food.name),
-          options: (item.allPopups || []).map(p => p.name).join(', '),
-          qty: item.quantity,
-          amount: unit * item.quantity
-        };
-      })
-    };
-    setPayBusy(true); setPayError('');
+  const newPaySession = () => { if (!paySessionRef.current) paySessionRef.current = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; return paySessionRef.current; };
+  // ส่งตะกร้าไปที่ร้าน — stage 'qr' = แค่เปิดหน้า QR (ยังไม่กดแจ้งโอน)
+  const sendPayRequest = (stage) => {
     const dining = orderType === 'takeaway' ? 'ห่อกลับบ้าน' : 'ทานที่ร้าน';
-    const res = onRequestPayment
-      ? await onRequestPayment(tableNo, cart, payTotal, snap.id, dining, member ? member.id : null,
+    return onRequestPayment
+      ? onRequestPayment(tableNo, cart, payTotal, paySessionRef.current, dining, member ? member.id : null,
           kApplied.length && member ? { ids: kApplied.map(c => String(c.id)), ref: kioskRef.current, discount: couponOff,
             list: kApplied.map(c => ({ id: String(c.id), code: c.code || '', title: c.title || '', discount: Number(c.discount) || 0 })) } : null,
-          verifyToken || '')
-      : { success: false, error: 'ระบบยังไม่พร้อม' };
+          verifyToken || '', stage)
+      : Promise.resolve({ success: false, error: 'ระบบยังไม่พร้อม' });
+  };
+  // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก → บอกลูกค้า · คืน true ถ้าจัดการแล้ว
+  const memberPayProblem = (res) => {
+    // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก (ล็อกอินหมดเวลา) → ล้างการล็อกอิน ระบบจะเอาเมนูสมาชิกออกและแจ้งลูกค้าเอง
+    if (res && res.memberOnly && res.retry) { setPayError(res.error); return true; }
+    if (res && res.memberOnly) { setVerifyToken(''); saveSession(VERIFY_KEY, null); writeLogin(null); setPayError(res.error); return true; }
+    // เกินโควตาเมนูสมาชิกวันนี้ (เช่น สั่งจากเครื่องอื่น/สาขาอื่นไปก่อน) → บอกลูกค้า และโหลดสิทธิ์ใหม่
+    if (res && res.memberQuota) { setPayError(res.error); loadQuota(); return true; }
+    return false;
+  };
+  // ร้านยืนยันยอดแล้ว (ทั้งหลังกดแจ้งโอน และพนักงานเห็นเงินเข้าก่อนลูกค้ากด)
+  const markPaid = (no) => {
+    // พนักงานยืนยันก่อนลูกค้ากดแจ้งโอน = ยังไม่มีสรุปรายการ → เก็บจากตะกร้าตอนนี้ก่อนล้าง
+    const snap = cart.length ? makeSnap() : null;
+    setPaySnap(prev => ({ ...(prev || snap || {}), paidAt: new Date().toISOString() }));
+    setOrderNumber(no || '');
+    setPayStage('approved'); loadQuotaRef.current();
+    finishCoupon();
+    savePending(null);
+    setCart([]);
+    setQrLive(false);
+  };
+
+  // ── เปิดหน้า QR = แจ้งร้านทันที (หน้าขายขึ้นการ์ด "ลูกค้าเปิด QR แล้ว รอโอน") ──
+  // ตะกร้า/ยอดเปลี่ยนระหว่างอยู่หน้า QR (เช่นใช้คูปอง) → ส่งใหม่ · ย้อนกลับไปแก้ตะกร้า → ยกเลิกการ์ด
+  const [qrLive, setQrLive] = useState(false);
+  const [qrRetry, setQrRetry] = useState(0);   // แจ้งร้านไม่สำเร็จ (เน็ตสะดุด) → ลองใหม่เรื่อย ๆ จนกว่าจะติด
+  const qrLiveRef = useRef(false);
+  qrLiveRef.current = qrLive;
+  const memberKey = member ? member.id : '';
+  const cartKey = cart.map(i => `${i.food.id}x${i.quantity}:${(i.allPopups || []).map(p => p.id || p.name).join('+')}`).join('|');
+  useEffect(() => {
+    if (screen !== 'pay' || payStage || cart.length === 0 || !(payTotal > 0)) return undefined;
+    let alive = true;
+    const t = setTimeout(async () => {
+      newPaySession();
+      saveKioskDraft({ orderType, tableNo, cart, screen, paySession: paySessionRef.current });
+      const res = await sendPayRequest('qr');
+      if (!alive) return;
+      if (res && res.success) {
+        if (res.status === 'approved') markPaid(res.orderNumber);
+        else setQrLive(true);
+      } else if (!memberPayProblem(res)) {
+        setQrLive(false);
+        setTimeout(() => { if (alive) setQrRetry(n => n + 1); }, 4000);   // เน็ตสะดุด → ลองใหม่
+      }
+    }, qrRetry ? 0 : 600);
+    return () => { alive = false; clearTimeout(t); };
+  }, [screen, payStage, cartKey, payTotal, orderType, memberKey, qrRetry]);
+  useEffect(() => {
+    if (screen === 'pay' || !qrLiveRef.current || payStage) return;
+    if (paySessionRef.current && onCancelPayment) onCancelPayment(paySessionRef.current);
+    setQrLive(false);
+  }, [screen, payStage]);
+
+  // ยืนยันสั่งเอง: บิลยอด 0 (คูปองครอบคลุม) หรือแจ้งร้านอีกครั้งหลังร้านยังไม่พบยอด — บิลปกติไม่มีปุ่มนี้แล้ว
+  // รายการ/ยอดที่จ่าย — ไว้แสดงหน้ารอยืนยัน/ชำระสำเร็จ (ตะกร้าถูกล้างหลังยืนยัน)
+  const makeSnap = () => ({
+    id: paySessionRef.current,
+    total: payTotal,
+    subtotal: cartSubtotal,
+    discount: couponOff,
+    orderType,
+    tableNo,
+    items: cart.map(item => {
+      const unit = (Number(item.food.price) || 0) + (item.allPopups || []).reduce((sum, p) => sum + (Number(p.price) || 0), 0);
+      return {
+        name: lang === 'th' ? item.food.name : (item.food.nameEn || item.food.name),
+        options: (item.allPopups || []).map(p => p.name).join(', '),
+        qty: item.quantity,
+        amount: unit * item.quantity
+      };
+    })
+  });
+  const handleTransferDone = async () => {
+    if (cart.length === 0 || payBusy) return;
+    newPaySession();
+    const snap = makeSnap();
+    setPayBusy(true); setPayError('');
+    const res = await sendPayRequest();
     setPayBusy(false);
     if (!res || !res.success) {
-      // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก (ล็อกอินหมดเวลา) → ล้างการล็อกอิน ระบบจะเอาเมนูสมาชิกออกและแจ้งลูกค้าเอง
-      if (res && res.memberOnly && res.retry) { setPayError(res.error); return; }
-      if (res && res.memberOnly) { setVerifyToken(''); saveSession(VERIFY_KEY, null); writeLogin(null); setPayError(res.error); return; }
-      // เกินโควตาเมนูสมาชิกวันนี้ (เช่น สั่งจากเครื่องอื่น/สาขาอื่นไปก่อน) → บอกลูกค้า และโหลดสิทธิ์ใหม่
-      if (res && res.memberQuota) { setPayError(res.error); loadQuota(); return; }
+      if (memberPayProblem(res)) return;
       setPayError(lang === 'th'
         ? `แจ้งร้านไม่สำเร็จ${res && /Unknown action/i.test(res.error || '') ? ' (ระบบร้านยังไม่อัปเดต)' : ''} — กดอีกครั้ง หรือแจ้งพนักงาน`
         : 'Could not notify the shop — please try again or call our staff.');
@@ -1022,41 +1082,34 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     }
     setPaySnap(snap);
     savePending(snap);
-    if (res.status === 'approved') {
-      setOrderNumber(res.orderNumber || '');
-      setPayStage('approved'); loadQuotaRef.current();
-      finishCoupon();
-      savePending(null);
-      setCart([]);
-    } else {
-      setPayStage('waiting');
-    }
+    setQrLive(false);
+    if (res.status === 'approved') markPaid(res.orderNumber);
+    else setPayStage('waiting');
   };
 
   // ระหว่างรอ — ถามสถานะทุก 3 วินาที (เก็บฟังก์ชันไว้ใน ref: หน้าหลัก render ใหม่บ่อย ไม่ให้ตัวจับเวลาเริ่มใหม่ทุกครั้ง)
   const checkPaymentRef = React.useRef(onCheckPayment);
   checkPaymentRef.current = onCheckPayment;
+  // อยู่หน้า QR (แจ้งร้านแล้ว แต่ยังไม่กดแจ้งโอน) ก็ถาม — พนักงานเห็นเงินเข้าแล้วกดยืนยันก่อนได้
+  const watchQr = screen === 'pay' && !payStage && qrLive;
   useEffect(() => {
-    if (payStage !== 'waiting' || !paySessionRef.current) return;
+    if ((payStage !== 'waiting' && !watchQr) || !paySessionRef.current) return;
     let alive = true;
     const tick = async () => {
       if (!checkPaymentRef.current) return;
       const st = await checkPaymentRef.current(paySessionRef.current);
       if (!alive || !st) return;
       if (st.status === 'approved') {
-        setOrderNumber(st.orderNumber || '');
-        setPayStage('approved'); loadQuotaRef.current();
-        finishCoupon();
-        savePending(null);
-        setCart([]);
+        markPaid(st.orderNumber);
       } else if (st.status === 'rejected') {
         setPayStage('rejected');
+        setQrLive(false);
       }
     };
     tick();
     const timer = setInterval(tick, 3000);
     return () => { alive = false; clearInterval(timer); };
-  }, [payStage]);
+  }, [payStage, watchQr]);
 
   // ชำระสำเร็จ → กลับไปหน้าเมนู พร้อมรับออเดอร์ใหม่ (รหัสรายการใหม่)
   const finishPayment = () => {
@@ -1827,29 +1880,61 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
           {renderTopBar(th ? 'ชำระเงิน' : 'Payment', <ShoppingBag size={22} color="#ea580c" style={{ flexShrink: 0 }} />, false)}
           {renderSteps(payStage === 'approved' ? 3 : 2)}
           <div style={{ padding: '0 1rem' }}>
-            {payStage === 'approved' ? (
-            <div style={{ textAlign: 'center', padding: '1.5rem 0.5rem' }}>
-              <CheckCircle size={64} color="#16a34a" style={{ margin: '0 auto 0.75rem' }} />
-              <h3 style={{ fontSize: '1.5rem', fontWeight: '900', color: '#16a34a', marginBottom: '0.4rem' }}>
-                {lang === 'th' ? 'ชำระเงินสำเร็จ!' : 'Payment confirmed!'}
-              </h3>
-              <p style={{ color: '#475569', fontSize: '0.95rem', fontWeight: '600', marginBottom: '1.25rem' }}>
-                {lang === 'th' ? 'ร้านได้รับเงินแล้ว กำลังเตรียมอาหารให้ครับ' : 'We received your payment and are preparing your food.'}
-              </p>
-              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '1rem', color: '#166534', fontWeight: '700', textAlign: 'left', lineHeight: 1.8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{lang === 'th' ? 'ประเภท' : 'Type'}</span><span>{(paySnap?.orderType || orderType) === 'takeaway' ? (lang === 'th' ? '🛍️ ห่อกลับบ้าน' : '🛍️ Take away') : (lang === 'th' ? '🍽️ ทานที่ร้าน' : '🍽️ Dine in')}</span></div>
-                {orderNumber && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{lang === 'th' ? 'เลขที่บิล' : 'Bill no.'}</span><strong>{orderNumber}</strong></div>}
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{lang === 'th' ? 'ยอดชำระ' : 'Paid'}</span><strong>฿{Number(paySnap?.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>
-                <div style={{ marginTop: '0.35rem', fontSize: '0.78rem', fontWeight: '600', opacity: 0.85 }}>
-                  {lang === 'th' ? 'ชำระเรียบร้อยแล้ว ไม่ต้องจ่ายซ้ำที่เคาน์เตอร์' : 'Already paid — no need to pay again at the counter.'}
+            {payStage === 'approved' ? (() => {
+              // ใบเสร็จบนจอลูกค้า — เด้งมาเองทันทีที่พนักงานกด "ได้รับเงินแล้ว" ที่เครื่องขาย
+              const snap = paySnap || {};
+              const m2 = (v) => Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              const paidAt = snap.paidAt ? new Date(snap.paidAt) : new Date();
+              const when = paidAt.toLocaleString(th ? 'th-TH' : 'en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+              const takeaway = (snap.orderType || orderType) === 'takeaway';
+              const row = { display: 'flex', justifyContent: 'space-between', gap: '0.75rem' };
+              return (
+            <div style={{ padding: '0.75rem 0 1.25rem' }}>
+              <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, boxShadow: '0 6px 20px rgba(15,23,42,0.08)', overflow: 'hidden' }}>
+                <div style={{ background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)', color: '#fff', textAlign: 'center', padding: '1rem 0.75rem 0.9rem' }}>
+                  <CheckCircle size={40} color="#fff" style={{ margin: '0 auto 0.3rem' }} />
+                  <div style={{ fontSize: '1.25rem', fontWeight: 900 }}>{th ? 'ชำระเงินสำเร็จ' : 'Payment received'}</div>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 600, opacity: 0.9 }}>{th ? 'ร้านได้รับเงินแล้ว กำลังเตรียมอาหารให้' : 'We are preparing your food.'}</div>
+                </div>
+                <div style={{ padding: '0.9rem 1rem 1rem', fontSize: '0.88rem', color: '#0f172a' }}>
+                  <div style={{ textAlign: 'center', marginBottom: '0.6rem' }}>
+                    {shopName && <div style={{ fontWeight: 900, fontSize: '1rem' }}>{shopName}</div>}
+                    <div style={{ fontWeight: 800, color: '#475569', letterSpacing: '0.04em' }}>{th ? 'ใบเสร็จรับเงิน' : 'RECEIPT'}</div>
+                  </div>
+                  <div style={{ color: '#475569', lineHeight: 1.7, borderBottom: '1px dashed #cbd5e1', paddingBottom: '0.5rem', marginBottom: '0.5rem' }}>
+                    {orderNumber && <div style={row}><span>{th ? 'เลขที่บิล' : 'Bill no.'}</span><b style={{ color: '#0f172a' }}>{orderNumber}</b></div>}
+                    <div style={row}><span>{th ? 'วันที่' : 'Date'}</span><span>{when}</span></div>
+                    <div style={row}><span>{th ? 'ประเภท' : 'Type'}</span><span>{takeaway ? (th ? '🛍️ ห่อกลับบ้าน' : '🛍️ Take away') : (th ? '🍽️ ทานที่ร้าน' : '🍽️ Dine in')}{!takeaway && snap.tableNo ? ` · ${th ? 'โต๊ะ' : 'Table'} ${snap.tableNo}` : ''}</span></div>
+                  </div>
+                  {(snap.items || []).map((it, idx) => (
+                    <div key={idx} style={{ ...row, padding: '0.18rem 0' }}>
+                      <span style={{ minWidth: 0 }}>{it.qty}× {it.name}{it.options ? <span style={{ color: '#64748b' }}> ({it.options})</span> : null}</span>
+                      <span style={{ flexShrink: 0 }}>{m2(it.amount)}</span>
+                    </div>
+                  ))}
+                  <div style={{ borderTop: '1px dashed #cbd5e1', marginTop: '0.45rem', paddingTop: '0.45rem', lineHeight: 1.7 }}>
+                    {Number(snap.discount) > 0 && <>
+                      <div style={{ ...row, color: '#475569' }}><span>{th ? 'รวมค่าอาหาร' : 'Subtotal'}</span><span>{m2(snap.subtotal)}</span></div>
+                      <div style={{ ...row, color: '#dc2626' }}><span>{th ? 'ส่วนลดคูปอง' : 'Coupon'}</span><span>-{m2(snap.discount)}</span></div>
+                    </>}
+                    <div style={{ ...row, fontWeight: 900, fontSize: '1.1rem' }}><span>{th ? 'ยอดชำระ' : 'Total paid'}</span><span style={{ color: '#16a34a' }}>฿{m2(snap.total)}</span></div>
+                    <div style={{ ...row, color: '#475569' }}><span>{th ? 'ชำระโดย' : 'Paid by'}</span><span>{Number(snap.total) > 0 ? (th ? 'โอนผ่าน QR พร้อมเพย์' : 'PromptPay QR') : (th ? 'คูปอง/สิทธิ์สมาชิก' : 'Coupon / reward')}</span></div>
+                  </div>
+                  <div style={{ marginTop: '0.7rem', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '0.55rem 0.7rem', color: '#166534', fontWeight: 700, fontSize: '0.8rem', textAlign: 'center' }}>
+                    {th ? '✅ ชำระเรียบร้อยแล้ว ไม่ต้องจ่ายซ้ำที่เคาน์เตอร์' : '✅ Paid — no need to pay again at the counter.'}
+                  </div>
                 </div>
               </div>
+              <p style={{ color: '#94a3b8', fontSize: '0.76rem', textAlign: 'center', margin: '0.6rem 0 0' }}>
+                {th ? 'แคปหน้าจอนี้เก็บไว้เป็นหลักฐานได้ · ต้องการใบกำกับภาษีแจ้งพนักงาน' : 'Take a screenshot to keep as proof · Ask our staff for a tax invoice.'}
+              </p>
               <button onClick={finishPayment}
-                style={{ width: '100%', marginTop: '1.25rem', background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)', color: '#fff', border: 'none', borderRadius: '14px', padding: '1rem', fontWeight: '900', fontSize: '1.05rem', cursor: 'pointer', fontFamily: 'inherit' }}>
-                🍽️ {lang === 'th' ? 'สั่งอาหารเพิ่ม' : 'Order more'}
+                style={{ width: '100%', marginTop: '0.9rem', background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)', color: '#fff', border: 'none', borderRadius: '14px', padding: '1rem', fontWeight: '900', fontSize: '1.05rem', cursor: 'pointer', fontFamily: 'inherit' }}>
+                🍽️ {th ? 'สั่งอาหารเพิ่ม' : 'Order more'}
               </button>
             </div>
-          
+              );
+            })(
             ) : (
             <div style={{ textAlign: 'center', padding: '1.25rem 0.25rem' }}>
               <div style={{ width: 64, height: 64, margin: '0.5rem auto 0.75rem', borderRadius: '50%', border: '7px solid #fde68a', borderTopColor: '#f59e0b', animation: 'kioskspin 1s linear infinite' }} />
@@ -2032,7 +2117,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
               fontSize: '0.88rem', fontWeight: '700', lineHeight: 1.5
             }}>
               ⚠️ {lang === 'th'
-                ? 'ร้านยังไม่พบยอดโอนของรายการนี้ — ตรวจสอบว่าโอนสำเร็จและยอดตรง แล้วกดแจ้งอีกครั้ง หรือแจ้งพนักงานพร้อมแสดงสลิป'
+                ? 'ร้านยังไม่พบยอดโอนของรายการนี้ — ตรวจสอบว่าโอนสำเร็จและยอดตรง แล้วกด "แจ้งร้านอีกครั้ง" หรือแจ้งพนักงานพร้อมแสดงสลิป'
                 : 'The shop has not received this transfer yet. Check your transfer, then notify again or show your slip to our staff.'}
             </div>
           )}
@@ -2043,25 +2128,37 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
             </div>
           )}
           <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.78rem', margin: '0.6rem 0 0', lineHeight: 1.45 }}>
-            {th ? 'สแกน QR แล้วโอนตามยอด จากนั้นกดปุ่ม "ฉันโอนเงินแล้ว" พนักงานจะตรวจยอดแล้วส่งอาหารเข้าครัวให้' : 'Pay with the QR, then tap "I have transferred". Our staff will confirm and send your order to the kitchen.'}
+            {th ? 'สแกน QR แล้วโอนตามยอด พนักงานเห็นยอดเงินเข้าแล้วจะยืนยันและส่งอาหารเข้าครัวให้ — ไม่ต้องกดอะไรเพิ่ม' : 'Pay with the QR. Once our staff see your payment, they confirm and send your order to the kitchen — nothing else to tap.'}
           </p>
         </div>
 
         <div style={footerStyle}>
-          <button
-            onClick={handleTransferDone}
-            disabled={payBusy || cart.length === 0}
-            style={{ ...bigBtnStyle(GREEN, payBusy || cart.length === 0), boxShadow: (payBusy || cart.length === 0) ? 'none' : '0 8px 20px rgba(22,163,74,0.35)' }}
-          >
-            <CheckCircle size={22} />
-            {payBusy
-              ? (th ? 'กำลังแจ้งร้าน...' : 'Notifying the shop...')
-              : payTotal <= 0
-                ? (th ? 'ยืนยันสั่งอาหาร' : 'Place order')
-                : payStage === 'rejected'
-                ? (th ? 'แจ้งโอนอีกครั้ง' : 'Notify again')
-                : (th ? 'ฉันโอนเงินแล้ว' : 'I have transferred')}
-          </button>
+          {payTotal <= 0 ? (
+            // ไม่ต้องโอน (คูปอง/ของฟรีครอบคลุมทั้งบิล) — กดยืนยันสั่งเอง
+            <button onClick={handleTransferDone} disabled={payBusy || cart.length === 0}
+              style={{ ...bigBtnStyle(GREEN, payBusy || cart.length === 0), boxShadow: (payBusy || cart.length === 0) ? 'none' : '0 8px 20px rgba(22,163,74,0.35)' }}>
+              <CheckCircle size={22} />
+              {payBusy ? (th ? 'กำลังแจ้งร้าน...' : 'Notifying the shop...') : (th ? 'ยืนยันสั่งอาหาร' : 'Place order')}
+            </button>
+          ) : payStage === 'rejected' ? (
+            // ร้านยังไม่พบยอด → ลูกค้าตรวจการโอนแล้วแจ้งร้านใหม่ (การ์ดกลับขึ้นที่หน้าขาย)
+            <button onClick={handleTransferDone} disabled={payBusy || cart.length === 0}
+              style={{ ...bigBtnStyle(GREEN, payBusy || cart.length === 0), boxShadow: (payBusy || cart.length === 0) ? 'none' : '0 8px 20px rgba(22,163,74,0.35)' }}>
+              <CheckCircle size={22} /> {payBusy ? (th ? 'กำลังแจ้งร้าน...' : 'Notifying the shop...') : (th ? 'โอนแล้ว — แจ้งร้านอีกครั้ง' : 'I have paid — notify again')}
+            </button>
+          ) : (
+            // ไม่มีปุ่มแจ้งโอน — ร้านเห็นรายการนี้ตั้งแต่เปิดหน้า QR พนักงานกดยืนยันเมื่อเงินเข้า หน้านี้เปลี่ยนเป็นใบเสร็จเอง
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', background: qrLive ? '#f0fdf4' : '#fffbeb', border: `1.5px solid ${qrLive ? '#bbf7d0' : '#fde68a'}`, borderRadius: 14, padding: '0.8rem 0.95rem' }}>
+              <div style={{ width: 28, height: 28, flexShrink: 0, borderRadius: '50%', border: `4px solid ${qrLive ? '#bbf7d0' : '#fde68a'}`, borderTopColor: qrLive ? '#16a34a' : '#f59e0b', animation: 'kioskspin 1s linear infinite' }} />
+              <style>{'@keyframes kioskspin { to { transform: rotate(360deg); } }'}</style>
+              <div style={{ fontSize: '0.86rem', lineHeight: 1.45, color: qrLive ? '#166534' : '#92400e', fontWeight: 700 }}>
+                {qrLive
+                  ? (th ? 'รอร้านยืนยันยอดเงิน — โอนแล้วรอสักครู่ หน้านี้จะเปลี่ยนเป็นใบเสร็จเอง' : 'Waiting for the shop to confirm — after paying, this page turns into your receipt.')
+                  : (th ? 'กำลังส่งรายการไปที่ร้าน...' : 'Sending your order to the shop...')}
+                <div style={{ fontWeight: 600, opacity: 0.8, fontSize: '0.76rem' }}>{th ? 'กรุณาอย่าปิดหน้านี้ · รอนานเกิน 5 นาที แจ้งพนักงานได้เลย' : 'Please keep this page open · Waiting over 5 min? Call our staff.'}</div>
+              </div>
+            </div>
+          )}
           <button onClick={goBack} style={{ width: '100%', marginTop: '0.4rem', background: 'none', border: 'none', color: '#64748b', fontSize: '0.82rem', fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
             <ChevronLeft size={15} /> {th ? 'กลับไปแก้ไขตะกร้า' : 'Back to cart'}
           </button>

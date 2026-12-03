@@ -3,7 +3,9 @@ import { API_URL } from '../utils/api';
 import { printKitchenOrder } from '../utils/printerRouting';
 import { runAutoPrintNow, getKitchenAutoPrintStatus } from '../utils/printServer';
 
-// ── ลูกค้าสแกน QR แจ้งโอนเงิน → เด้งการ์ดที่หน้าขายของสาขานั้น ──
+// ── ลูกค้าสแกน QR สั่งอาหาร → เด้งการ์ดที่หน้าขายของสาขานั้น ตั้งแต่ลูกค้าเปิดหน้า QR ชำระเงิน ──
+// awaiting = ลูกค้าเปิด QR แล้ว ยังไม่กดแจ้งโอน (การ์ดสีฟ้า) · pending = ลูกค้ากด "ฉันโอนเงินแล้ว" (การ์ดสีส้ม/แดง)
+// ทั้งสองแบบกดยืนยันได้ทันทีที่เห็นเงินเข้า ลูกค้าย้อนกลับไปแก้ตะกร้า = การ์ดหายเอง
 // หลายโต๊ะพร้อมกัน = การ์ดซ้อนกัน รอนานสุดอยู่บน · การ์ดเต็ม 2 ใบแรก ที่เหลือย่อเป็นแถบ (กดเพื่อขยาย)
 // ทุกเครื่องหน้าขายของสาขาเดียวกันเห็นชุดเดียวกัน ใครกดก่อน เครื่องอื่นหายเองในรอบดึงถัดไป
 // เสียงเตือนดังต่อเนื่องจนกว่าจะไม่เหลือรายการรอยืนยัน
@@ -118,6 +120,7 @@ const printKitchen = async (payment, allMenu) => {
 };
 
 // เซิร์ฟเวอร์ตรวจแล้วว่าราคาที่ลูกค้าส่งมาไม่ตรงเมนู (api/_lib/kioskPricing.js)
+const isAwaiting = (p) => p && p.status === 'awaiting';
 const hasPriceProblem = (p) => !!(p && p.priceCheck && Array.isArray(p.priceCheck.problems) && p.priceCheck.problems.length);
 
 export default function KioskPaymentAlerts({ branchId = '', userName = '', allMenu = [], onApproved }) {
@@ -176,7 +179,9 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     if (busy[p.id]) return;
     // ราคาที่ลูกค้าส่งมาไม่ตรงเมนู — เซิร์ฟเวอร์คิดตามราคาเมนูแล้ว ต้องได้รับเงินครบตามยอดนั้นจริงก่อนยืนยัน
     if (approve && hasPriceProblem(p) && !window.confirm(`⚠️ ราคาที่ลูกค้าส่งมาไม่ตรงกับเมนู\n${p.priceCheck.problems.join('\n')}\n\nกดตกลง = ออกบิลตามราคาเมนู ฿${money(p.total)}\nตรวจในแอปธนาคารว่าได้รับเงินครบ ฿${money(p.total)} แล้วจริงหรือไม่?`)) return;
-    if (!approve && !window.confirm(`ยืนยันว่ายังไม่ได้รับเงินจาก ${tableLabel(p)} ยอด ฿${money(p.total)}?\nลูกค้าจะเห็นข้อความให้ตรวจสอบการโอน/แจ้งพนักงาน`)) return;
+    if (!approve && !window.confirm(isAwaiting(p)
+      ? `${tableLabel(p)} ยังไม่ได้กดแจ้งโอน (อาจกำลังโอนอยู่)\nปิดการ์ดนี้และแจ้งลูกค้าว่ายังไม่พบยอด ฿${money(p.total)}?`
+      : `ยืนยันว่ายังไม่ได้รับเงินจาก ${tableLabel(p)} ยอด ฿${money(p.total)}?\nลูกค้าจะเห็นข้อความให้ตรวจสอบการโอน/แจ้งพนักงาน`)) return;
     setBusy(b => ({ ...b, [p.id]: approve ? 'approve' : 'reject' }));
     setNotice('');
     try {
@@ -227,7 +232,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     <div style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', overflowY: 'auto', padding: '2vh 1rem' }}>
       <div style={{ width: '100%', maxWidth: 540, display: 'flex', flexDirection: 'column', gap: 12, fontFamily: 'inherit', color: '#0f172a' }}>
         <div style={{ background: '#0f172a', color: '#fff', borderRadius: 14, padding: '0.7rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800 }}>
-          <span>🔔 ลูกค้าแจ้งโอนชำระเงิน</span>
+          <span>🔔 ลูกค้าสั่งผ่าน QR · รอชำระเงิน</span>
           <span style={{ background: '#f59e0b', borderRadius: 999, padding: '0.1rem 0.7rem', fontSize: '0.85rem' }}>รอยืนยัน {payments.length} โต๊ะ</span>
         </div>
         {muted && (
@@ -242,12 +247,14 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
           const isNew = p.id === newestId && payments.length > 1;
           const full = idx < FULL_CARDS || expanded[p.id];
           const flagged = hasPriceProblem(p);
-          const accent = flagged ? '#b91c1c' : isNew ? '#ef4444' : '#f59e0b';
+          const waitingQr = isAwaiting(p);
+          const accent = flagged ? '#b91c1c' : waitingQr ? '#2563eb' : isNew ? '#ef4444' : '#f59e0b';
+          const stateText = waitingQr ? '📱 เปิด QR แล้ว · รอลูกค้าโอน' : '💸 ลูกค้ากดแจ้งโอนแล้ว';
           if (!full) {
             return (
               <button key={p.id} onClick={() => setExpanded(e => ({ ...e, [p.id]: true }))}
                 style={{ background: '#fff', borderRadius: 12, padding: '0.65rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: `2px solid ${accent}`, fontWeight: 800, fontSize: '0.92rem', cursor: 'pointer', fontFamily: 'inherit', color: '#0f172a', textAlign: 'left' }}>
-                <span>{p.dining === 'ห่อกลับบ้าน' ? '🛍️' : '🍽️'} {tableLabel(p)} · {p.dining} <span style={{ color: '#64748b', fontWeight: 600, fontSize: '0.8rem' }}>· {p.items.length} รายการ · {minutesAgo(p.requestedAt)}</span></span>
+                <span>{p.dining === 'ห่อกลับบ้าน' ? '🛍️' : '🍽️'} {tableLabel(p)} · {p.dining} <span style={{ color: '#64748b', fontWeight: 600, fontSize: '0.8rem' }}>· {waitingQr ? 'เปิด QR แล้ว' : 'แจ้งโอนแล้ว'} · {p.items.length} รายการ · {minutesAgo(p.requestedAt)}</span></span>
                 <span style={{ color: flagged ? '#b91c1c' : '#ea580c' }}>{flagged ? '⚠️ ราคาไม่ตรง · ' : ''}฿{money(p.total)} ▾</span>
               </button>
             );
@@ -256,12 +263,17 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
           return (
             <div key={p.id} style={{ background: '#fff', borderRadius: 16, overflow: 'hidden', border: `3px solid ${accent}`, boxShadow: '0 12px 30px rgba(0,0,0,0.25)' }}>
               <div style={{ background: accent, color: '#fff', padding: '0.55rem 0.9rem', fontWeight: 900, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>{isNew ? 'ใหม่ · ' : ''}{tableLabel(p)}</span>
-                <span style={{ background: '#fff', color: isNew ? '#dc2626' : '#b45309', borderRadius: 999, padding: '0.05rem 0.6rem', fontSize: '0.75rem' }}>{minutesAgo(p.requestedAt)}</span>
+                <span>{isNew ? 'ใหม่ · ' : ''}{tableLabel(p)} · {stateText}</span>
+                <span style={{ background: '#fff', color: waitingQr ? '#1d4ed8' : isNew ? '#dc2626' : '#b45309', borderRadius: 999, padding: '0.05rem 0.6rem', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{minutesAgo(p.requestedAt)}</span>
               </div>
               <div style={{ padding: '0.7rem 0.9rem' }}>
                 <div style={{ fontSize: '1.35rem', fontWeight: 900 }}>{tableLabel(p)}{p.dining && tableLabel(p) !== p.dining ? ` · ${p.dining}` : ''}</div>
-                <div style={{ color: '#64748b', fontSize: '0.78rem' }}>สั่งผ่าน QR · แจ้งโอน {clock(p.requestedAt)}</div>
+                <div style={{ color: '#64748b', fontSize: '0.78rem' }}>สั่งผ่าน QR · {waitingQr ? 'เปิดหน้า QR' : 'แจ้งโอน'} {clock(p.requestedAt)}</div>
+                {waitingQr && (
+                  <div style={{ marginTop: 6, background: '#eff6ff', border: '1.5px solid #bfdbfe', borderRadius: 8, padding: '0.4rem 0.6rem', color: '#1e3a8a', fontSize: '0.8rem', fontWeight: 700 }}>
+                    ลูกค้ากำลังจะโอน — เห็นเงินเข้าแอปธนาคารครบแล้วกดยืนยันได้เลย ไม่ต้องรอลูกค้ากดแจ้ง
+                  </div>
+                )}
                 <div style={{ marginTop: 6 }}>
                   {p.items.map((it, i) => (
                     <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: '0.88rem', padding: '0.1rem 0' }}>

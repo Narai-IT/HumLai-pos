@@ -1,7 +1,9 @@
 // ── ลูกค้าสแกน QR จ่ายเอง → พนักงานยืนยันยอด ──
 //
+// 0) ลูกค้ากดไปหน้าชำระเงิน (เห็น QR) → kioskPaymentRequest stage 'qr' (สถานะ awaiting = เปิด QR แล้ว ยังไม่กดแจ้งโอน)
+//    ย้อนกลับไปแก้ตะกร้า → kioskPaymentCancel (abandoned) · เปิดค้างไว้เฉย ๆ หลุดจากการ์ดเองหลัง AWAITING_MIN นาที
 // 1) หน้าลูกค้ากด "ฉันโอนเงินแล้ว" → kioskPaymentRequest (สถานะ pending)
-// 2) หน้าขายของสาขานั้นดึง getPendingKioskPayments ทุกไม่กี่วินาที → เด้งการ์ดแจ้งเตือน
+// 2) หน้าขายของสาขานั้นดึง getPendingKioskPayments ทุกไม่กี่วินาที → เด้งการ์ดแจ้งเตือน (ทั้ง awaiting และ pending)
 // 3) พนักงานกด ได้รับเงินแล้ว → respondKioskPayment(approve) → ออกบิล/บันทึกยอด/ลงคิวครัว (handleKioskPaidOrder เดิม)
 //    หรือ ยังไม่ได้รับเงิน → rejected (ลูกค้ากดแจ้งโอนใหม่ได้)
 // 4) หน้าลูกค้าดึง getKioskPayment ทุก 3 วิ → ขึ้นชำระเงินสำเร็จ / ยังไม่พบยอด
@@ -19,6 +21,9 @@ const text = (v, max) => String(v ?? '').trim().slice(0, max);
 const COLS = 'id, branchId, tableNo, dining, payloadJson, total, [status], requestedAt, respondedAt, respondedBy, orderNumber';
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+
+// ลูกค้าเปิด QR ทิ้งไว้ (ไม่โอน ไม่กดย้อนกลับ ปิดเว็บไปเลย) → การ์ดที่หน้าขายหายเองหลังเวลานี้
+const AWAITING_MIN = 60;   // ไม่มีปุ่มแจ้งโอนแล้ว — ลูกค้าบางคนโอนแล้วปิดหน้า การ์ดต้องค้างให้พนักงานเห็นนานพอ
 
 // รายการแบบอ่านง่ายสำหรับการ์ดแจ้งเตือน / หน้ารอ
 const displayItems = (items) => (Array.isArray(items) ? items : []).map(item => {
@@ -54,6 +59,9 @@ async function findById(id) {
 // หน้าลูกค้า: แจ้งว่าโอนแล้ว (กดซ้ำ/แจ้งใหม่หลังถูกปฏิเสธ = อัปเดตแถวเดิม)
 export async function kioskPaymentRequest(data) {
   const id = text(data.sessionId, 60);
+  // 'qr' = แค่เปิดหน้า QR (ยังไม่ได้กดแจ้งโอน) · อื่น ๆ = กด "ฉันโอนเงินแล้ว"
+  const atQr = data.stage === 'qr';
+  const newStatus = atQr ? 'awaiting' : 'pending';
   const sentItems = Array.isArray(data.items) ? data.items : [];
   if (!id) return { success: false, error: 'ไม่มีรหัสรายการ' };
   if (sentItems.length === 0) return { success: false, error: 'ไม่มีรายการอาหาร' };
@@ -95,20 +103,34 @@ export async function kioskPaymentRequest(data) {
   const existing = await findById(id);
   if (existing && existing.status === 'approved') return { success: true, status: 'approved', orderNumber: existing.orderNumber || '' };
   if (existing && existing.status === 'approving') return { success: true, status: 'pending' };
+  // กดแจ้งโอนไปแล้ว — เปิดหน้า QR ซ้ำ (รีเฟรช) ไม่ลดสถานะกลับเป็นแค่เปิด QR
+  if (atQr && existing && existing.status === 'pending') return { success: true, status: 'pending' };
   // เมนูสมาชิก: นับกันโควตาไว้ตั้งแต่แจ้งโอน (ส่งซ้ำ/แก้ตะกร้า = แทนที่รายการเดิมของคำขอนี้) · เกินโควตา = ปฏิเสธ
   const quota = await holdMemberMenu({ memberId: data.memberId, items, channel: 'kiosk', branchId, ref: id, status: 'held' });
   if (!quota.success) return quota;
   if (existing) {
     await query(
       `UPDATE dbo.KioskPayments SET branchId = @branchId, tableNo = @tableNo, dining = @dining, payloadJson = @payloadJson,
-          total = @total, [status] = 'pending', requestedAt = @at, respondedAt = NULL, respondedBy = NULL
-        WHERE id = @id AND [status] IN ('pending', 'rejected')`, row);
-    return { success: true, status: 'pending' };
+          total = @total, [status] = @status, requestedAt = @at, respondedAt = NULL, respondedBy = NULL
+        WHERE id = @id AND [status] IN ('pending', 'rejected', 'awaiting', 'abandoned')`, { ...row, status: newStatus });
+    return { success: true, status: newStatus };
   }
   await query(
     `INSERT INTO dbo.KioskPayments (id, branchId, tableNo, dining, payloadJson, total, [status], requestedAt)
-     VALUES (@id, @branchId, @tableNo, @dining, @payloadJson, @total, 'pending', @at)`, row);
-  return { success: true, status: 'pending' };
+     VALUES (@id, @branchId, @tableNo, @dining, @payloadJson, @total, @status, @at)`, { ...row, status: newStatus });
+  return { success: true, status: newStatus };
+}
+
+// หน้าลูกค้า: ออกจากหน้า QR (ย้อนกลับไปแก้ตะกร้า/เมนู) โดยยังไม่กดแจ้งโอน → เอาการ์ดออกจากหน้าขาย
+// ยกเลิกได้เฉพาะที่ยังเป็นแค่เปิด QR — กดแจ้งโอนแล้ว/พนักงานกำลังยืนยัน ไม่แตะ
+export async function kioskPaymentCancel(data) {
+  const id = text(data.sessionId, 60);
+  if (!id) return { success: false, error: 'ไม่มีรหัสรายการ' };
+  const res = await query(
+    `UPDATE dbo.KioskPayments SET [status] = 'abandoned', respondedAt = @at WHERE id = @id AND [status] = 'awaiting'`,
+    { id, at: thaiTimeISO() });
+  if (res.rowsAffected[0]) await releaseMemberMenu(id);   // คืนสิทธิ์เมนูสมาชิกที่กันไว้
+  return { success: true, cancelled: !!res.rowsAffected[0] };
 }
 
 // หน้าลูกค้า: ถามสถานะ
@@ -123,12 +145,14 @@ export async function getKioskPayment(params) {
 export async function getPendingKioskPayments(params) {
   const branchId = text(params.branch, 60);
   const cutoff = thaiTimeISO(new Date(Date.now() - 6 * 3600 * 1000));
+  const qrCutoff = thaiTimeISO(new Date(Date.now() - AWAITING_MIN * 60 * 1000));
   try {
     const res = await query(
       `SELECT TOP (50) ${COLS} FROM dbo.KioskPayments
-        WHERE [status] = 'pending' AND requestedAt >= @cutoff ${branchId ? 'AND branchId = @branchId' : ''}
+        WHERE (([status] = 'pending' AND requestedAt >= @cutoff) OR ([status] = 'awaiting' AND requestedAt >= @qrCutoff))
+          ${branchId ? 'AND branchId = @branchId' : ''}
         ORDER BY requestedAt ASC`,
-      { cutoff, branchId });
+      { cutoff, qrCutoff, branchId });
     return { success: true, payments: res.recordset.map(mapRow) };
   } catch {
     return { success: true, payments: [] }; // ยังไม่ได้รัน sql:init
@@ -145,16 +169,17 @@ export async function respondKioskPayment(data) {
   if (data.approve !== true) {
     const res = await query(
       `UPDATE dbo.KioskPayments SET [status] = 'rejected', respondedAt = @at, respondedBy = @by
-        WHERE id = @id AND [status] = 'pending'`, { id, at, by });
+        WHERE id = @id AND [status] IN ('pending', 'awaiting')`, { id, at, by });
     if (!res.rowsAffected[0]) return { success: false, error: 'รายการนี้ถูกจัดการไปแล้ว' };
     await releaseMemberMenu(id);   // ปฏิเสธ = คืนสิทธิ์เมนูสมาชิก
     return { success: true, status: 'rejected' };
   }
 
-  // จองรายการก่อน (pending → approving) กันสองเครื่องออกบิลซ้อนกัน
+  // จองรายการก่อน (pending/awaiting → approving) กันสองเครื่องออกบิลซ้อนกัน
+  // awaiting = ลูกค้ายังไม่กดแจ้งโอน แต่พนักงานเห็นเงินเข้าแล้ว ยืนยันได้เลย
   const claim = await query(
     `UPDATE dbo.KioskPayments SET [status] = 'approving', respondedAt = @at, respondedBy = @by
-      WHERE id = @id AND [status] = 'pending'`, { id, at, by });
+      WHERE id = @id AND [status] IN ('pending', 'awaiting')`, { id, at, by });
   if (!claim.rowsAffected[0]) {
     const cur = await findById(id);
     if (cur && cur.status === 'approved') return { success: true, status: 'approved', already: true, payment: mapRow(cur) };

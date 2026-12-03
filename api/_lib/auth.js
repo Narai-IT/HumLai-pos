@@ -130,7 +130,7 @@ export async function login(data) {
 // ไม่ต้องล็อกอิน: หน้าลูกค้าสแกน QR สั่งเอง และ Print Server (ไม่มีคนล็อกอิน)
 // kioskPaidOrder (ออกบิลทันทีไม่ผ่านพนักงาน) ไม่เปิดสาธารณะแล้ว — ลูกค้าแจ้งโอน (kioskPaymentRequest) แล้วพนักงานยืนยันเป็นคนออกบิล
 // claimPrintJobs / reportPrintJob = Print Server ในร้าน (ตรวจด้วยกุญแจของสาขาแทนการล็อกอิน)
-const PUBLIC = new Set(['ping', 'login', 'logActivity', 'getStatic', 'getKitchenQueue', 'kioskPaymentRequest', 'getKioskPayment', 'crmKioskMember',
+const PUBLIC = new Set(['ping', 'login', 'logActivity', 'getStatic', 'getKitchenQueue', 'kioskPaymentRequest', 'kioskPaymentCancel', 'getKioskPayment', 'crmKioskMember',
   'claimPrintJobs', 'reportPrintJob',
   // จอเรียกคิวหน้าร้าน / ลูกค้าสแกน QR บนบัตรคิว — ไม่มีชื่อ/เบอร์ลูกค้าในผลลัพธ์
   'queueBoard', 'queueStatus', 'queueVoice',
