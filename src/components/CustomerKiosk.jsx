@@ -215,6 +215,24 @@ const writeLogin = (v) => {
   } catch { /* ไม่มีที่เก็บ */ }
 };
 
+// ── บันทึกรูปลงเครื่อง: แต่ละมือถือทำได้ไม่เหมือนกัน ──
+//   iPhone (Safari/Chrome)  → แผงแชร์มี "บันทึกรูปภาพ" ลงคลังรูปได้เลย
+//   Android (Chrome ฯลฯ)    → แผงแชร์ไม่มีปุ่มบันทึก (มีแต่แอปอื่น) → ดาวน์โหลดไฟล์ PNG ตรง ๆ ลงโฟลเดอร์ Download
+//   เบราว์เซอร์ในแอป (LINE/Facebook/IG — ลูกค้าสแกน QR โต๊ะด้วย LINE) → ดาวน์โหลด/แชร์ไฟล์ไม่ได้ เงียบ ๆ
+//     ต้องเปิดรูปให้ลูกค้ากดค้างแล้วเลือก "บันทึกรูปภาพ" เอง
+const deviceKind = () => {
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const inApp = /\bLine\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|TikTok|musical_ly|; wv\)/i.test(ua);
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return { inApp, ios };
+};
+const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error || new Error('read failed'));
+  r.readAsDataURL(blob);
+});
+
 // ── รูป QR สำหรับบันทึกลงเครื่อง: ชื่อร้าน · โต๊ะ · วันเวลา · PromptPay · QR · ยอดชำระ ──
 async function composeQrImage(qrSrc, { shopName, tableNo, amount, th }) {
   const qr = await new Promise((resolve, reject) => {
@@ -457,6 +475,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
 
   // ข้อความใต้ปุ่มบันทึกรูป QR ('saved' | 'error' | '')
   const [qrSaveState, setQrSaveState] = useState('');
+  const [qrPreview, setQrPreview] = useState(null);   // { url, mode: 'inapp' | 'downloaded' | 'manual' } — รูปให้กดค้างบันทึกเอง
 
   // แผงเลือกหมวดหมู่ (เปิดจากปุ่ม 3 ขีด)
   const [showCategoryMenu, setShowCategoryMenu] = useState(false);
@@ -899,6 +918,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     if (!src) return;
     setQrSaveState('');
     const fileName = `promptpay-table${tableNo}-${Math.round(payTotal)}baht.png`;
+    const { inApp, ios } = deviceKind();
 
     try {
       // รูปที่เซฟมีชื่อร้าน โต๊ะ วันเวลา และยอดชำระด้วย ลูกค้าเปิดดูในแกลเลอรีแล้วรู้ว่าจ่ายร้านไหนเท่าไร
@@ -906,8 +926,14 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       const blob = await composeQrImage(src, { shopName, tableNo, amount: payTotal, th: lang === 'th' })
         .catch(async (err) => { console.warn('compose qr image failed, saving bare QR:', err); return (await fetch(src)).blob(); });
       const file = new File([blob], fileName, { type: blob.type || 'image/png' });
+      // data: URL (ไม่ใช่ blob:) — เบราว์เซอร์ใน LINE/iPhone กดค้างแล้วบันทึกรูปได้
+      const dataUrl = await blobToDataUrl(blob).catch(() => src);
 
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      // เบราว์เซอร์ในแอป: ดาวน์โหลดไม่ได้ → เปิดรูปให้กดค้างบันทึก
+      if (inApp) { setQrPreview({ url: dataUrl, mode: 'inapp' }); return; }
+
+      // iPhone: แผงแชร์ → "บันทึกรูปภาพ" ลงคลังรูป
+      if (ios && navigator.canShare && navigator.canShare({ files: [file] })) {
         try {
           await navigator.share({ files: [file], title: fileName });
           setQrSaveState('saved');
@@ -915,10 +941,13 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
         } catch (err) {
           // ผู้ใช้กดยกเลิกแผงแชร์เอง = ไม่ใช่ข้อผิดพลาด ไม่ต้องขึ้นอะไร
           if (err && err.name === 'AbortError') return;
-          // แชร์ไม่ได้ด้วยเหตุอื่น ค่อยลองดาวน์โหลดต่อข้างล่าง
+          setQrPreview({ url: dataUrl, mode: 'manual' });
+          return;
         }
       }
+      if (ios) { setQrPreview({ url: dataUrl, mode: 'manual' }); return; }
 
+      // Android / คอม: ดาวน์โหลดไฟล์ PNG ลงเครื่องตรง ๆ แล้วเปิดรูปไว้ให้ด้วย เผื่อเครื่องไหนดาวน์โหลดไม่ขึ้น
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -926,8 +955,9 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      setQrSaveState('saved');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setQrSaveState('downloaded');
+      setQrPreview({ url: dataUrl, mode: 'downloaded' });
     } catch (err) {
       console.error('save qr error:', err);
       setQrSaveState('error');
@@ -1959,11 +1989,41 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
                     ? (lang === 'th' ? 'บันทึกรูปไม่สำเร็จ — กดค้างที่รูป QR แล้วเลือก "บันทึกรูปภาพ" แทนได้' : 'Could not save. Long-press the QR and choose “Save image” instead.')
                     : qrSaveState === 'saved'
                       ? (lang === 'th' ? 'บันทึกรูปแล้ว — เปิดแอปธนาคาร แล้วเลือกสแกนจากรูปภาพ' : 'Saved — open your bank app and scan from your photos.')
+                    : qrSaveState === 'downloaded'
+                      ? (lang === 'th' ? 'ดาวน์โหลดรูปแล้ว (โฟลเดอร์ Download / แกลเลอรี) — เปิดแอปธนาคาร แล้วเลือกสแกนจากรูปภาพ' : 'Downloaded (Downloads / Gallery) — open your bank app and scan from your photos.')
                       : (lang === 'th' ? 'จ่ายด้วยมือถือเครื่องนี้? บันทึกรูป QR ไว้ แล้วเปิดแอปธนาคาร → สแกนจากรูปภาพ/แกลเลอรี' : 'Paying from this phone? Save the QR, then use “scan from gallery” in your bank app.')}
                 </div>
               </>
             )}
           </div>
+
+          {/* รูป QR ให้กดค้างบันทึกเอง (เบราว์เซอร์ใน LINE ดาวน์โหลดไฟล์ไม่ได้ / เผื่อดาวน์โหลดแล้วหาไม่เจอ) */}
+          {qrPreview && (
+            <div role="dialog" aria-modal="true" aria-label={lang === 'th' ? 'บันทึกรูป QR' : 'Save QR image'} data-testid="qr-save-sheet"
+              onClick={() => setQrPreview(null)}
+              style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '14px' }}>
+              <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 18, padding: '14px 14px 12px', width: '100%', maxWidth: 420, maxHeight: '100%', display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto' }}>
+                <div style={{ fontWeight: 900, fontSize: '1.02rem', color: '#0f172a', textAlign: 'center', lineHeight: 1.4 }}>
+                  {qrPreview.mode === 'downloaded'
+                    ? (lang === 'th' ? '✅ ดาวน์โหลดรูป QR แล้ว' : '✅ QR image downloaded')
+                    : (lang === 'th' ? '👇 กดค้างที่รูป แล้วเลือก "บันทึกรูปภาพ"' : '👇 Long-press the image, then choose “Save image”')}
+                </div>
+                <div style={{ fontSize: '0.8rem', color: '#64748b', textAlign: 'center', lineHeight: 1.5 }}>
+                  {qrPreview.mode === 'downloaded'
+                    ? (lang === 'th' ? 'อยู่ในโฟลเดอร์ Download / แกลเลอรี · ถ้าหาไม่เจอ กดค้างที่รูปด้านล่าง แล้วเลือก "ดาวน์โหลดรูปภาพ/บันทึกรูปภาพ"' : 'Check Downloads / Gallery. Not there? Long-press the image below and choose “Download image”.')
+                    : qrPreview.mode === 'inapp'
+                      ? (lang === 'th' ? 'หน้านี้เปิดอยู่ในแอป (เช่น LINE) ซึ่งดาวน์โหลดไฟล์ไม่ได้ · บันทึกแล้วเปิดแอปธนาคาร → สแกนจากรูปภาพ' : 'This page is open inside an app (e.g. LINE) that cannot download files. Save it, then scan from photos in your bank app.')
+                      : (lang === 'th' ? 'บันทึกแล้วเปิดแอปธนาคาร → สแกนจากรูปภาพ' : 'Then open your bank app → scan from photos.')}
+                </div>
+                <img src={qrPreview.url} alt={lang === 'th' ? 'รูป QR พร้อมเพย์' : 'PromptPay QR image'}
+                  style={{ width: '100%', maxHeight: '62vh', objectFit: 'contain', borderRadius: 12, border: '1px solid #e2e8f0', WebkitTouchCallout: 'default', WebkitUserSelect: 'auto', userSelect: 'auto' }} />
+                <button type="button" onClick={() => { setQrPreview(null); if (qrPreview.mode !== 'downloaded') setQrSaveState('saved'); }}
+                  style={{ width: '100%', background: '#003d6a', color: '#fff', border: 'none', borderRadius: 12, padding: '0.75rem', fontWeight: 900, fontSize: '0.95rem', fontFamily: 'inherit', cursor: 'pointer' }}>
+                  {qrPreview.mode === 'downloaded' ? (lang === 'th' ? 'ปิด' : 'Close') : (lang === 'th' ? 'บันทึกแล้ว' : 'Saved')}
+                </button>
+              </div>
+            </div>
+          )}
 
           {payStage === 'rejected' && (
             <div style={{
