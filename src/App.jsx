@@ -1574,7 +1574,7 @@ function App() {
 
   // ── ลูกค้าแจ้งโอน (หน้าคีออส) → รอพนักงานหน้าขายกดยืนยัน ──
   // ส่งออเดอร์ทั้งก้อนไปเก็บไว้ก่อน บิลจริงออกตอนพนักงานกด "ได้รับเงินแล้ว" (respondKioskPayment)
-  const handleKioskPaymentRequest = async (targetTableNo, cartItems, total, paySessionId, diningLabel, memberId, coupon, verifyToken) => {
+  const handleKioskPaymentRequest = async (targetTableNo, cartItems, total, paySessionId, diningLabel, memberId, coupon, verifyToken, stage) => {
     const cartForServer = cartItems.map(item => {
       let unitPrice = Number(item.food.price) || 0;
       if (item.allPopups && item.allPopups.length > 0) {
@@ -1599,10 +1599,14 @@ function App() {
       // ชื่อคูปอง + ยอดแยกทีละใบ (รายงานส่วนลด)
       coupons: coupon && Array.isArray(coupon.list) ? coupon.list : undefined,
       // ล็อกอินสมาชิก (รหัส 6 หลักในบัตร LINE) — เซิร์ฟเวอร์ใช้ตรวจเมนูเฉพาะสมาชิก
-      verifyToken: verifyToken || undefined
+      verifyToken: verifyToken || undefined,
+      // 'qr' = ลูกค้าแค่เปิดหน้า QR (หน้าขายขึ้นการ์ด "เปิด QR แล้ว รอโอน") · ไม่ส่ง = กด "ฉันโอนเงินแล้ว"
+      stage: stage || undefined
     };
+    // เปิดหน้า QR: ยิงครั้งเดียวพอ (เปลี่ยนตะกร้า/กลับมาหน้า QR ก็ยิงใหม่อยู่แล้ว)
+    const attempts = stage === 'qr' ? 1 : 3;
     let lastError = '';
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) });
         const json = await res.json().catch(() => null);
@@ -1618,6 +1622,14 @@ function App() {
       await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
     }
     return { success: false, error: lastError };
+  };
+
+  // ลูกค้าออกจากหน้า QR โดยยังไม่กดแจ้งโอน → เอาการ์ดออกจากหน้าขาย (keepalive: ส่งได้แม้กำลังเปลี่ยนหน้า)
+  const handleKioskPaymentCancel = async (paySessionId) => {
+    try {
+      await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, keepalive: true,
+        body: JSON.stringify({ action: 'kioskPaymentCancel', branchId: branchKey, sessionId: String(paySessionId) }) });
+    } catch { /* เน็ตหลุด — การ์ดหายเองเมื่อครบเวลา */ }
   };
 
   const checkKioskPayment = async (paySessionId) => {
@@ -1803,8 +1815,8 @@ function App() {
             }}
           />
         } />
-        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCheckPayment={checkKioskPayment} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
-        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCheckPayment={checkKioskPayment} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
+        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
+        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
 
         <Route path="/table-orders" element={
           !tableNumber ? <Navigate to="/index" replace /> :

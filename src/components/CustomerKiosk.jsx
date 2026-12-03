@@ -284,7 +284,7 @@ async function composeQrImage(qrSrc, { shopName, tableNo, amount, th }) {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'));
 }
 
-const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCheckPayment, lang: initialLang = 'th', tables = [], branchId = '', shopName = '' }) => {
+const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, lang: initialLang = 'th', tables = [], branchId = '', shopName = '' }) => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   // QR โต๊ะมีเลขโต๊ะในลิงก์ (ส่งไปหลังบ้านให้พนักงานรู้โต๊ะ แต่ไม่แสดงให้ลูกค้าเห็น)
@@ -463,7 +463,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [orderNumber, setOrderNumber] = useState('');   // เลขบิลที่ระบบออกให้ ใช้อ้างอิงกับพนักงาน
   // รหัสอ้างอิงการชำระครั้งนี้ — ส่งค่าเดิมทุกครั้งที่กดส่งซ้ำ ระบบหลังบ้านจะได้ไม่ออกบิลซ้อน
-  const paySessionRef = React.useRef('');
+  // จำไว้ในตะกร้าที่ค้าง (sessionStorage) ด้วย — มือถือโหลดหน้าใหม่ตอนสลับไปแอปธนาคาร จะได้ไม่เด้งการ์ดซ้ำที่หน้าขาย
+  const paySessionRef = React.useRef((draft && draft.paySession) || '');
 
   // ── ลูกค้ากด "ฉันโอนเงินแล้ว" → รอพนักงานหน้าขายยืนยันยอด ──
   // payStage: '' (ยังไม่แจ้ง) / 'waiting' (รอตรวจสอบ) / 'rejected' (ร้านยังไม่พบยอด) / 'approved' (สำเร็จ)
@@ -548,7 +549,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
 
   useEffect(() => { setQrSaveState(''); }, [isCheckoutOpen, payTotal]);
   // จำตะกร้า/หน้าที่อยู่ไว้ทุกครั้งที่เปลี่ยน
-  useEffect(() => { saveKioskDraft({ orderType, tableNo, cart, screen }); }, [orderType, tableNo, cart, screen]);
+  useEffect(() => { saveKioskDraft({ orderType, tableNo, cart, screen, paySession: paySessionRef.current }); }, [orderType, tableNo, cart, screen]);
 
   // ฟังก์ชันคูปอง (ใช้ cartSubtotal จึงต้องอยู่หลังคำนวณยอด)
   const loadKWallet = async () => {
@@ -981,40 +982,93 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     } catch { /* ข้อมูลเสีย ข้าม */ }
   }, []);
 
-  // ลูกค้ากด "ฉันโอนเงินแล้ว" (หรือแจ้งอีกครั้งหลังร้านยังไม่พบยอด)
-  const handleTransferDone = async () => {
-    if (cart.length === 0 || payBusy) return;
-    if (!paySessionRef.current) paySessionRef.current = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const snap = {
-      id: paySessionRef.current,
-      total: payTotal,
-      orderType,
-      tableNo,
-      items: cart.map(item => {
-        const unit = (Number(item.food.price) || 0) + (item.allPopups || []).reduce((sum, p) => sum + (Number(p.price) || 0), 0);
-        return {
-          name: lang === 'th' ? item.food.name : (item.food.nameEn || item.food.name),
-          options: (item.allPopups || []).map(p => p.name).join(', '),
-          qty: item.quantity,
-          amount: unit * item.quantity
-        };
-      })
-    };
-    setPayBusy(true); setPayError('');
+  const newPaySession = () => { if (!paySessionRef.current) paySessionRef.current = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; return paySessionRef.current; };
+  // ส่งตะกร้าไปที่ร้าน — stage 'qr' = แค่เปิดหน้า QR (ยังไม่กดแจ้งโอน)
+  const sendPayRequest = (stage) => {
     const dining = orderType === 'takeaway' ? 'ห่อกลับบ้าน' : 'ทานที่ร้าน';
-    const res = onRequestPayment
-      ? await onRequestPayment(tableNo, cart, payTotal, snap.id, dining, member ? member.id : null,
+    return onRequestPayment
+      ? onRequestPayment(tableNo, cart, payTotal, paySessionRef.current, dining, member ? member.id : null,
           kApplied.length && member ? { ids: kApplied.map(c => String(c.id)), ref: kioskRef.current, discount: couponOff,
             list: kApplied.map(c => ({ id: String(c.id), code: c.code || '', title: c.title || '', discount: Number(c.discount) || 0 })) } : null,
-          verifyToken || '')
-      : { success: false, error: 'ระบบยังไม่พร้อม' };
+          verifyToken || '', stage)
+      : Promise.resolve({ success: false, error: 'ระบบยังไม่พร้อม' });
+  };
+  // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก → บอกลูกค้า · คืน true ถ้าจัดการแล้ว
+  const memberPayProblem = (res) => {
+    // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก (ล็อกอินหมดเวลา) → ล้างการล็อกอิน ระบบจะเอาเมนูสมาชิกออกและแจ้งลูกค้าเอง
+    if (res && res.memberOnly && res.retry) { setPayError(res.error); return true; }
+    if (res && res.memberOnly) { setVerifyToken(''); saveSession(VERIFY_KEY, null); writeLogin(null); setPayError(res.error); return true; }
+    // เกินโควตาเมนูสมาชิกวันนี้ (เช่น สั่งจากเครื่องอื่น/สาขาอื่นไปก่อน) → บอกลูกค้า และโหลดสิทธิ์ใหม่
+    if (res && res.memberQuota) { setPayError(res.error); loadQuota(); return true; }
+    return false;
+  };
+  // ร้านยืนยันยอดแล้ว (ทั้งหลังกดแจ้งโอน และพนักงานเห็นเงินเข้าก่อนลูกค้ากด)
+  const markPaid = (no) => {
+    // พนักงานยืนยันก่อนลูกค้ากดแจ้งโอน = ยังไม่มีสรุปรายการ → เก็บจากตะกร้าตอนนี้ก่อนล้าง
+    const snap = cart.length ? makeSnap() : null;
+    setPaySnap(prev => prev || snap);
+    setOrderNumber(no || '');
+    setPayStage('approved'); loadQuotaRef.current();
+    finishCoupon();
+    savePending(null);
+    setCart([]);
+    setQrLive(false);
+  };
+
+  // ── เปิดหน้า QR = แจ้งร้านทันที (หน้าขายขึ้นการ์ด "ลูกค้าเปิด QR แล้ว รอโอน") ──
+  // ตะกร้า/ยอดเปลี่ยนระหว่างอยู่หน้า QR (เช่นใช้คูปอง) → ส่งใหม่ · ย้อนกลับไปแก้ตะกร้า → ยกเลิกการ์ด
+  const [qrLive, setQrLive] = useState(false);
+  const qrLiveRef = useRef(false);
+  qrLiveRef.current = qrLive;
+  const memberKey = member ? member.id : '';
+  const cartKey = cart.map(i => `${i.food.id}x${i.quantity}:${(i.allPopups || []).map(p => p.id || p.name).join('+')}`).join('|');
+  useEffect(() => {
+    if (screen !== 'pay' || payStage || cart.length === 0 || !(payTotal > 0)) return undefined;
+    let alive = true;
+    const t = setTimeout(async () => {
+      newPaySession();
+      saveKioskDraft({ orderType, tableNo, cart, screen, paySession: paySessionRef.current });
+      const res = await sendPayRequest('qr');
+      if (!alive) return;
+      if (res && res.success) {
+        if (res.status === 'approved') markPaid(res.orderNumber);
+        else setQrLive(true);
+      } else memberPayProblem(res);   // เน็ตสะดุด: เงียบไว้ ลูกค้ายังกด "ฉันโอนเงินแล้ว" ได้ตามเดิม
+    }, 600);
+    return () => { alive = false; clearTimeout(t); };
+  }, [screen, payStage, cartKey, payTotal, orderType, memberKey]);
+  useEffect(() => {
+    if (screen === 'pay' || !qrLiveRef.current || payStage) return;
+    if (paySessionRef.current && onCancelPayment) onCancelPayment(paySessionRef.current);
+    setQrLive(false);
+  }, [screen, payStage]);
+
+  // ลูกค้ากด "ฉันโอนเงินแล้ว" (หรือแจ้งอีกครั้งหลังร้านยังไม่พบยอด)
+  // รายการ/ยอดที่จ่าย — ไว้แสดงหน้ารอยืนยัน/ชำระสำเร็จ (ตะกร้าถูกล้างหลังยืนยัน)
+  const makeSnap = () => ({
+    id: paySessionRef.current,
+    total: payTotal,
+    orderType,
+    tableNo,
+    items: cart.map(item => {
+      const unit = (Number(item.food.price) || 0) + (item.allPopups || []).reduce((sum, p) => sum + (Number(p.price) || 0), 0);
+      return {
+        name: lang === 'th' ? item.food.name : (item.food.nameEn || item.food.name),
+        options: (item.allPopups || []).map(p => p.name).join(', '),
+        qty: item.quantity,
+        amount: unit * item.quantity
+      };
+    })
+  });
+  const handleTransferDone = async () => {
+    if (cart.length === 0 || payBusy) return;
+    newPaySession();
+    const snap = makeSnap();
+    setPayBusy(true); setPayError('');
+    const res = await sendPayRequest();
     setPayBusy(false);
     if (!res || !res.success) {
-      // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก (ล็อกอินหมดเวลา) → ล้างการล็อกอิน ระบบจะเอาเมนูสมาชิกออกและแจ้งลูกค้าเอง
-      if (res && res.memberOnly && res.retry) { setPayError(res.error); return; }
-      if (res && res.memberOnly) { setVerifyToken(''); saveSession(VERIFY_KEY, null); writeLogin(null); setPayError(res.error); return; }
-      // เกินโควตาเมนูสมาชิกวันนี้ (เช่น สั่งจากเครื่องอื่น/สาขาอื่นไปก่อน) → บอกลูกค้า และโหลดสิทธิ์ใหม่
-      if (res && res.memberQuota) { setPayError(res.error); loadQuota(); return; }
+      if (memberPayProblem(res)) return;
       setPayError(lang === 'th'
         ? `แจ้งร้านไม่สำเร็จ${res && /Unknown action/i.test(res.error || '') ? ' (ระบบร้านยังไม่อัปเดต)' : ''} — กดอีกครั้ง หรือแจ้งพนักงาน`
         : 'Could not notify the shop — please try again or call our staff.');
@@ -1022,41 +1076,34 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     }
     setPaySnap(snap);
     savePending(snap);
-    if (res.status === 'approved') {
-      setOrderNumber(res.orderNumber || '');
-      setPayStage('approved'); loadQuotaRef.current();
-      finishCoupon();
-      savePending(null);
-      setCart([]);
-    } else {
-      setPayStage('waiting');
-    }
+    setQrLive(false);
+    if (res.status === 'approved') markPaid(res.orderNumber);
+    else setPayStage('waiting');
   };
 
   // ระหว่างรอ — ถามสถานะทุก 3 วินาที (เก็บฟังก์ชันไว้ใน ref: หน้าหลัก render ใหม่บ่อย ไม่ให้ตัวจับเวลาเริ่มใหม่ทุกครั้ง)
   const checkPaymentRef = React.useRef(onCheckPayment);
   checkPaymentRef.current = onCheckPayment;
+  // อยู่หน้า QR (แจ้งร้านแล้ว แต่ยังไม่กดแจ้งโอน) ก็ถาม — พนักงานเห็นเงินเข้าแล้วกดยืนยันก่อนได้
+  const watchQr = screen === 'pay' && !payStage && qrLive;
   useEffect(() => {
-    if (payStage !== 'waiting' || !paySessionRef.current) return;
+    if ((payStage !== 'waiting' && !watchQr) || !paySessionRef.current) return;
     let alive = true;
     const tick = async () => {
       if (!checkPaymentRef.current) return;
       const st = await checkPaymentRef.current(paySessionRef.current);
       if (!alive || !st) return;
       if (st.status === 'approved') {
-        setOrderNumber(st.orderNumber || '');
-        setPayStage('approved'); loadQuotaRef.current();
-        finishCoupon();
-        savePending(null);
-        setCart([]);
+        markPaid(st.orderNumber);
       } else if (st.status === 'rejected') {
         setPayStage('rejected');
+        setQrLive(false);
       }
     };
     tick();
     const timer = setInterval(tick, 3000);
     return () => { alive = false; clearInterval(timer); };
-  }, [payStage]);
+  }, [payStage, watchQr]);
 
   // ชำระสำเร็จ → กลับไปหน้าเมนู พร้อมรับออเดอร์ใหม่ (รหัสรายการใหม่)
   const finishPayment = () => {
