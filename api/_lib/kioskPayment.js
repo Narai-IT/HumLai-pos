@@ -23,7 +23,7 @@ const COLS = 'id, branchId, tableNo, dining, payloadJson, total, [status], reque
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 // ลูกค้าเปิด QR ทิ้งไว้ (ไม่โอน ไม่กดย้อนกลับ ปิดเว็บไปเลย) → การ์ดที่หน้าขายหายเองหลังเวลานี้
-const AWAITING_MIN = 15;
+const AWAITING_MIN = 60;   // ไม่มีปุ่มแจ้งโอนแล้ว — ลูกค้าบางคนโอนแล้วปิดหน้า การ์ดต้องค้างให้พนักงานเห็นนานพอ
 
 // รายการแบบอ่านง่ายสำหรับการ์ดแจ้งเตือน / หน้ารอ
 const displayItems = (items) => (Array.isArray(items) ? items : []).map(item => {
