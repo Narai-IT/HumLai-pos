@@ -210,7 +210,7 @@ export default function ManageBranches() {
                   </div>
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '-0.4rem' }}>
-                  บิลถัดไปจะเป็น <code>{cleanPrefix(b.billPrefix || b.id) || 'POS'}-#001</code> (เลขนับต่อจากของเดิม)
+                  รูปแบบเลขบิล <code>{cleanPrefix(b.billPrefix || b.id) || 'POS'}-ปีเดือนวัน-#001</code> (เช่น {cleanPrefix(b.billPrefix || b.id) || 'POS'}-261203-#001 · เริ่ม #001 ใหม่ทุกวัน)
                 </div>
                 <div>
                   <label style={lbl}>เบอร์โทร</label>
