@@ -42,7 +42,18 @@ const MENU_TTL_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3; // พิมพ์ไม่ออกกี่รอบถึงจะเลิกลอง (กันวนพิมพ์ไม่จบเพราะเครื่องพิมพ์ดับ)
 
 let config = { ...DEFAULT_CONFIG };
-let printed = new Set();     // เลขบิลที่พิมพ์แล้ว (หรือเลิกลองแล้ว)
+let printed = new Set();     // บิลที่พิมพ์แล้ว (หรือเลิกลองแล้ว) — คีย์ = เลขบิล|เวลาเปิดบิล
+// ไฟล์สถานะรุ่นก่อน 1.16.2 จำแค่เลขบิล — ล้างยอดขายแล้วเลขบิลเริ่ม #001 ใหม่ บิลใหม่จะถูกข้ามเพราะเลขซ้ำ
+// เลขเดิมเหล่านี้จึงนับเฉพาะบิลที่เปิดก่อนเวลาที่อัปเดต (legacyBefore) บิลหลังจากนั้นดูคีย์ใหม่อย่างเดียว
+let legacyPrinted = new Set();
+let legacyBefore = 0;
+const orderKey = (o) => `${o.orderNumber}|${o.timestamp || ''}`;
+const isPrinted = (o) => {
+  if (printed.has(orderKey(o))) return true;
+  if (!legacyPrinted.has(String(o.orderNumber))) return false;
+  const t = Date.parse(o.timestamp || '');
+  return !Number.isFinite(t) || t < legacyBefore;
+};
 let attempts = new Map();    // เลขบิล -> จำนวนครั้งที่พิมพ์ไม่สำเร็จ
 let baselineDone = false;    // รอบแรกหลังเปิดสวิตช์ = ถือว่าบิลที่ค้างอยู่พิมพ์ไปแล้ว
 let timer = null;
@@ -71,7 +82,11 @@ const readJson = (file, fallback) => {
 const loadConfig = () => {
   config = { ...DEFAULT_CONFIG, ...readJson(CONFIG_FILE, {}) };
   const state = readJson(STATE_FILE, {});
-  printed = new Set(Array.isArray(state.printed) ? state.printed.map(String) : []);
+  const list = Array.isArray(state.printed) ? state.printed.map(String) : [];
+  printed = new Set(list.filter(k => k.includes('|')));
+  legacyPrinted = new Set(list.filter(k => !k.includes('|')));
+  legacyBefore = legacyPrinted.size ? (Number(state.legacyBefore) || Date.now()) : 0;
+  if (legacyPrinted.size && !Number(state.legacyBefore)) saveState();   // จำเวลาอัปเดตไว้ เปิดใหม่ครั้งหลังเวลาไม่เลื่อน
   return config;
 };
 
@@ -87,7 +102,8 @@ const saveState = () => {
   try {
     const keep = Array.from(printed).slice(-PRINTED_MAX);
     printed = new Set(keep);
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ printed: keep }, null, 2));
+    const legacy = Array.from(legacyPrinted).slice(-PRINTED_MAX);
+    fs.writeFileSync(STATE_FILE, JSON.stringify(legacy.length ? { printed: [...legacy, ...keep], legacyBefore } : { printed: keep }, null, 2));
   } catch (e) {
     console.error('[auto-print] บันทึกสถานะไม่สำเร็จ:', e.message);
   }
@@ -392,14 +408,14 @@ export const pollOnce = async ({ force = false } = {}) => {
     if (!baselineDone) {
       baselineDone = true;
       if (!config.printBacklogOnStart) {
-        pending.forEach(o => printed.add(String(o.orderNumber)));
+        pending.forEach(o => printed.add(orderKey(o)));
         saveState();
         console.log(`[auto-print] เริ่มทำงาน — ข้ามบิลค้าง ${pending.length} ใบ (ตั้ง printBacklogOnStart=true ถ้าอยากให้พิมพ์ย้อนหลัง)`);
         return { baseline: pending.length };
       }
     }
 
-    const fresh = pending.filter(o => !printed.has(String(o.orderNumber)));
+    const fresh = pending.filter(o => !isPrinted(o));
     if (fresh.length === 0) return { printed: 0, pending: pending.length };
 
     const menu = await getMenu();
@@ -407,8 +423,9 @@ export const pollOnce = async ({ force = false } = {}) => {
     for (const order of fresh) {
       const res = await printOrder(order, menu);
       const key = String(order.orderNumber);
+      const doneKey = orderKey(order);
       if (res.success) {
-        printed.add(key);
+        printed.add(doneKey);
         attempts.delete(key);
         okCount += 1;
         status.printedCount += 1;
@@ -420,7 +437,7 @@ export const pollOnce = async ({ force = false } = {}) => {
         status.lastError = `บิล ${key}: ${res.error}`;
         console.error(`[auto-print] บิล ${key} พิมพ์ไม่สำเร็จ (ครั้งที่ ${tries}): ${res.error}`);
         if (tries >= MAX_ATTEMPTS) {
-          printed.add(key); // เลิกลอง ไม่งั้นจะวนพิมพ์บิลเดิมไม่จบ
+          printed.add(doneKey); // เลิกลอง ไม่งั้นจะวนพิมพ์บิลเดิมไม่จบ
           attempts.delete(key);
           console.error(`[auto-print] เลิกลองบิล ${key} แล้ว — สั่งพิมพ์ซ้ำเองได้ที่หน้าครัว`);
         }
