@@ -180,8 +180,8 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     // ราคาที่ลูกค้าส่งมาไม่ตรงเมนู — เซิร์ฟเวอร์คิดตามราคาเมนูแล้ว ต้องได้รับเงินครบตามยอดนั้นจริงก่อนยืนยัน
     if (approve && hasPriceProblem(p) && !window.confirm(`⚠️ ราคาที่ลูกค้าส่งมาไม่ตรงกับเมนู\n${p.priceCheck.problems.join('\n')}\n\nกดตกลง = ออกบิลตามราคาเมนู ฿${money(p.total)}\nตรวจในแอปธนาคารว่าได้รับเงินครบ ฿${money(p.total)} แล้วจริงหรือไม่?`)) return;
     if (!approve && !window.confirm(isAwaiting(p)
-      ? `${tableLabel(p)} ยังไม่ได้กดแจ้งโอน (อาจกำลังโอนอยู่)\nปิดการ์ดนี้และแจ้งลูกค้าว่ายังไม่พบยอด ฿${money(p.total)}?`
-      : `ยืนยันว่ายังไม่ได้รับเงินจาก ${tableLabel(p)} ยอด ฿${money(p.total)}?\nลูกค้าจะเห็นข้อความให้ตรวจสอบการโอน/แจ้งพนักงาน`)) return;
+      ? `ยกเลิกรายการของ ${tableLabel(p)} ยอด ฿${money(p.total)}? (ลูกค้าอาจกำลังโอนอยู่)\nหน้าลูกค้าจะกลับไปที่ตะกร้า ลูกค้ากดชำระใหม่ได้ (การ์ดใหม่จะขึ้นอีกใบ)`
+      : `ยืนยันว่ายังไม่ได้รับเงินจาก ${tableLabel(p)} ยอด ฿${money(p.total)}?\nหน้าลูกค้าจะกลับไปที่ตะกร้า ลูกค้ากดชำระใหม่ได้ (การ์ดใหม่จะขึ้นอีกใบ)`)) return;
     setBusy(b => ({ ...b, [p.id]: approve ? 'approve' : 'reject' }));
     setNotice('');
     try {

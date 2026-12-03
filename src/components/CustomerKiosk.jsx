@@ -467,7 +467,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const paySessionRef = React.useRef((draft && draft.paySession) || '');
 
   // ── ลูกค้ากด "ฉันโอนเงินแล้ว" → รอพนักงานหน้าขายยืนยันยอด ──
-  // payStage: '' (ยังไม่แจ้ง) / 'waiting' (รอตรวจสอบ) / 'rejected' (ร้านยังไม่พบยอด) / 'approved' (สำเร็จ)
+  // payStage: '' (ยังไม่แจ้ง/เปิด QR) / 'waiting' (รอตรวจสอบ) / 'approved' (สำเร็จ) — ร้านปฏิเสธ = กลับหน้าตะกร้า
   // paySnap = รายการ/ยอดที่แจ้งโอนไป (เก็บใน sessionStorage — ปิดแท็บ/รีเฟรชแล้วกลับมารอต่อได้)
   const [payStage, setPayStage] = useState('');
   const [paySnap, setPaySnap] = useState(null);
@@ -1047,7 +1047,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     setQrLive(false);
   }, [screen, payStage]);
 
-  // ยืนยันสั่งเอง: บิลยอด 0 (คูปองครอบคลุม) หรือแจ้งร้านอีกครั้งหลังร้านยังไม่พบยอด — บิลปกติไม่มีปุ่มนี้แล้ว
+  // ยืนยันสั่งเอง: เฉพาะบิลยอด 0 (คูปองครอบคลุม) — บิลปกติไม่มีปุ่มนี้แล้ว
   // รายการ/ยอดที่จ่าย — ไว้แสดงหน้ารอยืนยัน/ชำระสำเร็จ (ตะกร้าถูกล้างหลังยืนยัน)
   const makeSnap = () => ({
     id: paySessionRef.current,
@@ -1102,14 +1102,32 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       if (st.status === 'approved') {
         markPaid(st.orderNumber);
       } else if (st.status === 'rejected') {
-        setPayStage('rejected');
-        setQrLive(false);
+        backToCartRef.current();
       }
     };
     tick();
     const timer = setInterval(tick, 3000);
     return () => { alive = false; clearInterval(timer); };
   }, [payStage, watchQr]);
+
+  // พนักงานกด "ยังไม่ได้รับเงิน" → ยกเลิกรายการชำระนี้ ลูกค้ากลับไปหน้าตะกร้า (ตะกร้ายังอยู่) แล้วกดชำระใหม่ได้ = รายการใหม่
+  const [cartNotice, setCartNotice] = useState('');
+  const backToCart = () => {
+    setQrLive(false);
+    setPayStage('');
+    setPaySnap(null);
+    setPayError('');
+    paySessionRef.current = '';
+    savePending(null);
+    payLockedRef.current = false;
+    setCartNotice(lang === 'th'
+      ? 'ร้านยกเลิกรายการชำระเงินก่อนหน้า (ยังไม่พบยอดโอน) — ตรวจสอบตะกร้าแล้วกด "ไปหน้าชำระเงิน" ใหม่ได้เลย หากโอนไปแล้วกรุณาแจ้งพนักงานพร้อมแสดงสลิป'
+      : 'The shop cancelled your previous payment (transfer not found). Check your cart and continue to payment again. Already paid? Please show your slip to our staff.');
+    setScreen('cart');   // เปลี่ยนทันที — ไม่ให้หน้า QR ส่งรายการใหม่ระหว่างรอ history.back
+    if (window.history.state?.kioskScreen === 'pay') window.history.back();
+  };
+  const backToCartRef = useRef(backToCart);
+  backToCartRef.current = backToCart;
 
   // ชำระสำเร็จ → กลับไปหน้าเมนู พร้อมรับออเดอร์ใหม่ (รหัสรายการใหม่)
   const finishPayment = () => {
@@ -1819,6 +1837,12 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     <>
       {renderTopBar(th ? 'ตะกร้าของฉัน' : 'My cart', <ShoppingCart size={22} color="#ea580c" style={{ flexShrink: 0 }} />, true)}
       {renderSteps(1)}
+      {cartNotice && (
+        <div style={{ margin: '0 1rem 0.75rem', background: '#fef2f2', border: '1.5px solid #fecaca', color: '#b91c1c', borderRadius: 12, padding: '0.8rem 0.95rem', fontSize: '0.86rem', fontWeight: 700, lineHeight: 1.5, display: 'flex', gap: '0.5rem', alignItems: 'flex-start' }}>
+          <span style={{ flex: 1 }}>⚠️ {cartNotice}</span>
+          <button onClick={() => setCartNotice('')} aria-label="close" style={{ background: 'none', border: 'none', color: '#b91c1c', fontSize: '1.1rem', fontWeight: 900, cursor: 'pointer', padding: 0, lineHeight: 1 }}>×</button>
+        </div>
+      )}
       {cart.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '3rem 1.5rem', color: '#64748b' }}>
           <ShoppingCart size={56} color="#cbd5e1" style={{ margin: '0 auto 0.75rem', display: 'block' }} />
@@ -1863,7 +1887,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
               ฿{money(payTotal)}
             </span>
           </div>
-          <button onClick={() => goTo('pay')} style={{ ...bigBtnStyle(ORANGE, false), justifyContent: 'space-between', boxShadow: '0 8px 20px rgba(217,119,6,0.3)' }}>
+          <button onClick={() => { setCartNotice(''); goTo('pay'); }} style={{ ...bigBtnStyle(ORANGE, false), justifyContent: 'space-between', boxShadow: '0 8px 20px rgba(217,119,6,0.3)' }}>
             <span>{th ? 'ไปหน้าชำระเงิน' : 'Continue to payment'}</span>
             <ChevronRight size={22} />
           </button>
@@ -2110,18 +2134,6 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
             </div>
           )}
 
-          {payStage === 'rejected' && (
-            <div style={{
-              background: '#fef2f2', border: '1.5px solid #fecaca', color: '#b91c1c',
-              borderRadius: '12px', padding: '0.85rem 1rem', marginBottom: '0.75rem',
-              fontSize: '0.88rem', fontWeight: '700', lineHeight: 1.5
-            }}>
-              ⚠️ {lang === 'th'
-                ? 'ร้านยังไม่พบยอดโอนของรายการนี้ — ตรวจสอบว่าโอนสำเร็จและยอดตรง แล้วกด "แจ้งร้านอีกครั้ง" หรือแจ้งพนักงานพร้อมแสดงสลิป'
-                : 'The shop has not received this transfer yet. Check your transfer, then notify again or show your slip to our staff.'}
-            </div>
-          )}
-
           {payError && (
             <div style={{ background: '#fef2f2', border: '1.5px solid #fecaca', color: '#b91c1c', borderRadius: '12px', padding: '0.75rem 1rem', marginBottom: '0.75rem', fontSize: '0.85rem', fontWeight: '700' }}>
               ⚠️ {payError}
@@ -2139,12 +2151,6 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
               style={{ ...bigBtnStyle(GREEN, payBusy || cart.length === 0), boxShadow: (payBusy || cart.length === 0) ? 'none' : '0 8px 20px rgba(22,163,74,0.35)' }}>
               <CheckCircle size={22} />
               {payBusy ? (th ? 'กำลังแจ้งร้าน...' : 'Notifying the shop...') : (th ? 'ยืนยันสั่งอาหาร' : 'Place order')}
-            </button>
-          ) : payStage === 'rejected' ? (
-            // ร้านยังไม่พบยอด → ลูกค้าตรวจการโอนแล้วแจ้งร้านใหม่ (การ์ดกลับขึ้นที่หน้าขาย)
-            <button onClick={handleTransferDone} disabled={payBusy || cart.length === 0}
-              style={{ ...bigBtnStyle(GREEN, payBusy || cart.length === 0), boxShadow: (payBusy || cart.length === 0) ? 'none' : '0 8px 20px rgba(22,163,74,0.35)' }}>
-              <CheckCircle size={22} /> {payBusy ? (th ? 'กำลังแจ้งร้าน...' : 'Notifying the shop...') : (th ? 'โอนแล้ว — แจ้งร้านอีกครั้ง' : 'I have paid — notify again')}
             </button>
           ) : (
             // ไม่มีปุ่มแจ้งโอน — ร้านเห็นรายการนี้ตั้งแต่เปิดหน้า QR พนักงานกดยืนยันเมื่อเงินเข้า หน้านี้เปลี่ยนเป็นใบเสร็จเอง
