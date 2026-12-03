@@ -54,7 +54,7 @@ const ManageReceipt = ({ receiptSettings, onSaved, branches = [], branchId = '' 
     const b = branches.find(x => String(x.id) === String(previewBranch)) || {};
     return { ...(getReceiptHeader() || {}), name: b.name || b.id || 'ชื่อร้าน', address: b.address || '', phone: b.phone || '', taxId: b.taxId || '', posId: b.posId || '', taxBranch: b.taxBranch || '', legalName: b.legalName || '', footer: b.receiptFooter || '',
       // เลขบิลตัวอย่างตามตัวนำหน้าของสาขา (หลังบ้าน > สาขา)
-      sampleNo: `${String(b.billPrefix || b.id || 'POS').trim().toUpperCase().replace(/[^0-9A-Zก-๙]/g, '') || 'POS'}-#001` };
+      sampleNo: `${String(b.billPrefix || b.id || 'POS').trim().toUpperCase().replace(/[^0-9A-Zก-๙]/g, '') || 'POS'}-${new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(2, 10).replace(/-/g, '')}-#001` };
   }, [branches, previewBranch]);
   const draftHeader = { ...header, logo: preview, logoWidth: Math.min(draft.logoWidth, maxW), paper: draft.paper, showName: draft.showName, showAddress: draft.showAddress, showPhone: draft.showPhone };
 
