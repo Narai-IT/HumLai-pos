@@ -13,6 +13,7 @@ const KIND = {
   cancel_item: { label: 'ยกเลิกรายการ', color: '#dc2626' },
   prebill: { label: 'พิมพ์ใบแจ้งยอด', color: '#d97706' },
   pay: { label: 'ชำระเงิน', color: '#16a34a' },
+  member_skip: { label: 'ปิดบิลไม่ใช้สมาชิก', color: '#b45309' },
   edit_bill: { label: 'แก้ไขบิล', color: '#0369a1' },
   void_bill: { label: 'ยกเลิกบิล', color: '#b91c1c' },
   queue_issue: { label: 'ออกบัตรคิว', color: '#7c3aed' },
@@ -21,7 +22,7 @@ const KIND = {
   queue_skip: { label: 'ข้ามคิว', color: '#d97706' },
   queue_cancel: { label: 'ยกเลิกคิว', color: '#b91c1c' }
 };
-const FILTERS = [['', 'ทั้งหมด'], ['order', 'สั่งอาหาร'], ['kitchen', 'พิมพ์ใบครัว'], ['cancel_item', 'ยกเลิกรายการ'], ['prebill', 'ใบแจ้งยอด'], ['pay', 'ชำระเงิน'], ['edit_bill', 'แก้ไขบิล'], ['void_bill', 'ยกเลิกบิล'], ['queue', 'คิว']];
+const FILTERS = [['', 'ทั้งหมด'], ['order', 'สั่งอาหาร'], ['kitchen', 'พิมพ์ใบครัว'], ['cancel_item', 'ยกเลิกรายการ'], ['prebill', 'ใบแจ้งยอด'], ['pay', 'ชำระเงิน'], ['edit_bill', 'แก้ไขบิล'], ['void_bill', 'ยกเลิกบิล'], ['member_skip', 'ไม่ใช้สมาชิก'], ['queue', 'คิว']];
 
 const todayYmd = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 const hm = (iso) => { try { return new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }); } catch { return ''; } };
@@ -35,7 +36,7 @@ function describe(e) {
     const it = itemsText(e.items); if (it) parts.push(e.kind === 'edit_bill' ? 'ลบ ' + it : it);
   }
   if (e.kind === 'cancel_item' && e.amount != null) parts.push('฿' + baht(e.amount));
-  if ((e.kind === 'prebill' || e.kind === 'pay' || e.kind === 'void_bill') && e.amount != null) parts.push('฿' + baht(e.amount));
+  if ((e.kind === 'prebill' || e.kind === 'pay' || e.kind === 'member_skip' || e.kind === 'void_bill') && e.amount != null) parts.push('฿' + baht(e.amount));
   if (e.detail) parts.push(e.detail);
   return parts.join(' · ');
 }

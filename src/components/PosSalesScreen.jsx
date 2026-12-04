@@ -452,7 +452,7 @@ const PosSalesScreen = ({
     const unsent = cart.filter(i => isMemberOnly(i.food));
     const sentNames = sentItems.filter(o => memberOnlyNames.has(o.ItemName)).map(o => o.ItemName);
     if ((unsent.length || sentNames.length) && !window.confirm(t(
-      `บิลนี้มีเมนูเฉพาะสมาชิก${unsent.length ? `\n• ยังไม่ส่งครัว ${unsent.length} รายการ จะถูกเอาออกจากตะกร้า` : ''}${sentNames.length ? `\n• ส่งครัวแล้ว: ${[...new Set(sentNames)].join(', ')} — ต้องยิงบัตรสมาชิกก่อนชำระเงิน` : ''}\n\nเอาสมาชิกออกไหม?`,
+      `บิลนี้มีเมนูเฉพาะสมาชิก${unsent.length ? `\n• ยังไม่ส่งครัว ${unsent.length} รายการ จะถูกเอาออกจากตะกร้า` : ''}${sentNames.length ? `\n• ส่งครัวแล้ว: ${[...new Set(sentNames)].join(', ')} — ตอนชำระเงินยิงบัตรใหม่ หรือกด "ปิดบิลโดยไม่ใช้สมาชิก"` : ''}\n\nเอาสมาชิกออกไหม?`,
       'This bill has members-only items. Remove the member anyway?'))) return;
     unsent.forEach(i => onRemoveFromCart(i.cartId));
     setMember(null); setMemberErr(''); setWalletMsg(''); setSelectedDiscount(null);
