@@ -49,7 +49,7 @@ const LiquorStorage = lazy(() => import('./components/LiquorStorage'));
 const WasteRecord = lazy(() => import('./components/WasteRecord'));
 const StaffStockCount = lazy(() => import('./components/StaffStockCount'));
 const CustomerKiosk = lazy(() => import('./components/CustomerKiosk'));
-import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig, bundledWithPopups } from './utils/popupConfig';
+import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig } from './utils/popupConfig';
 import { priceForSaleType, readTablesConfig } from './utils/salePricing';
 import { categoryVisibleFor } from './utils/categoryVisibility';
 import './index.css';
@@ -808,29 +808,20 @@ function App() {
   // รายการหมายเหตุที่ร้านตั้งไว้ ใช้ในป๊อปอัพหน้าขาย
   const posNoteConfig = React.useMemo(() => resolveNoteConfig(posSettings), [posSettings]);
 
+  // หน้าพนักงาน: กดเมนู = ลงตะกร้าทันที ไม่เด้งป๊อปอัพเลือกตัวเลือก (ป๊อปอัพมีเฉพาะหน้าลูกค้าสั่งเอง/QR)
+  // ทานที่ร้าน/ห่อกลับใช้ตามปุ่มประเภทที่หัวโต๊ะ · ตัวเลือกอื่น (เช่น ชนิดไก่) พิมพ์ในช่องหมายเหตุของรายการ
+  // เมนูชุดยังพ่วงเมนูในชุดมาให้เหมือนเดิม (ไม่มีตัวเลือก)
   const handleOrderClick = (food) => {
     const cats = allCategories.length > 0 ? allCategories : categories;
     const cfg = resolvePopupSource(food, cats);
-    const hasPopups = [1, 2, 3, 4, 5, 6].some(i => cfg[`hasPopup${i}`] === true);
-    // เมนูที่หมวดไม่ได้ปิดคำถามไว้ ต้องเปิด popup เพื่อถามการรับประทาน
-    // (หมวดเครื่องดื่มตั้ง hasDining = false ไว้ จึงข้ามคำถามนี้ไปเหมือนเดิม)
-    const needsDining = askDining && cfg.hasDining !== false;
-
-    // เมนูพ่วงที่มีป๊อปอัพของตัวเอง → เปิดป๊อปอัพให้เลือกต่อ (เมนูหลักไม่มีขั้นตอนก็ผ่านไปเอง)
-    const bundleNeedsPopup = bundledWithPopups(food, liveMenu, cats).length > 0;
-    if (hasPopups || needsDining || bundleNeedsPopup) {
-      setSelectedFood(food);
-    } else {
-      // ไม่มี popup → เพิ่มลงตะกร้าทันทีตามราคาของ "ประเภทลูกค้า/ช่องทาง" ที่เลือกไว้ที่หัวโต๊ะ (ปกติ / Takehome / Deli)
-      handleConfirmOrder(food, {
-        allPopups: [],
-        dining: customerType === 'Takehome'
-          ? { id: 'takeaway', name: 'ห่อกลับบ้าน', nameEn: 'Takeaway' }
-          : (cfg.hasDining === false
-            ? categoryDining(food, cats)
-            : { id: 'dine_in', name: 'ทานที่ร้าน', nameEn: 'Dine-in' })
-      });
-    }
+    handleConfirmOrder(food, {
+      allPopups: [],
+      dining: customerType === 'Takehome'
+        ? { id: 'takeaway', name: 'ห่อกลับบ้าน', nameEn: 'Takeaway' }
+        : (cfg.hasDining === false
+          ? categoryDining(food, cats)
+          : { id: 'dine_in', name: 'ทานที่ร้าน', nameEn: 'Dine-in' })
+    });
   };
 
   // เพิ่ม 1 รายการลงตะกร้า — ถ้ามีรายการเหมือนกันเป๊ะอยู่แล้ว (เมนู/ราคา/ตัวเลือก/ชื่อลูกค้า/การรับประทาน)
