@@ -882,7 +882,8 @@ function App() {
     }
     const orderCustomerName = customerName.trim();
 
-    let newCart = mergeIntoCart(cart, {
+    // ทุกรายการจากป๊อปอัพหนึ่งครั้งรวมไว้ก่อน (จานหลัก + รายการแยกบรรทัด + ของแถม) แล้วค่อยลงตะกร้าเป็น "ชุด"
+    let newCart = mergeIntoCart([], {
       food: baseFood,
       popups: orderDetails.allPopups || [],
       customerName: orderCustomerName,
@@ -926,22 +927,48 @@ function App() {
       });
     });
 
-    setCart(newCart);
+    if (newCart.length <= 1) {
+      // จานเดี่ยว ไม่มีรายการพ่วง → รวมจำนวนกับบรรทัดเดิมที่เหมือนกันตามเดิม
+      setCart(prev => newCart.reduce((list, row) => {
+        const i = list.findIndex(x => x.cartItemId === row.cartItemId && !x.groupId);
+        if (i < 0) return [...list, row];
+        const next = [...list]; next[i] = { ...next[i], quantity: next[i].quantity + row.quantity }; return next;
+      }, prev));
+    } else {
+      // ชุด = ผูกด้วย groupId: กดถังขยะรายการไหนในชุดก็ลบทั้งชุด · ปรับจำนวนที่จานหลัก = ปรับทั้งชุด
+      // สั่งชุดเดิมเป๊ะซ้ำ → บวกจำนวนชุดเดิม (แต่ละรายการบวกตามจำนวนต่อชุด)
+      const setSig = newCart.map(r => `${r.cartItemId}x${r.quantity}`).join('|');
+      setCart(prev => {
+        const main = prev.find(x => x.isSetMain && x.setSig === setSig);
+        if (main) return prev.map(x => (x.groupId === main.groupId ? { ...x, quantity: x.quantity + (x.setQty || 1) } : x));
+        const groupId = `set-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        return [...prev, ...newCart.map((r, i) => ({ ...r, groupId, setQty: r.quantity, ...(i === 0 ? { isSetMain: true, setSig } : {}) }))];
+      });
+    }
     setSelectedFood(null);
   };
 
   const handleUpdateQuantity = (cartId, delta) => {
-    setCart(cart.map(item => {
-      if (item.cartId === cartId) {
-        const newQty = (item.quantity || 1) + delta;
-        return { ...item, quantity: Math.max(1, newQty) };
+    setCart(prev => {
+      const row = prev.find(item => item.cartId === cartId);
+      if (!row) return prev;
+      // รายการในชุด: ปรับที่จานหลัก = ปรับทั้งชุด (จำนวนชุด × จำนวนต่อชุด) · รายการพ่วงปรับเองไม่ได้
+      if (row.groupId) {
+        if (!row.isSetMain) return prev;
+        const sets = Math.max(1, Math.round((row.quantity || 1) / (row.setQty || 1)) + delta);
+        return prev.map(item => (item.groupId === row.groupId ? { ...item, quantity: sets * (item.setQty || 1) } : item));
       }
-      return item;
-    }));
+      return prev.map(item => (item.cartId === cartId ? { ...item, quantity: Math.max(1, (item.quantity || 1) + delta) } : item));
+    });
   };
 
+  // ลบรายการ — ถ้าอยู่ในชุดเดียวกัน (มาจากป๊อปอัพเดียวกัน) ลบออกทั้งชุด
   const handleRemoveFromCart = (cartId) => {
-    setCart(cart.filter(item => item.cartId !== cartId));
+    setCart(prev => {
+      const row = prev.find(item => item.cartId === cartId);
+      if (!row) return prev;
+      return prev.filter(item => item.cartId !== cartId && !(row.groupId && item.groupId === row.groupId));
+    });
   };
 
   // หมายเหตุอาหารต่อรายการ
@@ -950,7 +977,8 @@ function App() {
   };
 
   const handleDecreaseQuantity = (food) => {
-    const cartItems = cart.filter(c => c.food.id === food.id);
+    // รายการพ่วงในชุดลดเองไม่ได้ (ลดได้ที่จานหลักของชุด)
+    const cartItems = cart.filter(c => c.food.id === food.id && (!c.groupId || c.isSetMain));
     if (cartItems.length > 0) {
       const lastItem = cartItems[cartItems.length - 1];
       if (lastItem.quantity > 1) handleUpdateQuantity(lastItem.cartId, -1);
