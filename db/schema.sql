@@ -1118,3 +1118,56 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_PrepPlans' AND object_id = OBJECT_ID('dbo.PrepPlans'))
   CREATE UNIQUE INDEX UX_PrepPlans ON dbo.PrepPlans (Branch, PlanDate, ItemName, Unit);
 GO
+
+-- ─────────────────────────────────────────
+-- ตรวจสลิปอัตโนมัติ (EasySlip · api/_lib/slipVerify.js)
+-- ลูกค้าแนบสลิปที่หน้าสั่งเอง → ส่งตรวจกับ EasySlip → ผ่านครบ (ยอดตรง/เข้าบัญชีร้าน/ไม่ซ้ำ/ไม่เก่า) ออกบิลให้เอง
+-- ทุกครั้งที่ตรวจเก็บไว้หนึ่งแถว (ใช้โควตา EasySlip ทุกครั้ง) · รูปสลิปเก็บในแถว ดูได้เฉพาะพนักงานที่ล็อกอิน
+-- Result: passed (ผ่าน ออกบิลแล้ว) / failed (ไม่ผ่าน เหตุผลใน Reason) / error (ตรวจไม่ได้ เช่น EasySlip ล่ม/โควตาหมด)
+-- เลขอ้างอิงสลิป (TransRef) ที่ผ่านแล้วห้ามซ้ำทุกสาขา (ตาราง SlipRefs) กันสลิปเดียวจ่ายหลายโต๊ะ
+-- ─────────────────────────────────────────
+IF OBJECT_ID('dbo.SlipChecks', 'U') IS NULL
+CREATE TABLE dbo.SlipChecks (
+  Id          INT IDENTITY(1,1) PRIMARY KEY,
+  PaymentId   NVARCHAR(60)   NOT NULL,
+  BranchId    NVARCHAR(60)   NULL,
+  TableNo     NVARCHAR(50)   NULL,
+  Expected    DECIMAL(18,2)  NULL,
+  Amount      DECIMAL(18,2)  NULL,
+  TransRef    NVARCHAR(80)   NULL,
+  SlipDate    NVARCHAR(40)   NULL,
+  SenderName  NVARCHAR(200)  NULL,
+  SenderBank  NVARCHAR(60)   NULL,
+  Receiver    NVARCHAR(200)  NULL,
+  Result      NVARCHAR(20)   NOT NULL,
+  Reason      NVARCHAR(300)  NULL,
+  OrderNumber NVARCHAR(60)   NULL,
+  ImageType   NVARCHAR(40)   NULL,
+  ImageBytes  VARBINARY(MAX) NULL,
+  CreatedAt   DATETIME2(0)   NOT NULL DEFAULT SYSUTCDATETIME(),
+  CreatedTh   NVARCHAR(40)   NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_SlipChecks_Payment' AND object_id = OBJECT_ID('dbo.SlipChecks'))
+  CREATE INDEX IX_SlipChecks_Payment ON dbo.SlipChecks (PaymentId, Id);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_SlipChecks_Day' AND object_id = OBJECT_ID('dbo.SlipChecks'))
+  CREATE INDEX IX_SlipChecks_Day ON dbo.SlipChecks (CreatedAt, BranchId);
+GO
+-- เลขอ้างอิงสลิปที่ใช้ชำระไปแล้ว (หนึ่งสลิปต่อหนึ่งบิล ทุกสาขา) — ไม่ใช้ filtered index เพราะ sqlcmd ลบแถวไม่ได้
+IF OBJECT_ID('dbo.SlipRefs', 'U') IS NULL
+CREATE TABLE dbo.SlipRefs (
+  TransRef   NVARCHAR(80) NOT NULL PRIMARY KEY,
+  PaymentId  NVARCHAR(60) NOT NULL,
+  CheckId    INT          NULL,
+  CreatedAt  DATETIME2(0) NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+-- ผลตรวจสลิปล่าสุดของคำขอชำระ (การ์ดหน้าขาย/หน้าลูกค้าใช้แสดง) — { result, reason, checkId, amount, at }
+IF COL_LENGTH('dbo.KioskPayments', 'slipJson') IS NULL
+  ALTER TABLE dbo.KioskPayments ADD slipJson NVARCHAR(2000) NULL;
+GO
+-- ตรวจสลิปผ่านแล้วออกบิลเอง (ไม่มีพนักงานกด) → เครื่องหน้าขายเครื่องแรกที่เห็นจองสิทธิ์พิมพ์ใบครัว (กันพิมพ์ซ้ำหลายเครื่อง)
+IF COL_LENGTH('dbo.KioskPayments', 'kitchenBy') IS NULL
+  ALTER TABLE dbo.KioskPayments ADD kitchenBy NVARCHAR(120) NULL;
+GO

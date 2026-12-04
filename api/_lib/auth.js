@@ -131,6 +131,8 @@ export async function login(data) {
 // kioskPaidOrder (ออกบิลทันทีไม่ผ่านพนักงาน) ไม่เปิดสาธารณะแล้ว — ลูกค้าแจ้งโอน (kioskPaymentRequest) แล้วพนักงานยืนยันเป็นคนออกบิล
 // claimPrintJobs / reportPrintJob = Print Server ในร้าน (ตรวจด้วยกุญแจของสาขาแทนการล็อกอิน)
 const PUBLIC = new Set(['ping', 'login', 'logActivity', 'getStatic', 'getKitchenQueue', 'kioskPaymentRequest', 'kioskPaymentCancel', 'getKioskPayment', 'crmKioskMember',
+  // ลูกค้าแนบสลิปโอนเงิน (ตรวจกับ EasySlip) — จำกัดครั้งต่อบิล/ต่อเครื่องใน slipVerify.js
+  'kioskVerifySlip',
   'claimPrintJobs', 'reportPrintJob',
   // จอเรียกคิวหน้าร้าน / ลูกค้าสแกน QR บนบัตรคิว — ไม่มีชื่อ/เบอร์ลูกค้าในผลลัพธ์
   'queueBoard', 'queueStatus', 'queueVoice',
@@ -145,11 +147,13 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
   // ส่งใบเบิกเข้าระบบเบิกของในนามร้าน — คนนอกยิงผ่าน Tunnel ไม่ได้แม้ร้านไม่ได้เปิดบังคับล็อกอิน
   'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'saveOrderPar',
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
-  'getWasteOptions']);
+  'getWasteOptions',
+  // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
+  'getSlipImage', 'getSlipChecks', 'claimSlipKitchen']);
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
-  'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
+  'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
   'upsertMenu', 'deleteMenu', 'saveMenu', 'saveMenuOrder', 'upsertCategory', 'deleteCategory', 'saveCategories',
   'upsertPromotion', 'deletePromotion', 'savePromotions', 'saveDiscounts', 'uploadImage', 'uploadMenuImageHost',
   'saveBOM', 'upsertIngredient', 'deleteIngredient'
@@ -165,13 +169,15 @@ const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyn
 const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',
   // หลังบ้าน: ดูตารางงาน · นับสต๊อก/ขอเบิก · รับสินค้า · WASTE วัตถุดิบ
   'getSchedule', 'getStockCountSheet', 'saveStockCountSheet', 'getRequisitions', 'receiveRequisition', 'cancelRequisition', 'saveIngredientWaste', 'getStockWaste',
-  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'getPrepReport']);
+  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'getPrepReport', 'getSlipChecks']);
 
 // ของอันตราย — ต้องเป็นแอดมินสำนักงานใหญ่เสมอ แม้ร้านยังไม่ได้เปิด "บังคับล็อกอินทุกเครื่อง"
 // (API เปิดออกอินเทอร์เน็ตผ่าน Tunnel: เดิมเรียก ?action=clearSalesData ลอย ๆ ก็ลบยอดขายทั้งร้าน / ?action=getUsers ก็ได้รหัสพนักงานทุกคน)
 const ALWAYS_HQ = new Set(['clearSalesData', 'resetAllSheetData', 'getUsers', 'saveUsers',
   // กุญแจ POS ของระบบสมาชิก — ใครได้ไปส่งบิลให้แต้มในนามสาขาได้
-  'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey']);
+  'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey',
+  // คีย์ EasySlip — ใครได้ไปใช้โควตาตรวจสลิปของร้านได้
+  'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip']);
 // ติดตั้งใหม่ที่ยังไม่มีพนักงานคนไหนตั้งรหัส (หน้าล็อกอินมีปุ่มเข้าตั้งค่าครั้งแรก ไม่มี token) — ต้องเปิดหน้าพนักงานแล้วสร้างคนแรกได้
 const SETUP_OK = new Set(['getUsers', 'saveUsers']);
 async function noPinYet() {
@@ -182,7 +188,7 @@ async function noPinYet() {
 }
 
 // อ่านข้อมูลรายสาขาของหลังบ้าน — พนักงานสาขาเห็นเฉพาะสาขาตัวเองเสมอ (แม้ไม่ได้ส่ง ?branch= มา)
-const BRANCH_READS = new Set(['getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
+const BRANCH_READS = new Set(['getSlipChecks', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
 
 const RANK = { staff: 1, cashier: 2, admin: 3 };
 const need = (action) => {
