@@ -27,6 +27,7 @@ const PosSalesScreen = ({
   cart = [],
   onOrderClick, onUpdateQuantity, onRemoveFromCart, onUpdateNote, onClearCart,
   onSendOrder, onCheckout, onDeleteTableItem, onPrintKitchen, onPrintPreBill, onCloseTable,
+  isKitchenFailed = () => false,
   discounts = [],
   resolvePrice,
   hasPriceForCustomerType = () => true,
@@ -866,15 +867,24 @@ const PosSalesScreen = ({
                   <span>🍽️ {t('ส่งครัวแล้ว', 'Sent to kitchen')} ({sentItems.length})</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <b>฿{sentTotal.toLocaleString()}</b>
-                    <button
-                      className="pos2-reprint"
-                      title={t('พิมพ์ใบครัวซ้ำ (กระดาษติด/ใบหาย)', 'Reprint kitchen ticket')}
-                      onClick={() => onPrintKitchen(sentItems)}
-                    >
-                      <Printer size={13} />
-                    </button>
+                    {/* ใบครัวพิมพ์ได้ครั้งเดียว — พิมพ์ซ้ำได้เฉพาะผู้จัดการ (สำเนา ไม่ต้องทำเพิ่ม) */}
+                    {isAdmin && (
+                      <button
+                        className="pos2-reprint"
+                        title={t('พิมพ์สำเนาใบครัว — ใบมีแถบ "สำเนา ไม่ต้องทำเพิ่ม" (ผู้จัดการ)', 'Print a kitchen copy (manager)')}
+                        onClick={() => { if (window.confirm(t('พิมพ์สำเนาใบครัวของทุกรายการที่ส่งแล้ว?\nใบจะมีแถบ "สำเนา — ไม่ต้องทำเพิ่ม" ครัวไม่ต้องทำซ้ำ', 'Print a kitchen copy of all sent items?'))) onPrintKitchen(sentItems, 'copy'); }}
+                      >
+                        <Printer size={13} />
+                      </button>
+                    )}
                   </span>
                 </div>
+                {sentItems.some(isKitchenFailed) && (
+                  <button className="pos2-kitchen-retry" onClick={() => onPrintKitchen(sentItems.filter(isKitchenFailed), 'retry')}
+                    style={{ width: '100%', margin: '0.25rem 0 0.4rem', padding: '0.55rem 0.7rem', borderRadius: 10, border: '1.5px solid #dc2626', background: '#fef2f2', color: '#b91c1c', fontWeight: 800, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>
+                    <Printer size={15} /> {t(`ใบครัวยังไม่ออก ${sentItems.filter(isKitchenFailed).length} รายการ — กดพิมพ์ใบครัว`, `Kitchen ticket not printed (${sentItems.filter(isKitchenFailed).length}) — print now`)}
+                  </button>
+                )}
                 {sentItems.map((o, idx) => (
                   <div
                     key={`${o.SessionId}-${o.ItemName}-${idx}`}
@@ -890,9 +900,15 @@ const PosSalesScreen = ({
                     </div>
                     {o.Options && <div className="pos2-line-opt">{o.Options}</div>}
                     <div className="pos2-line-bottom">
-                      <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>
-                        {t('ส่งครัวแล้ว · แตะเพื่อจัดการ', 'sent · tap to manage')}
-                      </span>
+                      {isKitchenFailed(o) ? (
+                        <span style={{ fontSize: '0.72rem', color: '#dc2626', fontWeight: 800 }}>
+                          ⚠️ {t('ใบครัวยังไม่ออก · แตะเพื่อพิมพ์', 'ticket not printed · tap to print')}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>
+                          🔒 {t('พิมพ์ใบครัวแล้ว · แตะเพื่อจัดการ', 'ticket printed · tap to manage')}
+                        </span>
+                      )}
                       <div className="pos2-line-price">
                         ฿{((Number(o.ItemPrice) || 0) * (Number(o.Quantity) || 1)).toLocaleString()}
                       </div>
@@ -1203,12 +1219,26 @@ const PosSalesScreen = ({
             </p>
 
             <div className="pos2-action-list">
-              <button
-                className="pos2-action"
-                onClick={() => { onPrintKitchen([actionItem]); setActionItem(null); }}
-              >
-                <Printer size={17} /> {t('พิมพ์ใบครัวซ้ำ (เฉพาะรายการนี้)', 'Reprint this item')}
-              </button>
+              {isKitchenFailed(actionItem) ? (
+                <button
+                  className="pos2-action"
+                  style={{ borderColor: '#dc2626', color: '#b91c1c' }}
+                  onClick={() => { onPrintKitchen([actionItem], 'retry'); setActionItem(null); }}
+                >
+                  <Printer size={17} /> {t('พิมพ์ใบครัว (ใบยังไม่ออก)', 'Print kitchen ticket (not printed yet)')}
+                </button>
+              ) : isAdmin ? (
+                <button
+                  className="pos2-action"
+                  onClick={() => { onPrintKitchen([actionItem], 'copy'); setActionItem(null); }}
+                >
+                  <Printer size={17} /> {t('พิมพ์สำเนาใบครัว — ไม่ต้องทำเพิ่ม (ผู้จัดการ)', 'Print a kitchen copy (manager)')}
+                </button>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.7rem 0.85rem', borderRadius: 12, background: '#f8fafc', border: '1px dashed #cbd5e1', color: '#64748b', fontSize: '0.86rem', fontWeight: 600, lineHeight: 1.45 }}>
+                  🔒 {t('พิมพ์ใบครัวไปแล้ว (พิมพ์ได้ครั้งเดียว) — ใบหายให้ผู้จัดการพิมพ์สำเนา · ลูกค้าขอเปลี่ยน: ยกเลิกรายการนี้แล้วสั่งใหม่', 'Kitchen ticket already printed — ask a manager for a copy. To change: cancel this item and order again.')}
+                </div>
+              )}
               <button
                 className="pos2-action danger"
                 onClick={() => {

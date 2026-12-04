@@ -78,6 +78,13 @@ export async function renderKitchenTicket(ticket, style = {}, widthDots = 576) {
     };
     const rule = () => { ops.push({ kind: 'rule', y: y + Math.round(6 * k) }); y += Math.round(18 * k); };
 
+    // แถบตัวกลับสี (เช่น "สำเนา — ไม่ต้องทำเพิ่ม") บนสุดของใบ
+    if (ticket.banner) {
+      const px = Math.round(40 * k);
+      ops.push({ kind: 'box', y: y - Math.round(10 * k), h: Math.round(px * 1.5) });
+      ops.push({ kind: 'text', str: ticket.banner, px, weight: 600, align: 'center', x: pad, y, color: '#fff' });
+      y += Math.round(px * 1.5) + Math.round(8 * k);
+    }
     if (ticket.dining) text(ticket.dining, Math.round(60 * k), 600, 'center', 0, 1.25);
     if (ticket.tableLine) text(ticket.tableLine, Math.round(60 * k), 600, 'center', 0, 1.25);
     rule();
@@ -99,8 +106,10 @@ export async function renderKitchenTicket(ticket, style = {}, widthDots = 576) {
     ctx.textBaseline = 'top';
     for (const op of ops) {
       if (op.kind === 'rule') { ctx.fillRect(pad, op.y, W - 2 * pad, Math.max(2, Math.round(3 * k))); continue; }
+      if (op.kind === 'box') { ctx.fillRect(pad, op.y, W - 2 * pad, op.h); continue; }
       ctx.font = `${op.weight} ${op.px}px ${FAMILY}`;
       const x = op.align === 'center' ? Math.round((W - ctx.measureText(op.str).width) / 2) : op.x;
+      ctx.fillStyle = op.color || '#000';
       ctx.fillText(op.str, x, op.y);
     }
     // ขาว-ดำล้วน (เครื่องพิมพ์ความร้อนพิมพ์ได้แค่จุดดำ) — ขอบตัวอักษรที่จางกว่าเกณฑ์ตัดเป็นขาว

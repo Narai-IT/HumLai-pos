@@ -266,7 +266,7 @@ export const groupItemsByPrinter = (items = [], allMenu = [], printers = getPrin
       const q = parentQty * m.count;
       // หมายเหตุของชุด (เช่น ไม่ใส่น้ำแข็ง) ตามไปด้วยเมื่อชุดไม่ได้พิมพ์ที่ครัว
       const sub = [`↳ จากชุด ${name}`, ...(parent ? [] : notes)];
-      m.printers.forEach(printer => add(printer, { isFlattened: true, name: q > 1 ? `${m.name} (x${q})` : m.name, subItems: sub, fromOption: true }));
+      m.printers.forEach(printer => add(printer, { isFlattened: true, name: q > 1 ? `${m.name} (x${q})` : m.name, subItems: sub, fromOption: true, _row: item._row }));
     });
   });
 
@@ -296,7 +296,8 @@ export const printKitchenOrder = async (order, allMenu = []) => {
     return { success: false, printed: 0, total: 0, error: 'ยังไม่ได้ตั้งค่าเครื่องพิมพ์ — ไปที่ ตั้งค่าแอดมิน > ตั้งค่าเครื่องพิมพ์' };
   }
 
-  const { groups } = groupItemsByPrinter(order.items, allMenu, printers);
+  // _row = ลำดับรายการในออเดอร์ — ใช้บอกว่ารายการไหนอยู่ในใบที่พิมพ์ไม่ออก (ให้หน้าขายเปิดให้พิมพ์ใหม่เฉพาะรายการนั้น)
+  const { groups } = groupItemsByPrinter((order.items || []).map((it, i) => ({ ...it, _row: i })), allMenu, printers);
   if (groups.length === 0) {
     return { success: false, printed: 0, total: 0, error: 'ไม่พบเครื่องพิมพ์ที่ใช้งานได้ (ยังไม่ได้ระบุ IP Address)' };
   }
@@ -314,13 +315,14 @@ export const printKitchenOrder = async (order, allMenu = []) => {
         printerType: 'kitchen',
         orderData: { ...order, items: ticketItems, printStyle: effectivePrintStyle(printer) }
       });
-      results.push({ printer, ...res });
+      results.push({ printer, rows: ticketItems.map(t => t._row), ...res });
     }
   }));
 
   const failed = results.filter(r => !r.success);
   return {
     success: failed.length === 0,
+    failedRows: [...new Set(failed.flatMap(f => f.rows || []))].filter(i => Number.isInteger(i)),
     printed: results.length - failed.length,
     total: results.length,
     error: failed.length
