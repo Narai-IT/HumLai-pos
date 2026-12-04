@@ -976,6 +976,27 @@ function App() {
   // ถ้ารอบแรกบันทึกได้จริงแต่คำตอบหายกลางทาง เซิร์ฟเวอร์จะเห็น sessionId ซ้ำแล้วไม่บันทึกรายการซ้ำ
   const failedSendRef = React.useRef(null);
 
+  // ── ใบครัวพิมพ์ได้ครั้งเดียวต่อรายการ ──
+  // จำรายการที่ส่งเข้าบิลแล้วแต่ใบครัวพิมพ์ไม่ออก — เฉพาะรายการพวกนี้ที่กด "พิมพ์ใบครัว" ใหม่ได้
+  // (พิมพ์ออกแล้ว = ล็อก · ใบหาย/ครัวขอดูใหม่ ผู้จัดการพิมพ์ "สำเนา — ไม่ต้องทำเพิ่ม" ได้)
+  const KITCHEN_FAIL_KEY = `kitchen_print_fail_${branchKey}`;
+  const kitchenRowKey = (r) => [r.TableNumber, r.SessionId, r.ItemName, r.Options || ''].map(v => String(v ?? '')).join('|');
+  const [kitchenFails, setKitchenFails] = useState({});
+  React.useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(KITCHEN_FAIL_KEY) || '{}');
+      const cutoff = Date.now() - 12 * 3600 * 1000;   // ค้างข้ามวันไม่ต้องจำ
+      setKitchenFails(Object.fromEntries(Object.entries(saved || {}).filter(([, at]) => Number(at) > cutoff)));
+    } catch { setKitchenFails({}); }
+  }, [KITCHEN_FAIL_KEY]);
+  const markKitchenRows = (rows, failed) => setKitchenFails(prev => {
+    const next = { ...prev };
+    rows.forEach(r => { if (failed) next[kitchenRowKey(r)] = Date.now(); else delete next[kitchenRowKey(r)]; });
+    try { localStorage.setItem(KITCHEN_FAIL_KEY, JSON.stringify(next)); } catch { /* ไม่มีที่เก็บ */ }
+    return next;
+  });
+  const isKitchenFailed = (row) => !!kitchenFails[kitchenRowKey(row)];
+
   const handleSendOrderToTable = async () => {
     if (cart.length === 0 || sendingTableRef.current) return;
 
@@ -1095,12 +1116,17 @@ function App() {
         .then(res => {
           logActivity({ kind: res.success ? 'kitchen_print' : 'kitchen_print_fail', branchId: branchKey, tableNo: String(sentTable || ''), sessionId, staff: currentUser?.username || '',
             items: kitchenItems(newLocalItems), detail: res.success ? `${res.printed ?? ''}/${res.total ?? ''} ใบ` : (res.error || 'ไม่ทราบสาเหตุ') });
+          if (!res.success) {
+            const idx = Array.isArray(res.failedRows) && res.failedRows.length ? res.failedRows : newLocalItems.map((_, i) => i);
+            markKitchenRows(idx.map(i => newLocalItems[i]).filter(Boolean), true);
+          }
           // เงียบตอนสำเร็จ แต่ต้องบอกให้รู้ตอนพิมพ์ไม่ออก ไม่งั้นครัวไม่ได้ใบแล้วไม่มีใครรู้
           if (!res.success) {
             setSaveAlert({ type: 'error', msg: `⚠️ ส่งรายการเข้าบิลแล้ว แต่พิมพ์ใบครัวไม่สำเร็จ: ${res.error || 'ไม่ทราบสาเหตุ'}` });
           }
         })
         .catch(err => {
+          markKitchenRows(newLocalItems, true);
           logActivity({ kind: 'kitchen_print_fail', branchId: branchKey, tableNo: String(sentTable || ''), sessionId, staff: currentUser?.username || '', items: kitchenItems(newLocalItems), detail: String(err.message || err) });
           setSaveAlert({ type: 'error', msg: `⚠️ ส่งรายการเข้าบิลแล้ว แต่พิมพ์ใบครัวไม่สำเร็จ: ${err.message || err}` });
         });
@@ -1172,21 +1198,38 @@ function App() {
     setTimeout(() => fetchOrdersFromSheet(), 1500);
   };
 
-  // พิมพ์ใบครัวซ้ำสำหรับรายการที่ส่งไปแล้ว — ใช้ตอนกระดาษติดหรือใบหาย
-  const handlePrintKitchenAgain = async (rows) => {
+  // พิมพ์ใบครัวของรายการที่ส่งไปแล้ว
+  //   mode 'retry' = รายการที่ใบครัวยังไม่ออก (พิมพ์ไม่สำเร็จตอนส่ง) — พิมพ์เป็นใบครัวปกติ ออกแล้วล็อก
+  //   mode 'copy'  = ผู้จัดการพิมพ์สำเนา (ใบหาย) — ใบมีแถบ "สำเนา — ไม่ต้องทำเพิ่ม" ครัวไม่ทำซ้ำ
+  const handlePrintKitchenAgain = async (rows, mode = 'retry') => {
     if (!rows || rows.length === 0) return;
     if (getPrinters().length === 0) {
       setSaveAlert({ type: 'error', msg: '⚠️ ยังไม่ได้ตั้งค่าเครื่องพิมพ์ — ไปที่ จัดการหลังบ้าน > ตั้งค่าเครื่องพิมพ์' });
       return;
     }
-    const res = await printKitchenOrder(
-      buildKitchenOrder(rows, tableNumber, 'reprint-' + Date.now(), getThaiTimeISO(), diningForTable(kioskTables, tableNumber)),
-      allMenu
-    );
+    const copy = mode === 'copy';
+    if (copy && !isAdmin) {
+      setSaveAlert({ type: 'error', msg: '⚠️ ใบครัวพิมพ์ไปแล้ว — พิมพ์สำเนาได้เฉพาะผู้จัดการ' });
+      return;
+    }
+    const retryRows = copy ? rows : rows.filter(isKitchenFailed);
+    if (!retryRows.length) {
+      setSaveAlert({ type: 'error', msg: '⚠️ รายการนี้พิมพ์ใบครัวไปแล้ว (พิมพ์ได้ครั้งเดียว) — ถ้าใบหายให้ผู้จัดการพิมพ์สำเนา' });
+      return;
+    }
+    const dining = diningForTable(kioskTables, tableNumber);
+    const base = buildKitchenOrder(retryRows, tableNumber, (copy ? 'copy-' : 'retry-') + Date.now(), getThaiTimeISO(), dining);
+    // Print Server รุ่นเก่าไม่รู้จัก copy → หัวใบตัวใหญ่ (dining) ขึ้น "สำเนา ไม่ต้องทำเพิ่ม" แทน · รุ่นใหม่ใช้ copyDining
+    const order = copy ? { ...base, copy: true, copyDining: dining, dining: 'สำเนา ไม่ต้องทำเพิ่ม' } : base;
+    const res = await printKitchenOrder(order, allMenu);
     logActivity({ kind: res.success ? 'kitchen_print' : 'kitchen_print_fail', branchId: branchKey, tableNo: String(tableNumber || ''), staff: currentUser?.username || '',
-      items: kitchenItems(rows), detail: 'พิมพ์ซ้ำ · ' + (res.success ? `${res.printed}/${res.total} ใบ` : (res.error || 'ไม่ทราบสาเหตุ')) });
+      items: kitchenItems(retryRows), detail: (copy ? 'สำเนา (ไม่ต้องทำเพิ่ม) · ' : 'พิมพ์ใบที่ยังไม่ออก · ') + (res.success ? `${res.printed}/${res.total} ใบ` : (res.error || 'ไม่ทราบสาเหตุ')) });
+    if (!copy) {
+      const stillFailed = new Set(res.success ? [] : (Array.isArray(res.failedRows) && res.failedRows.length ? res.failedRows : retryRows.map((_, i) => i)));
+      markKitchenRows(retryRows.filter((_, i) => !stillFailed.has(i)), false);
+    }
     if (res.success) {
-      setSaveAlert({ type: 'success', msg: `🖨️ ส่งใบครัวไปที่เครื่องพิมพ์แล้ว (${res.printed}/${res.total} ใบ)` });
+      setSaveAlert({ type: 'success', msg: copy ? `🖨️ พิมพ์สำเนาใบครัวแล้ว (มีแถบ "สำเนา — ไม่ต้องทำเพิ่ม")` : `🖨️ พิมพ์ใบครัวแล้ว (${res.printed}/${res.total} ใบ)` });
       setTimeout(() => setSaveAlert(cur => (cur && cur.type === 'success' ? null : cur)), 4000);
     } else {
       setSaveAlert({ type: 'error', msg: `⚠️ พิมพ์ใบครัวไม่สำเร็จ: ${res.error || 'ไม่ทราบสาเหตุ'}` });
@@ -1877,6 +1920,7 @@ function App() {
               onCheckout={handleOpenCheckoutFromTable}
               onDeleteTableItem={handleDeleteTableItem}
               onPrintKitchen={handlePrintKitchenAgain}
+              isKitchenFailed={isKitchenFailed}
               onPrintPreBill={handlePrintPreBill}
               onCloseTable={handleCloseSettledTable}
               discounts={posDiscounts}

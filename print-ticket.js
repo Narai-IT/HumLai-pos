@@ -422,6 +422,10 @@ const printQueueTicket = async (printer, q, header, L = layout()) => {
 
 export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' }) => {
   if (!ip) return { success: false, stage: 'connect', error: 'ยังไม่ได้ระบุ IP ของเครื่องพิมพ์' };
+  // ใบครัวสำเนา (ผู้จัดการพิมพ์ซ้ำ) — หน้าเว็บใส่ dining เป็น "สำเนา ไม่ต้องทำเพิ่ม" ไว้ให้ Print Server รุ่นเก่า
+  // รุ่นนี้พิมพ์แถบสำเนาเอง แล้วใช้ประเภทการรับประทานจริงที่ส่งมาใน copyDining
+  const kitchenCopy = printerType === 'kitchen' && !!orderData.copy;
+  if (kitchenCopy) orderData = { ...orderData, dining: String(orderData.copyDining || '') };
 
   try {
     // ความกว้างบรรทัดตามกระดาษที่ตั้งในหลังบ้าน > ใบเสร็จ (header.paper) · หน้าเว็บรุ่นเก่าไม่ส่งมา = 32 แบบเดิม · ใบครัว = 32 เสมอ
@@ -522,8 +526,9 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       const who = String(orderData.customerDetails?.name || '').trim();
       if (who && !/^โต๊ะ/.test(who)) info.push(`ลูกค้า: ${who}`);
       const png = await renderKitchenTicket({
+        banner: kitchenCopy ? 'สำเนา — ไม่ต้องทำเพิ่ม' : '',
         dining, tableLine: tableLineOf(orderData, dining), info,
-        rows: kitchenImageRows(orderData.items || []), footer: '*** END OF TICKET ***'
+        rows: kitchenImageRows(orderData.items || []), footer: kitchenCopy ? '*** สำเนา ไม่ต้องทำเพิ่ม ***' : '*** END OF TICKET ***'
       }, st, paper === 58 ? 384 : 576);
       if (png) {
         printer.alignCenter();
@@ -589,6 +594,13 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       printer.setTextNormal();
       printer.println('*** ไม่ต้องทำ / หยุดทำ ***');
     } else if (isKitchen) {
+      if (kitchenCopy) {
+        printer.setTextDoubleHeight();
+        printer.invert(true);
+        printer.println(' สำเนา - ไม่ต้องทำเพิ่ม ');
+        printer.invert(false);
+        printer.setTextNormal();
+      }
       // ตัวใหญ่ให้ครัวเห็นทันทีว่าทำให้ใคร: ประเภท + โต๊ะ
       const dining = diningOf(orderData);
       const tableLine = tableLineOf(orderData, dining);
@@ -756,7 +768,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       printer.println("*** ใบยกเลิก ***");
     } else {
       printer.alignCenter();
-      printer.println("*** END OF TICKET ***");
+      printer.println(kitchenCopy ? "*** สำเนา ไม่ต้องทำเพิ่ม ***" : "*** END OF TICKET ***");
     }
 
     printer.cut();
