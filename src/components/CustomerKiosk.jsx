@@ -186,7 +186,10 @@ function readKioskDraft() {
   try {
     const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
     if (!d || !Array.isArray(d.cart) || !(Date.now() - Number(d.at) < DRAFT_MAX_AGE)) return null;
-    return { ...d, screen: ['cart', 'pay'].includes(d.screen) && d.cart.length ? d.screen : 'menu' };
+    // ตะกร้าว่าง = รายการชำระก่อนหน้าจบไปแล้ว → ห้ามใช้รหัสรายการชำระเดิมกับออเดอร์ใหม่
+    // (เคยเป็นบั๊ก: สแกนโต๊ะเดิมสั่งรอบใหม่ ได้รหัสเดิมที่ร้านยืนยันไปแล้ว → ขึ้น "ชำระเงินสำเร็จ" ทันทีโดยไม่ได้ส่งออเดอร์)
+    if (!d.cart.length) return { ...d, screen: 'menu', paySession: '' };
+    return { ...d, screen: ['cart', 'pay'].includes(d.screen) ? d.screen : 'menu' };
   } catch { return null; }
 }
 function saveKioskDraft(d) {
@@ -1008,6 +1011,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     const snap = cart.length ? makeSnap() : null;
     setPaySnap(prev => ({ ...(prev || snap || {}), paidAt: new Date().toISOString() }));
     setOrderNumber(no || '');
+    // รายการชำระนี้จบแล้ว — ออเดอร์ถัดไปต้องได้รหัสใหม่เสมอ (แม้ลูกค้าสแกนโต๊ะเดิมสั่งเมนูเดิมยอดเท่าเดิม)
+    paySessionRef.current = '';
     setPayStage('approved'); loadQuotaRef.current();
     finishCoupon();
     savePending(null);
