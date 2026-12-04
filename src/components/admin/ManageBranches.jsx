@@ -3,6 +3,7 @@ import { Plus, Save, X, Building2, Trash2, Users, AlertTriangle } from 'lucide-r
 import { API_URL } from '../../utils/api';
 import BranchAliases from './BranchAliases';
 import CrmKeys from './CrmKeys';
+import EasySlipSettings from './EasySlipSettings';
 
 const inp = {
   width: '100%', padding: '0.65rem 0.85rem',
@@ -265,6 +266,7 @@ export default function ManageBranches() {
       )}
 
       <CrmKeys />
+      <EasySlipSettings />
       <BranchAliases branches={branches} />
 
       {showAdd && (

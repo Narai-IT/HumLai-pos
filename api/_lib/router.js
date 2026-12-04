@@ -11,6 +11,7 @@ import { nextIds } from './ids.js';
 import { login, authorize, clearEnforceCache } from './auth.js';
 import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment } from './kioskPayment.js';
 import { memberOnlyProblem } from './memberOnly.js';
+import { kioskVerifySlip, getSlipImage, getSlipChecks, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen } from './slipVerify.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
 import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
@@ -48,6 +49,12 @@ const POST_ACTIONS = {
   kioskPaymentRequest,
   kioskPaymentCancel,
   respondKioskPayment,
+  // ตรวจสลิปอัตโนมัติ (EasySlip · slipVerify.js): ลูกค้าแนบสลิป · หน้าขายจองพิมพ์ใบครัว · หลังบ้านตั้งค่าคีย์
+  kioskVerifySlip,
+  claimSlipKitchen,
+  getEasySlipConfig:       async () => getEasySlipConfig(),
+  saveEasySlipConfig,
+  testEasySlip:            async () => testEasySlip(),
   issueTaxInvoice,
   cancelTaxInvoice,
   reissueTaxInvoice,
@@ -208,6 +215,8 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getSalesReport':    return await generateSalesReport();
     case 'getKioskPayment':         return await getKioskPayment(params);
     case 'getPendingKioskPayments': return await getPendingKioskPayments(params);
+    case 'getSlipImage':      return await getSlipImage(params, user);
+    case 'getSlipChecks':     return await getSlipChecks(params);
     case 'getPrintQueue':     return await getPrintQueue(params);
     case 'getCrmStatus':      return { success: true, ...(await crmStatus()) };
     // มี Print Server ดึงใบครัว (QR) ของสาขานี้อยู่ไหม / กี่เครื่อง

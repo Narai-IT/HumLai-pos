@@ -1721,6 +1721,19 @@ function App() {
     } catch { /* เน็ตหลุด — การ์ดหายเองเมื่อครบเวลา */ }
   };
 
+  // ลูกค้าแนบสลิปโอนเงิน → เครื่อง API ตรวจกับ EasySlip · ผ่าน = ออกบิลทันที (api/_lib/slipVerify.js)
+  // ไม่ยิงซ้ำเอง: ทุกครั้งที่ส่งตรวจใช้โควตา EasySlip
+  const handleKioskVerifySlip = async (paySessionId, image) => {
+    try {
+      const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ action: 'kioskVerifySlip', branchId: branchKey, sessionId: String(paySessionId), image }) });
+      const json = await res.json().catch(() => null);
+      return json || { success: false, error: 'ระบบร้านไม่ตอบ ลองใหม่อีกครั้ง' };
+    } catch (e) {
+      return { success: false, error: 'ส่งสลิปไม่สำเร็จ (เน็ตสะดุด) ลองใหม่อีกครั้ง' };
+    }
+  };
+
   const checkKioskPayment = async (paySessionId) => {
     try {
       const res = await fetch(`${API_URL}?action=getKioskPayment&id=${encodeURIComponent(paySessionId)}`);
@@ -1904,8 +1917,8 @@ function App() {
             }}
           />
         } />
-        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
-        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
+        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
+        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
 
         <Route path="/table-orders" element={
           !tableNumber ? <Navigate to="/index" replace /> :

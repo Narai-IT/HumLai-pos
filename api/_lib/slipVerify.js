@@ -1,0 +1,398 @@
+// ── ตรวจสลิปอัตโนมัติด้วย EasySlip (API v2) ──
+//
+// ลูกค้าสั่งผ่าน QR โต๊ะ → โอนตาม QR พร้อมเพย์ → แนบรูปสลิป (kioskVerifySlip)
+// → เครื่อง API ส่งรูปไปตรวจที่ EasySlip พร้อมยอดที่เซิร์ฟเวอร์คิดเอง (ไม่เชื่อตัวเลขจากมือถือ)
+// → ผ่านครบ 4 ข้อ ออกบิลทันทีด้วยขั้นเดียวกับพนักงานกด "ได้รับเงินแล้ว" (approveKioskPayment)
+//     1) สลิปจริง (EasySlip อ่าน QR บนสลิปแล้วเช็กกับธนาคาร)
+//     2) ยอดตรงกับยอดชำระพอดี
+//     3) โอนเข้าบัญชีร้าน (บัญชีที่ลงทะเบียนไว้ใน EasySlip · ตั้งเลขท้ายบัญชีของแต่ละสาขาเพิ่มได้)
+//     4) ไม่ซ้ำ (เลขอ้างอิงสลิปที่ผ่านแล้วใช้ได้ครั้งเดียวทุกสาขา) และไม่เก่าเกินที่ตั้งไว้
+// → ไม่ผ่าน = การ์ดแดงที่หน้าขาย (พนักงานกดยืนยันเองได้เหมือนเดิม) · ลูกค้าแนบใหม่ได้
+// → EasySlip ล่ม / โควตาหมด / คีย์ผิด = ตรวจไม่ได้ กลับไปให้พนักงานยืนยันยอดเองแบบเดิม
+//
+// คีย์ EasySlip: หลังบ้าน > สาขา > ตรวจสลิปอัตโนมัติ (เก็บใน Settings 'easyslip_config' ไม่เคยส่งกลับไปที่หน้าเว็บ เห็นแค่ 4 ตัวท้าย)
+//               หรือ EASYSLIP_API_KEY ในไฟล์ .env ของเครื่อง API
+// ทุกครั้งที่ส่งตรวจใช้โควตา EasySlip 1 ครั้ง → จำกัดแนบได้ MAX_TRIES ครั้งต่อบิล
+import { query, typed, sql } from './db.js';
+import { thaiTimeISO } from './time.js';
+import { findById, approveKioskPayment, AUTO_BY } from './kioskPayment.js';
+
+const CONFIG_KEY = 'easyslip_config';
+const BASE = () => String(process.env.EASYSLIP_BASE_URL || 'https://api.easyslip.com/v2').replace(/\/+$/, '');
+const MAX_TRIES = 5;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;           // EasySlip รับรูปไม่เกิน 4 MB
+const KEEP_IMAGE_DAYS = 60;
+const TIMEOUT_MS = 20000;
+
+const text = (v, max) => String(v ?? '').trim().slice(0, max);
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+const tail = (k) => (k ? String(k).slice(-4) : '');
+const digits = (s) => String(s || '').replace(/\D/g, '');
+const money = (n) => (Number(n) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const hhmm = (d) => d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
+
+// ── ค่าตั้ง (cache 20 วินาที) ──
+// { key, tail, savedAt, savedBy, maxAgeMin, branches: { HL01: { enabled: true, acct: '1234' } } }
+let cache = { at: 0, cfg: null };
+async function readConfig(fresh = false) {
+  if (!fresh && cache.cfg && Date.now() - cache.at < 20000) return cache.cfg;
+  let cfg = {};
+  try {
+    const r = await query(`SELECT [value] FROM dbo.Settings WHERE [key] = '${CONFIG_KEY}'`);
+    cfg = (r.recordset.length && parse(r.recordset[0].value)) || {};
+  } catch { cfg = {}; }
+  if (!cfg.branches || typeof cfg.branches !== 'object') cfg.branches = {};
+  cache = { at: Date.now(), cfg };
+  return cfg;
+}
+async function writeConfig(cfg) {
+  const value = JSON.stringify(cfg);
+  const r = await query(`UPDATE dbo.Settings SET [value] = @value WHERE [key] = '${CONFIG_KEY}'`, { value });
+  if (!r.rowsAffected[0]) await query(`INSERT INTO dbo.Settings ([key], [value]) VALUES ('${CONFIG_KEY}', @value)`, { value });
+  cache = { at: Date.now(), cfg };
+}
+const envKey = () => String(process.env.EASYSLIP_API_KEY || '').trim();
+const keyOf = (cfg) => (cfg.key ? { key: cfg.key, source: 'db' } : envKey() ? { key: envKey(), source: 'env' } : { key: '', source: '' });
+const branchCfg = (cfg, branchId) => {
+  const id = String(branchId || '');
+  const hit = Object.keys(cfg.branches).find(k => k.toLowerCase() === id.toLowerCase());
+  return (hit && cfg.branches[hit]) || {};
+};
+const maxAgeOf = (cfg) => Math.min(24 * 60, Math.max(5, Number(cfg.maxAgeMin) || 30));
+
+// หน้าลูกค้า: สาขานี้เปิดแนบสลิปไหม (มีคีย์ + เปิดสาขานี้ไว้)
+export async function slipEnabledFor(branchId) {
+  try {
+    const cfg = await readConfig();
+    return !!keyOf(cfg).key && branchCfg(cfg, branchId).enabled === true;
+  } catch { return false; }
+}
+
+// ── เรียก EasySlip ──
+// สำเร็จ: { ok: true, data } · ไม่สำเร็จ: { ok: false, status, code, message, network }
+async function easySlip(method, path, key, body) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(BASE() + path, {
+      method,
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctl.signal
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json && json.success === true) return { ok: true, data: json.data || {} };
+    const err = (json && json.error) || {};
+    return { ok: false, status: res.status, code: String(err.code || ''), message: String(err.message || (json && json.message) || `HTTP ${res.status}`) };
+  } catch (e) {
+    return { ok: false, network: true, status: 0, code: e && e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK', message: String((e && e.message) || e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ข้อผิดพลาดที่เป็นเพราะ "รูป/สลิป" (ลูกค้าแนบใหม่ได้) — อย่างอื่นถือว่าระบบตรวจใช้ไม่ได้ ให้พนักงานตรวจเอง
+const SLIP_ERRORS = {
+  SLIP_NOT_FOUND: 'ไม่พบรายการโอนจากสลิปนี้ (หรือไม่ใช่สลิปโอนเงิน)',
+  INVALID_IMAGE: 'อ่านสลิปไม่ได้ กรุณาแนบรูปสลิปที่เห็น QR ชัด ๆ',
+  INVALID_IMAGE_FORMAT: 'ไฟล์รูปไม่ถูกต้อง กรุณาแนบรูปสลิป (JPG/PNG)',
+  INVALID_IMAGE_TYPE: 'ไฟล์รูปไม่ถูกต้อง กรุณาแนบรูปสลิป (JPG/PNG)',
+  IMAGE_SIZE_TOO_LARGE: 'รูปใหญ่เกินไป กรุณาแนบรูปสลิปใหม่',
+  SLIP_PENDING: 'ธนาคารยังไม่ยืนยันรายการนี้ รอสักครู่แล้วแนบใหม่'
+};
+const SYSTEM_ERRORS = {
+  QUOTA_EXCEEDED: 'โควตา EasySlip หมด',
+  INVALID_API_KEY: 'คีย์ EasySlip ไม่ถูกต้อง',
+  MISSING_API_KEY: 'ยังไม่ได้ใส่คีย์ EasySlip',
+  SERVICE_EXPIRED: 'แพ็กเกจ EasySlip หมดอายุ',
+  BRANCH_INACTIVE: 'สาขาใน EasySlip ถูกปิดอยู่',
+  IP_NOT_ALLOWED: 'IP ของเครื่อง API ไม่ได้รับอนุญาตใน EasySlip',
+  RATE_LIMIT_EXCEEDED: 'ส่งตรวจถี่เกินไป',
+  TIMEOUT: 'EasySlip ไม่ตอบ (เกิน 20 วินาที)',
+  NETWORK: 'เครื่อง API ต่อ EasySlip ไม่ได้'
+};
+const systemReason = (r) => SYSTEM_ERRORS[r.code] || `EasySlip ตอบกลับผิดพลาด (${r.code || r.status || '-'})`;
+
+// ── ตรวจผลจาก EasySlip ทีละข้อ ──
+function judge(data, { total, acct, maxAgeMin, now = new Date() }) {
+  const raw = data.rawSlip || {};
+  const amount = Number(data.amountInSlip ?? (raw.amount && raw.amount.amount));
+  const recv = raw.receiver || {};
+  const recvAcct = recv.account || {};
+  const matched = data.matchedAccount || null;
+  const slipDate = raw.date ? new Date(raw.date) : null;
+  const checks = { real: true, amount: true, account: true, fresh: true };
+  const reasons = [];
+
+  if (!Number.isFinite(amount) || Math.abs(amount - total) > 0.009 || data.isAmountMatched === false) {
+    checks.amount = false;
+    reasons.push(`ยอดโอน ฿${money(amount)} ไม่ตรงกับยอดชำระ ฿${money(total)}`);
+  }
+  if (!matched) {
+    checks.account = false;
+    reasons.push('สลิปนี้ไม่ได้โอนเข้าบัญชีของร้าน');
+  } else if (acct) {
+    // เลขท้ายบัญชี/พร้อมเพย์ของสาขานี้ (ตั้งในหลังบ้าน) — กันสลิปที่โอนเข้าบัญชีของอีกสาขา
+    const cand = [matched.bankNumber, recvAcct.bank && recvAcct.bank.account, recvAcct.proxy && recvAcct.proxy.account].map(digits).filter(Boolean);
+    if (!cand.some(d => d.endsWith(acct))) {
+      checks.account = false;
+      reasons.push('สลิปนี้โอนเข้าบัญชีอื่น ไม่ใช่บัญชีของสาขานี้');
+    }
+  }
+  if (!slipDate || Number.isNaN(slipDate.getTime())) {
+    checks.fresh = false;
+    reasons.push('อ่านเวลาโอนจากสลิปไม่ได้');
+  } else {
+    const ageMin = (now.getTime() - slipDate.getTime()) / 60000;
+    if (ageMin > maxAgeMin) { checks.fresh = false; reasons.push(`สลิปเก่าเกิน ${maxAgeMin} นาที (โอนเมื่อ ${hhmm(slipDate)})`); }
+    else if (ageMin < -10) { checks.fresh = false; reasons.push('เวลาในสลิปไม่ถูกต้อง'); }
+  }
+  return {
+    checks, reasons, amount: Number.isFinite(amount) ? amount : null,
+    transRef: text(raw.transRef, 80) || null,
+    slipDate: slipDate && !Number.isNaN(slipDate.getTime()) ? slipDate.toISOString() : null,
+    senderName: text((raw.sender && raw.sender.account && raw.sender.account.name && (raw.sender.account.name.th || raw.sender.account.name.en)) || '', 200),
+    senderBank: text((raw.sender && raw.sender.bank && (raw.sender.bank.short || raw.sender.bank.name)) || '', 60),
+    receiver: text([matched && (matched.nameTh || matched.nameEn), (recvAcct.name && (recvAcct.name.th || recvAcct.name.en)),
+      (recvAcct.bank && recvAcct.bank.account) || (recvAcct.proxy && recvAcct.proxy.account)].filter(Boolean)[0] || '', 200),
+    isDuplicate: data.isDuplicate === true
+  };
+}
+
+async function insertCheck(row) {
+  const r = await query(
+    `INSERT INTO dbo.SlipChecks (PaymentId, BranchId, TableNo, Expected, Amount, TransRef, SlipDate, SenderName, SenderBank, Receiver, Result, Reason, ImageType, ImageBytes, CreatedTh)
+     OUTPUT INSERTED.Id
+     VALUES (@PaymentId, @BranchId, @TableNo, @Expected, @Amount, @TransRef, @SlipDate, @SenderName, @SenderBank, @Receiver, @Result, @Reason, @ImageType, @ImageBytes, @CreatedTh)`,
+    { Amount: null, TransRef: null, SlipDate: null, SenderName: null, SenderBank: null, Receiver: null, Reason: null,
+      ...row, ImageBytes: typed(sql.VarBinary(sql.MAX), row.ImageBytes || null), CreatedTh: thaiTimeISO() });
+  return r.recordset[0] && r.recordset[0].Id;
+}
+const setSlip = (id, slip) => query(`UPDATE dbo.KioskPayments SET slipJson = @j WHERE id = @id`, { id, j: JSON.stringify({ ...slip, reason: text(slip.reason, 300), at: thaiTimeISO() }) });
+
+// ลบรูปสลิปเก่า (เก็บไว้ KEEP_IMAGE_DAYS วัน) — วันละครั้งพอ
+let lastPrune = 0;
+function pruneImages() {
+  if (Date.now() - lastPrune < 6 * 3600 * 1000) return;
+  lastPrune = Date.now();
+  query(`UPDATE dbo.SlipChecks SET ImageBytes = NULL WHERE ImageBytes IS NOT NULL AND CreatedAt < DATEADD(day, -${KEEP_IMAGE_DAYS}, SYSUTCDATETIME())`).catch(() => {});
+}
+
+// แนบสลิปซ้ำกันพร้อม ๆ กัน (กดสองที) → ตรวจทีละครั้งต่อบิล
+const inFlight = new Set();
+// กันคนนอกยิงรัวจนโควตาหมด: ต่อเครื่อง (IP) 20 ครั้ง/ชม. · ต่อสาขา 60 ครั้ง/10 นาที
+const hits = new Map();
+function overLimit(k, max, windowMs) {
+  const now = Date.now();
+  const list = (hits.get(k) || []).filter(t => now - t < windowMs);
+  if (list.length >= max) { hits.set(k, list); return true; }
+  list.push(now); hits.set(k, list);
+  if (hits.size > 5000) for (const [kk, v] of hits) if (!v.length || now - v[v.length - 1] > 3600 * 1000) hits.delete(kk);
+  return false;
+}
+
+// ── หน้าลูกค้า: แนบสลิป ──
+// data: { sessionId, image: 'data:image/jpeg;base64,...' }
+// ตอบ: { success, status: approved|pending, orderNumber?, slip: { result, reason, checks } }
+export async function kioskVerifySlip(data) {
+  const id = text(data.sessionId, 60);
+  if (!id) return { success: false, error: 'ไม่มีรหัสรายการ' };
+  const m = /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/.exec(String(data.image || ''));
+  if (!m) return { success: false, error: 'กรุณาแนบรูปสลิป (JPG/PNG)' };
+  const bytes = Buffer.from(m[2], 'base64');
+  if (!bytes.length) return { success: false, error: 'ไฟล์รูปว่าง' };
+  if (bytes.length > MAX_IMAGE_BYTES) return { success: false, error: 'รูปใหญ่เกิน 4MB กรุณาแนบรูปสลิปใหม่' };
+
+  const row = await findById(id);
+  if (!row) return { success: false, error: 'ไม่พบรายการชำระเงิน กรุณากลับไปหน้าชำระเงินใหม่' };
+  if (row.status === 'approved') return { success: true, status: 'approved', orderNumber: row.orderNumber || '' };
+  if (row.status === 'approving') return { success: true, status: 'pending' };
+  if (row.status === 'abandoned') return { success: false, error: 'รายการนี้ถูกยกเลิกแล้ว กรุณากลับไปหน้าชำระเงินใหม่' };
+  const total = Number(row.total) || 0;
+  if (!(total > 0)) return { success: false, error: 'บิลนี้ไม่ต้องโอนเงิน' };
+
+  const cfg = await readConfig();
+  const { key } = keyOf(cfg);
+  if (!key || branchCfg(cfg, row.branchId).enabled !== true) return { success: false, disabled: true, error: 'สาขานี้ยังไม่ได้เปิดตรวจสลิปอัตโนมัติ — รอพนักงานยืนยันยอด' };
+
+  if (inFlight.has(id)) return { success: false, busy: true, error: 'กำลังตรวจสลิปอยู่ รอสักครู่' };
+  if ((data._ip && overLimit('ip:' + data._ip, 20, 3600 * 1000)) || overLimit('br:' + (row.branchId || ''), 60, 10 * 60 * 1000)) {
+    return { success: false, tooMany: true, error: 'แนบสลิปถี่เกินไป กรุณารอพนักงานยืนยันยอด' };
+  }
+  inFlight.add(id);
+  try {
+    const tries = (await query(`SELECT COUNT(*) AS n FROM dbo.SlipChecks WHERE PaymentId = @id`, { id })).recordset[0].n;
+    if (tries >= MAX_TRIES) return { success: false, tooMany: true, error: `แนบสลิปครบ ${MAX_TRIES} ครั้งแล้ว กรุณาเรียกพนักงาน` };
+    pruneImages();
+
+    // แนบสลิป = แจ้งว่าโอนแล้ว → การ์ดที่หน้าขายขึ้น "แจ้งโอนแล้ว" ระหว่างตรวจ (ถูกปฏิเสธไปก่อนหน้า = แจ้งใหม่)
+    await query(`UPDATE dbo.KioskPayments SET [status] = 'pending', respondedAt = NULL, respondedBy = NULL
+                  WHERE id = @id AND [status] IN ('awaiting', 'rejected')`, { id });
+
+    const base = { PaymentId: id, BranchId: row.branchId || null, TableNo: row.tableNo || null, Expected: total, ImageType: m[1].replace('jpg', 'jpeg'), ImageBytes: bytes };
+    const r = await easySlip('POST', '/verify/bank', key, {
+      base64: String(data.image), matchAmount: total, matchAccount: true, checkDuplicate: true,
+      remark: text(`${row.branchId || ''} โต๊ะ ${row.tableNo || '-'}`, 255)
+    });
+
+    // ── ตรวจไม่ได้ ──
+    if (!r.ok) {
+      const slipProblem = SLIP_ERRORS[r.code];
+      const result = slipProblem ? 'failed' : 'error';
+      const reason = slipProblem || systemReason(r);
+      const checkId = await insertCheck({ ...base, Result: result, Reason: text(reason, 300) });
+      if (!slipProblem) console.error('[easyslip]', r.status, r.code, r.message);
+      const slip = { result, reason, checkId, checks: slipProblem ? { real: false } : null };
+      await setSlip(id, slip);
+      return { success: true, status: 'pending', slip: { result, reason: slipProblem ? reason : 'ตรวจสลิปอัตโนมัติไม่ได้ตอนนี้ พนักงานจะตรวจยอดให้', checks: slip.checks } };
+    }
+
+    // ── ได้ผลจาก EasySlip → ตรวจ 4 ข้อ ──
+    const j = judge(r.data, { total, acct: digits(branchCfg(cfg, row.branchId).acct), maxAgeMin: maxAgeOf(cfg) });
+    const info = { Amount: j.amount, TransRef: j.transRef, SlipDate: j.slipDate, SenderName: j.senderName || null, SenderBank: j.senderBank || null, Receiver: j.receiver || null };
+    // สลิปซ้ำ: เคยผ่านไปแล้ว (บิลไหนก็ได้ทุกสาขา) หรือ EasySlip บอกว่าเคยตรวจแล้ว — ยกเว้นเป็นสลิปเดิมของบิลนี้เอง (แนบซ้ำ)
+    if (j.transRef) {
+      const used = (await query(`SELECT PaymentId FROM dbo.SlipRefs WHERE TransRef = @t`, { t: j.transRef })).recordset[0];
+      const ours = (await query(`SELECT TOP (1) 1 AS x FROM dbo.SlipChecks WHERE TransRef = @t AND PaymentId = @id`, { t: j.transRef, id })).recordset.length > 0;
+      if ((used && used.PaymentId !== id) || (j.isDuplicate && !ours)) {
+        j.checks.fresh = false;
+        j.reasons.unshift('สลิปนี้ถูกใช้ชำระไปแล้ว');
+      }
+    } else {
+      j.checks.real = false;
+      j.reasons.unshift('อ่านเลขอ้างอิงจากสลิปไม่ได้');
+    }
+
+    if (j.reasons.length) {
+      const reason = j.reasons.join(' · ');
+      const checkId = await insertCheck({ ...base, ...info, Result: 'failed', Reason: text(reason, 300) });
+      const slip = { result: 'failed', reason, checkId, amount: j.amount, checks: j.checks };
+      await setSlip(id, slip);
+      return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: j.checks } };
+    }
+
+    // ── ผ่าน → จองเลขอ้างอิงสลิปก่อน (SlipRefs · primary key) แล้วออกบิล ──
+    const checkId = await insertCheck({ ...base, ...info, Result: 'passed', Reason: null });
+    try {
+      await query(`IF NOT EXISTS (SELECT 1 FROM dbo.SlipRefs WHERE TransRef = @t AND PaymentId = @id)
+                     INSERT INTO dbo.SlipRefs (TransRef, PaymentId, CheckId) VALUES (@t, @id, @c)`, { t: j.transRef, id, c: checkId });
+    } catch (err) {
+      // อีกบิลใช้สลิปเดียวกันผ่านไปพร้อม ๆ กัน (ชน primary key)
+      if (!/PRIMARY KEY|duplicate key/i.test(String(err.message || err))) throw err;
+      const reason = 'สลิปนี้ถูกใช้ชำระไปแล้ว';
+      await query(`UPDATE dbo.SlipChecks SET Result = 'failed', Reason = @r WHERE Id = @c`, { c: checkId, r: reason });
+      await setSlip(id, { result: 'failed', reason, checkId, checks: { ...j.checks, fresh: false } });
+      return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: { ...j.checks, fresh: false } } };
+    }
+    const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)');
+    if (!done.success) {
+      // ออกบิลไม่สำเร็จ → ปล่อยเลขอ้างอิงคืน (แนบสลิปเดิมใหม่ได้) และให้พนักงานกดยืนยันเอง
+      const reason = `สลิปถูกต้อง แต่ออกบิลไม่สำเร็จ: ${done.error || '-'}`;
+      await query(`UPDATE dbo.SlipChecks SET Result = 'error', Reason = @r WHERE Id = @c`, { c: checkId, r: text(reason, 300) });
+      await query(`DELETE FROM dbo.SlipRefs WHERE TransRef = @t AND PaymentId = @id`, { t: j.transRef, id });
+      await setSlip(id, { result: 'error', reason, checkId, amount: j.amount, checks: j.checks });
+      return { success: true, status: 'pending', slip: { result: 'error', reason: 'สลิปถูกต้อง พนักงานกำลังยืนยันรายการให้', checks: j.checks } };
+    }
+    const orderNumber = (done.payment && done.payment.orderNumber) || '';
+    await query(`UPDATE dbo.SlipChecks SET OrderNumber = @o WHERE Id = @c`, { c: checkId, o: orderNumber });
+    // บิลถูกพนักงานยืนยันไปก่อนแล้ว (already) ก็ถือว่าผ่าน — สลิปผูกกับบิลนี้แล้ว
+    await setSlip(id, { result: 'passed', reason: '', checkId, amount: j.amount, checks: j.checks });
+    return { success: true, status: 'approved', orderNumber, slip: { result: 'passed', reason: '', checks: j.checks } };
+  } finally {
+    inFlight.delete(id);
+  }
+}
+
+// ── หน้าขาย: รูปสลิปของการ์ด (ต้องล็อกอิน) · พนักงานสาขาเห็นเฉพาะสาขาตัวเอง ──
+export async function getSlipImage(params, user) {
+  const checkId = Number(params.id);
+  if (!Number.isInteger(checkId) || checkId <= 0) return { success: false, error: 'ไม่พบรูปสลิป' };
+  const r = (await query(`SELECT BranchId, ImageType, ImageBytes FROM dbo.SlipChecks WHERE Id = @id`, { id: checkId })).recordset[0];
+  if (!r || !r.ImageBytes) return { success: false, error: 'ไม่พบรูปสลิป (เก่าเกิน ' + KEEP_IMAGE_DAYS + ' วันจะถูกลบ)' };
+  if (params.branch && r.BranchId && String(params.branch).toLowerCase() !== String(r.BranchId).toLowerCase()) return { success: false, error: 'ไม่พบรูปสลิป' };
+  return { success: true, dataUrl: `data:${r.ImageType || 'image/jpeg'};base64,${Buffer.from(r.ImageBytes).toString('base64')}` };
+}
+
+// ── หลังบ้าน: รายการสลิปที่ตรวจของวันที่เลือก ──
+export async function getSlipChecks(params) {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(params.date || '')) ? String(params.date) : thaiTimeISO().slice(0, 10);
+  const branch = text(params.branch, 60);
+  try {
+    const r = await query(
+      `SELECT TOP (500) Id, PaymentId, BranchId, TableNo, Expected, Amount, TransRef, SlipDate, SenderName, SenderBank, Receiver, Result, Reason, OrderNumber, CreatedTh,
+              CASE WHEN ImageBytes IS NULL THEN 0 ELSE 1 END AS HasImage
+         FROM dbo.SlipChecks WHERE LEFT(CreatedTh, 10) = @day ${branch ? 'AND BranchId = @branch' : ''} ORDER BY Id DESC`, { day, branch });
+    return { success: true, date: day, checks: r.recordset };
+  } catch (err) {
+    return { success: false, error: 'ยังไม่มีตารางตรวจสลิป — รัน update-api.bat (' + err.message + ')' };
+  }
+}
+
+// ── หลังบ้าน (แอดมินสำนักงานใหญ่): ค่าตั้ง ──
+export async function getEasySlipConfig() {
+  const cfg = await readConfig(true);
+  const k = keyOf(cfg);
+  const branches = (await query(`SELECT id, name FROM dbo.Branches ORDER BY id`)).recordset.map(b => {
+    const c = branchCfg(cfg, b.id);
+    return { id: String(b.id).trim(), name: b.name || String(b.id), enabled: c.enabled === true, acct: c.acct || '' };
+  });
+  return { success: true, hasKey: !!k.key, source: k.source, tail: tail(k.key), savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || '',
+    maxAgeMin: maxAgeOf(cfg), branches, maxTries: MAX_TRIES, keepDays: KEEP_IMAGE_DAYS };
+}
+
+// data: { key?, removeKey?, maxAgeMin?, branches?: [{ id, enabled, acct }] } · คีย์ใหม่ต้องเรียก EasySlip ผ่านก่อนจึงบันทึก
+export async function saveEasySlipConfig(data, user) {
+  const cfg = { ...(await readConfig(true)) };
+  const newKey = String(data.key || '').trim().replace(/\s+/g, '');
+  let info = null;
+  if (newKey) {
+    if (newKey.length < 16 || newKey.length > 300) return { success: false, error: 'คีย์ไม่ถูกรูปแบบ — คัดลอกจากหน้า EasySlip ให้ครบ' };
+    const r = await easySlip('GET', '/info', newKey);
+    if (!r.ok) return { success: false, error: `ใช้คีย์นี้ไม่ได้: ${systemReason(r)}` };
+    info = r.data;
+    cfg.key = newKey; cfg.tail = tail(newKey); cfg.savedAt = new Date().toISOString();
+    cfg.savedBy = text(user && (user.username || user.uid), 120);
+  } else if (data.removeKey === true) {
+    delete cfg.key; delete cfg.tail;
+  }
+  if (data.maxAgeMin != null) cfg.maxAgeMin = Math.min(24 * 60, Math.max(5, Math.round(Number(data.maxAgeMin) || 30)));
+  if (Array.isArray(data.branches)) {
+    const next = {};
+    for (const b of data.branches) {
+      const id = text(b && b.id, 60);
+      if (!id) continue;
+      const acct = digits(b.acct).slice(-6);
+      next[id] = { enabled: b.enabled === true, ...(acct ? { acct } : {}) };
+    }
+    cfg.branches = next;
+  }
+  await writeConfig(cfg);
+  return { success: true, ...(info ? { info: quotaOf(info) } : {}), config: await getEasySlipConfig() };
+}
+
+const quotaOf = (d) => {
+  const app = (d && d.application) || {};
+  const q = app.quota || {};
+  return { app: app.name || '', branch: (d && d.branch && d.branch.name) || '', used: Number(q.used) || 0, max: q.max == null ? null : Number(q.max),
+    remaining: q.remaining == null ? null : Number(q.remaining), expiresAt: (app.autoRenew && app.autoRenew.expiresAt) || null, credit: d && d.account ? Number(d.account.credit) || 0 : null };
+};
+
+// ทดสอบคีย์ที่บันทึกไว้ + ดูโควตาที่เหลือ (ไม่เสียโควตา)
+export async function testEasySlip() {
+  const cfg = await readConfig(true);
+  const { key } = keyOf(cfg);
+  if (!key) return { success: false, error: 'ยังไม่ได้ใส่คีย์ EasySlip' };
+  const r = await easySlip('GET', '/info', key);
+  if (!r.ok) return { success: false, error: systemReason(r) };
+  return { success: true, info: quotaOf(r.data) };
+}
+
+// หน้าขาย: เครื่องแรกที่เห็นบิลที่สลิปผ่านอัตโนมัติ จองสิทธิ์พิมพ์ใบครัว (เครื่องอื่นได้ false)
+export async function claimSlipKitchen(data) {
+  const id = text(data.id, 60);
+  const by = text(data.by || data._ip || 'pos', 120) || 'pos';
+  if (!id) return { success: false, error: 'ไม่ได้ระบุรายการ' };
+  const r = await query(`UPDATE dbo.KioskPayments SET kitchenBy = @by WHERE id = @id AND [status] = 'approved' AND respondedBy = @auto AND kitchenBy IS NULL`,
+    { id, by, auto: AUTO_BY });
+  return { success: true, claimed: !!r.rowsAffected[0] };
+}

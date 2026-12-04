@@ -16,9 +16,12 @@ import { handleKioskPaidOrder, itemOptionText, couponDetailOf } from './write.js
 import { memberOnlyProblem } from './memberOnly.js';
 import { holdMemberMenu, markMemberMenuUsed, releaseMemberMenu } from './memberMenu.js';
 import { priceKioskOrder } from './kioskPricing.js';
+import { slipEnabledFor } from './slipVerify.js';
 
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
-const COLS = 'id, branchId, tableNo, dining, payloadJson, total, [status], requestedAt, respondedAt, respondedBy, orderNumber';
+const COLS = 'id, branchId, tableNo, dining, payloadJson, total, [status], requestedAt, respondedAt, respondedBy, orderNumber, slipJson, kitchenBy';
+// ผู้ยืนยันเมื่อสลิปผ่านการตรวจอัตโนมัติ (slipVerify.js)
+export const AUTO_BY = 'ตรวจสลิปอัตโนมัติ';
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
@@ -47,11 +50,14 @@ const mapRow = (r) => {
     orderNumber: r.orderNumber || '',
     items: displayItems(payload.items),
     // { claimedTotal, serverTotal, problems[] } เมื่อราคาที่ลูกค้าส่งมาไม่ตรงเมนู
-    priceCheck: payload.priceCheck || null
+    priceCheck: payload.priceCheck || null,
+    // ผลตรวจสลิปล่าสุด (EasySlip) — { result: passed|failed|error, reason, checkId, amount, at }
+    slip: parse(r.slipJson) || null,
+    kitchenBy: r.kitchenBy || ''
   };
 };
 
-async function findById(id) {
+export async function findById(id) {
   const res = await query(`SELECT ${COLS} FROM dbo.KioskPayments WHERE id = @id`, { id });
   return res.recordset[0] || null;
 }
@@ -111,7 +117,8 @@ export async function kioskPaymentRequest(data) {
   if (existing) {
     await query(
       `UPDATE dbo.KioskPayments SET branchId = @branchId, tableNo = @tableNo, dining = @dining, payloadJson = @payloadJson,
-          total = @total, [status] = @status, requestedAt = @at, respondedAt = NULL, respondedBy = NULL
+          total = @total, [status] = @status, requestedAt = @at, respondedAt = NULL, respondedBy = NULL,
+          slipJson = CASE WHEN total = @total THEN slipJson ELSE NULL END
         WHERE id = @id AND [status] IN ('pending', 'rejected', 'awaiting', 'abandoned')`, { ...row, status: newStatus });
     return { success: true, status: newStatus };
   }
@@ -138,7 +145,9 @@ export async function getKioskPayment(params) {
   const row = await findById(text(params.id, 60)).catch(() => null);
   if (!row) return { success: false, error: 'ไม่พบรายการ' };
   const status = row.status === 'approving' ? 'pending' : row.status;
-  return { success: true, status, orderNumber: row.orderNumber || '', total: Number(row.total) || 0 };
+  const slip = parse(row.slipJson);
+  return { success: true, status, orderNumber: row.orderNumber || '', total: Number(row.total) || 0,
+    slipEnabled: await slipEnabledFor(row.branchId), slip: slip ? { result: slip.result, reason: slip.reason || '', checks: slip.checks || null } : null };
 }
 
 // หน้าขาย: รายการที่รอยืนยันของสาขานี้ — รอนานสุดขึ้นก่อน (ตัดของเก่ากว่า 6 ชม. ทิ้ง กันค้างข้ามวัน)
@@ -153,7 +162,14 @@ export async function getPendingKioskPayments(params) {
           ${branchId ? 'AND branchId = @branchId' : ''}
         ORDER BY requestedAt ASC`,
       { cutoff, qrCutoff, branchId });
-    return { success: true, payments: res.recordset.map(mapRow) };
+    // สลิปผ่านการตรวจอัตโนมัติ (ออกบิลแล้ว) ใน 10 นาทีล่าสุด → หน้าขายแจ้งให้รู้ + เครื่องแรกที่เห็นพิมพ์ใบครัว
+    const autoCutoff = thaiTimeISO(new Date(Date.now() - 10 * 60 * 1000));
+    const auto = await query(
+      `SELECT TOP (20) ${COLS} FROM dbo.KioskPayments
+        WHERE [status] = 'approved' AND respondedBy = @by AND respondedAt >= @autoCutoff ${branchId ? 'AND branchId = @branchId' : ''}
+        ORDER BY respondedAt DESC`,
+      { by: AUTO_BY, autoCutoff, branchId }).catch(() => ({ recordset: [] }));
+    return { success: true, payments: res.recordset.map(mapRow), autoApproved: auto.recordset.map(mapRow) };
   } catch {
     return { success: true, payments: [] }; // ยังไม่ได้รัน sql:init
   }
@@ -175,6 +191,12 @@ export async function respondKioskPayment(data) {
     return { success: true, status: 'rejected' };
   }
 
+  return approveKioskPayment(id, by, 'เงินโอน (QR พนักงานยืนยัน)');
+}
+
+// ออกบิลของคำขอชำระนี้ (พนักงานกดได้รับเงินแล้ว หรือสลิปผ่านการตรวจอัตโนมัติ)
+export async function approveKioskPayment(id, by, paymentMethod) {
+  const at = thaiTimeISO();
   // จองรายการก่อน (pending/awaiting → approving) กันสองเครื่องออกบิลซ้อนกัน
   // awaiting = ลูกค้ายังไม่กดแจ้งโอน แต่พนักงานเห็นเงินเข้าแล้ว ยืนยันได้เลย
   const claim = await query(
@@ -194,7 +216,7 @@ export async function respondKioskPayment(data) {
       ...payload,
       branchId: row.branchId || payload.branchId,
       sessionId: id,
-      paymentMethod: 'เงินโอน (QR พนักงานยืนยัน)'
+      paymentMethod
     });
   } catch (err) {
     result = { success: false, error: err.message };
