@@ -66,6 +66,8 @@ const POST_ACTIONS = {
   moveTable:               write.moveTable,
   moveTableItems:          write.moveTableItems,
   insertOrder:             write.insertOrder,
+  // จองเลขบิลตอนพิมพ์ใบแจ้งยอด — ใบเสร็จตอนจ่ายใช้เลขเดียวกัน
+  reservePreBillNumber:    write.reservePreBillNumber,
   updateStatus:            write.updateStatus,
   cancelOrder:             write.cancelOrder,
   // ยกเลิกบิลที่ชำระแล้ว (เฉพาะวันนี้ + หมายเหตุ) · ผู้จัดการ/แอดมิน · หักแต้มคืนใน CRM (billVoid.js)

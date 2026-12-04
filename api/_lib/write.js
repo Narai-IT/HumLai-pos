@@ -89,6 +89,42 @@ async function branchBillPrefix(runner, branchId) {
   return `${cleanPrefix(set) || cleanPrefix(branchId) || 'POS'}-${billDay()}`;
 }
 
+// ── จองเลขบิลตอนพิมพ์ใบแจ้งยอด (ตาราง BillReservations — ดู db/schema.sql) ──
+// ใบแจ้งยอดกับใบเสร็จของโต๊ะเดียวกันได้เลขเดียวกัน · พิมพ์ซ้ำได้เลขเดิม · โต๊ะไม่จ่าย เลขค้างให้ลูกค้ากลุ่มถัดไปของโต๊ะนั้น
+let reservationsReady = false;
+async function hasReservations() {
+  if (reservationsReady) return true;
+  try {
+    const res = await query(`SELECT OBJECT_ID('dbo.BillReservations', 'U') AS id`);
+    reservationsReady = !!(res.recordset[0] && res.recordset[0].id);
+  } catch { /* ถือว่ายังไม่มี */ }
+  return reservationsReady;
+}
+// เลขที่จองค้างไว้ของโต๊ะนี้ (วันนี้ = คำนำหน้าเดียวกัน) — เรียกหลัง lockBill(prefix)
+async function openReservation(runner, branchId, tableNo, prefix) {
+  const r = await runner(
+    `SELECT TOP (1) Id, OrderNumber FROM dbo.BillReservations
+      WHERE BranchId = @b AND TableNo = @t AND Prefix = @p AND UsedAt IS NULL ORDER BY Id`,
+    { b: branchId, t: tableNo, p: prefix });
+  return r.recordset[0] || null;
+}
+export async function reservePreBillNumber(data) {
+  const tableNo = toText(data.tableNo);
+  if (!tableNo) return { success: false, error: 'ไม่มีเลขโต๊ะ' };
+  if (!(await hasReservations())) return { success: false, outdated: true, error: 'ฐานข้อมูลยังไม่รองรับการจองเลขบิล — รัน update-api.bat' };
+  const branchId = await branchForWrite(data);
+  const prefix = await branchBillPrefix(query, branchId);
+  return withTransaction(async (runner) => {
+    await lockBill(runner, prefix);
+    const cur = await openReservation(runner, branchId, tableNo, prefix);
+    if (cur) return { success: true, orderNumber: cur.OrderNumber, reused: true };
+    const orderNumber = await nextOrderNumber(runner, prefix);
+    await runner(`INSERT INTO dbo.BillReservations (BranchId, TableNo, Prefix, OrderNumber) VALUES (@b, @t, @p, @no)`,
+      { b: branchId, t: tableNo, p: prefix, no: orderNumber });
+    return { success: true, orderNumber };
+  }, { isolation: 'READ_COMMITTED' });
+}
+
 // PaymentSummary.ClientRef (กันบิลซ้ำตอนหน้าเว็บส่งซ้ำ) — ฐานข้อมูลที่ยังไม่ได้รัน sql:init ไม่มีคอลัมน์นี้
 // จำเฉพาะตอนเจอแล้ว — รัน sql:init ทีหลังก็ใช้ได้ทันทีโดยไม่ต้องเปิด API ใหม่
 let clientRefReady = false;
@@ -354,6 +390,17 @@ export async function moveTable(data) {
     `UPDATE dbo.TableOrders SET TableNumber = @to WHERE TableNumber = @from${branchFilter(requestedBranch(data))}`,
     { to: String(data.toTable || ''), from: String(data.fromTable || ''), branchId: requestedBranch(data) }
   );
+  // เลขบิลที่จองไว้ (พิมพ์ใบแจ้งยอดแล้ว) ย้ายตามโต๊ะไปด้วย — ถ้าโต๊ะปลายทางยังไม่มีเลขจองของตัวเอง
+  if (res.rowsAffected[0] > 0 && data.toTable && await hasReservations()) {
+    try {
+      const b = await branchForWrite(data);
+      await query(
+        `UPDATE dbo.BillReservations SET TableNo = @to
+          WHERE BranchId = @b AND TableNo = @from AND UsedAt IS NULL
+            AND NOT EXISTS (SELECT 1 FROM dbo.BillReservations x WHERE x.BranchId = @b AND x.TableNo = @to AND x.UsedAt IS NULL)`,
+        { to: String(data.toTable), from: String(data.fromTable || ''), b });
+    } catch (err) { console.error('[moveTable] reservation', err.message || err); }
+  }
   return { success: res.rowsAffected[0] > 0 };
 }
 
@@ -402,6 +449,9 @@ export async function insertOrder(data, user) {
   const givenNo = assign ? '' : (toText(data.payment && data.payment.orderNumber) || toText(rows[0] && rows[0][1]));
   const given = parseBill(givenNo);
   const prefix = given ? given.prefix : await branchBillPrefix(query, branchId);
+  // บิลของโต๊ะที่พิมพ์ใบแจ้งยอดไว้ → ใช้เลขที่จองไว้ ใบแจ้งยอดกับใบเสร็จเลขเดียวกัน
+  const resvTable = assign && data.payment ? toText(data.payment.tableNo) : '';
+  const useResv = !!resvTable && await hasReservations();
   const result = await withTransaction(async (runner) => {
     await lockBill(runner, prefix);
     if (useRef) {
@@ -412,7 +462,14 @@ export async function insertOrder(data, user) {
       );
       if (dup.recordset.length) return { success: true, orderNumber: dup.recordset[0].orderNumber, duplicate: true };
     }
-    const orderNo = assign ? await nextOrderNumber(runner, prefix) : givenNo;
+    let orderNo = givenNo;
+    if (assign) {
+      const resv = useResv ? await openReservation(runner, branchId, resvTable, prefix) : null;
+      if (resv) {
+        orderNo = resv.OrderNumber;
+        await runner(`UPDATE dbo.BillReservations SET UsedAt = SYSUTCDATETIME() WHERE Id = @id`, { id: resv.Id });
+      } else orderNo = await nextOrderNumber(runner, prefix);
+    }
     if (given) await bumpCounter(runner, given.prefix, given.n);
     if (rows.length > 0) {
       const values = rows.map(r => {

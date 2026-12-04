@@ -788,6 +788,25 @@ CREATE TABLE dbo.BillCounters (
 );
 GO
 
+-- ── เลขบิลที่จองไว้ตอนพิมพ์ใบแจ้งยอด (หน้าขาย > พิมพ์ใบแจ้งยอด) ──
+-- ใบแจ้งยอดกับใบเสร็จของโต๊ะเดียวกันได้เลขที่บิลเดียวกัน: จองเลขจาก BillCounters ตอนพิมพ์ใบแจ้งยอด
+-- ชำระเงินโต๊ะนั้น (วันเดียวกัน) → ใช้เลขที่จองไว้ (UsedAt) · พิมพ์ใบแจ้งยอดซ้ำ = เลขเดิม
+-- โต๊ะไม่จ่าย (ลูกค้ากลับ/ยกเลิก) → เลขยังค้างอยู่กับโต๊ะ ลูกค้ากลุ่มถัดไปของโต๊ะนั้นใช้ต่อ เลขบิลจึงไม่ข้าม
+IF OBJECT_ID('dbo.BillReservations', 'U') IS NULL
+CREATE TABLE dbo.BillReservations (
+  Id          INT IDENTITY(1,1) PRIMARY KEY,
+  BranchId    NVARCHAR(50)  NOT NULL,
+  TableNo     NVARCHAR(50)  NOT NULL,
+  Prefix      NVARCHAR(60)  NOT NULL,
+  OrderNumber NVARCHAR(60)  NOT NULL,
+  CreatedAt   DATETIME2(0)  NOT NULL DEFAULT SYSUTCDATETIME(),
+  UsedAt      DATETIME2(0)  NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BillReservations_Open' AND object_id = OBJECT_ID('dbo.BillReservations'))
+  CREATE INDEX IX_BillReservations_Open ON dbo.BillReservations (BranchId, TableNo, Prefix, UsedAt);
+GO
+
 -- ─────────────────────────────────────────
 -- ยกเลิกบิลที่ชำระแล้ว (หน้าขาย > เพิ่มเติม > ยกเลิกบิล · api/_lib/billVoid.js)
 -- เฉพาะบิลของวันนี้ ต้องใส่หมายเหตุ · Orders ของบิลเป็น cancelled · แถวนี้เก็บว่าใครยกเลิก เมื่อไหร่ เพราะอะไร

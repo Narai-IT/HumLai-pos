@@ -43,6 +43,7 @@ INSERT INTO @t (tbl, label) VALUES
   (N'QueueTickets',     N'บัตรคิว'),
   (N'PrintJobs',        N'งานพิมพ์ที่ค้าง/เคยส่ง'),
   (N'BillCounters',     N'ตัวนับเลขบิล (บิลถัดไปเริ่ม #001)'),
+  (N'BillReservations', N'เลขบิลที่จองไว้ตอนพิมพ์ใบแจ้งยอด'),
   (N'ActivityLog',      N'บันทึกการทำงาน');
 IF @clearActivityLog = 0 DELETE FROM @t WHERE tbl = N'ActivityLog';
 DELETE FROM @t WHERE OBJECT_ID(N'dbo.' + tbl, 'U') IS NULL;

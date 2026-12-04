@@ -1284,6 +1284,17 @@ function App() {
 
   // พิมพ์ใบแจ้งยอดให้ลูกค้าตรวจก่อนชำระเงิน (ไม่เปิดลิ้นชักเก็บเงิน)
   const handlePrintPreBill = async (order) => {
+    // ใบแจ้งยอดของโต๊ะ (ยังไม่จ่าย) → จองเลขที่บิลจริงไว้ก่อน ใบเสร็จตอนจ่ายจะได้เลขเดียวกัน
+    // พิมพ์ซ้ำได้เลขเดิม · API รุ่นเก่า/เน็ตสะดุด = พิมพ์แบบเดิม (ไม่มีเลขที่) ใบแจ้งยอดต้องออก
+    if (/^โต๊ะ/.test(String(order.orderNumber || '')) && tableNumber) {
+      try {
+        const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ action: 'reservePreBillNumber', branchId: branchKey, tableNo: String(tableNumber) }) });
+        const j = await r.json().catch(() => null);
+        if (j && j.success && j.orderNumber) order = { ...order, orderNumber: j.orderNumber };
+        else console.warn('reserve bill no skipped:', j && j.error);
+      } catch (e) { console.warn('reserve bill no skipped:', e); }
+    }
     // QR สแกนจ่ายท้ายใบแจ้งยอด (QR ของสาขานี้ ใส่ยอดสุทธิให้แล้ว) · สร้างไม่ได้ก็พิมพ์ใบแจ้งยอดแบบเดิม แล้วเตือนว่าทำไมไม่มี QR
     let payQr = null;
     let qrProblem = '';
