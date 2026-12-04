@@ -29,7 +29,7 @@ const badge = (c, bg) => ({ padding: '0.12rem 0.5rem', borderRadius: 999, fontSi
 const btn = (bg, c = '#fff', border = bg) => ({ padding: '0.55rem 0.95rem', borderRadius: 10, border: `1.5px solid ${border}`, background: bg, color: c, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' });
 
 // canVoid/canDiscount = หัวหน้า/แอดมิน · แคชเชียร์: แก้ไขบิลได้แค่ลบ/ลดรายการ ยกเลิกบิลไม่ได้ ใส่/เปลี่ยนส่วนลดไม่ได้
-export default function VoidBillPage({ onClose, branchId = '', discounts = [], settings = {}, menu = [], onPrintPreBill, canVoid = false, canDiscount = false }) {
+export default function VoidBillPage({ onClose, branchId = '', discounts = [], settings = {}, menu = [], onPrintPreBill, onPrintVoidSlip, canVoid = false, canDiscount = false }) {
   const [tab, setTab] = useState('open');
   const [day, setDay] = useState('');
   const [bills, setBills] = useState([]);
@@ -45,13 +45,16 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
+    let list = null;
     try {
       const res = await fetch(`${API_URL}?action=getVoidableBills&branch=${encodeURIComponent(branchId)}`);
       const json = await res.json();
       if (!json || !json.success) throw new Error((json && json.error) || 'โหลดรายการบิลไม่สำเร็จ');
-      setDay(json.day || ''); setBills(Array.isArray(json.bills) ? json.bills : []);
+      list = Array.isArray(json.bills) ? json.bills : [];
+      setDay(json.day || ''); setBills(list);
     } catch (e) { setError(e.message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'); }
     setLoading(false);
+    return list;
   }, [branchId]);
   useEffect(() => { load(); }, [load]);
 
@@ -82,6 +85,29 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
     } finally { setPrinting(''); }
   };
 
+  // ใบยกเลิกบิล — พิมพ์อัตโนมัติหลังยกเลิก · พิมพ์ซ้ำได้จากแท็บ "ยกเลิกแล้ว"
+  const slipOf = (b, extra = {}) => ({
+    orderNumber: b.orderNumber, tableNo: b.tableNo || '', billAt: b.timestamp || '', paymentMethod: b.paymentMethod || '',
+    staff: b.staff || '', memberId: b.memberId || '',
+    items: (b.items || []).map(i => ({ name: i.name, qty: i.qty, price: i.price, options: i.options || [] })),
+    discount: b.discount ? { name: b.discount.name, amount: b.discount.amount } : null,
+    total: Number(b.total) || 0,
+    reason: b.void ? b.void.reason : '', voidedBy: b.void ? b.void.by : '', voidedAt: b.void ? b.void.at : '',
+    crmLabel: b.void ? b.void.crmLabel : '', pointsReversed: b.void ? b.void.pointsReversed : null,
+    ...extra
+  });
+  const printSlip = async (slip) => {
+    if (!onPrintVoidSlip) return { success: false, error: 'หน้านี้ยังสั่งพิมพ์ไม่ได้' };
+    setPrinting(`void:${slip.orderNumber}`);
+    try { return (await onPrintVoidSlip(slip)) || { success: false, error: 'พิมพ์ไม่สำเร็จ' }; }
+    catch (e) { return { success: false, error: e.message || 'พิมพ์ไม่สำเร็จ' }; }
+    finally { setPrinting(''); }
+  };
+  const reprintSlip = async (b) => {
+    const r = await printSlip(slipOf(b, { reprint: true }));
+    setDone({ slipOnly: true, orderNumber: b.orderNumber, slipPrinted: r.success, slipError: r.success ? '' : (r.error || '') });
+  };
+
   const startVoid = (b) => { setTarget(b); setReason(''); setFormError(''); setDone(null); };
   const confirmVoid = async () => {
     const r = reason.trim();
@@ -91,9 +117,17 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
       const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'voidBill', orderNumber: target.orderNumber, reason: r, branchId }) });
       const json = await res.json().catch(() => null);
       if (!json || json.success !== true) throw new Error((json && json.error) || 'ยกเลิกบิลไม่สำเร็จ');
-      setDone({ ...json, total: target.total });
+      const voided = target;
+      setDone({ ...json, total: voided.total, slipPrinting: !!onPrintVoidSlip });
       setTarget(null);
-      load();
+      const list = await load();
+      // ใบยกเลิกบิล: ใช้ข้อมูลที่บันทึกแล้วจากเซิร์ฟเวอร์ (ผู้ยกเลิก/เวลา) · โหลดไม่ได้ = ใช้ข้อมูลบนจอ
+      if (onPrintVoidSlip) {
+        const fresh = list && list.find(x => x.orderNumber === voided.orderNumber && x.void);
+        const slip = fresh ? slipOf(fresh) : slipOf(voided, { reason: r, voidedAt: new Date().toISOString(), crmLabel: json.crmLabel || '', pointsReversed: json.pointsReversed ?? null });
+        const pr = await printSlip(slip);
+        setDone(d => d && d.orderNumber === voided.orderNumber ? { ...d, slipPrinting: false, slipPrinted: pr.success, slipError: pr.success ? '' : (pr.error || '') } : d);
+      }
     } catch (e) { setFormError(e.message); }
     setBusy(false);
   };
@@ -113,7 +147,7 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
 
         {done && (
           <div style={{ marginTop: '0.8rem', background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#166534', borderRadius: 10, padding: '0.65rem 0.8rem', fontSize: '0.86rem', lineHeight: 1.55 }}>
-            {done.edited ? <>
+            {done.slipOnly ? null : done.edited ? <>
               <b>แก้ไขบิล {done.orderNumber} ครั้งที่ {done.editNo} แล้ว</b> · ยอดใหม่ ฿{baht(done.newTotal)}{done.crmLabel ? ` · ${done.crmLabel}` : ''}{done.pointsReversed ? ` (${done.pointsReversed} แต้ม)` : ''}
               <div style={{ color: done.printed ? undefined : '#b91c1c', fontWeight: done.printed ? 400 : 700 }}>{done.printed ? 'พิมพ์ใบแจ้งยอดใหม่พร้อม QR ยอดใหม่แล้ว' : `พิมพ์ใบแจ้งยอดใหม่ไม่สำเร็จ${done.printError ? ` (${done.printError})` : ''} — บิลแก้ไขแล้ว พิมพ์ใหม่ได้ด้วยปุ่มเครื่องพิมพ์ข้างบิล`}</div>
             </> : <>
@@ -121,6 +155,13 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
               <div>อย่าลืมคืนเงิน ฿{baht(done.total)} ให้ลูกค้า (โอนคืน/เงินสด)</div>
             </>}
             {done.crmError ? <div style={{ color: '#b45309' }}>{done.crmError}</div> : null}
+            {(done.slipPrinting || done.slipPrinted !== undefined) && (
+              <div style={{ color: done.slipPrinting || done.slipPrinted ? undefined : '#b91c1c', fontWeight: done.slipPrinted === false ? 700 : 400 }}>
+                {done.slipPrinting ? '🖨️ กำลังพิมพ์ใบยกเลิกบิล…'
+                  : done.slipPrinted ? `🖨️ พิมพ์ใบยกเลิกบิล ${done.orderNumber} แล้ว — เก็บแนบกับรายงานปิดยอด`
+                  : `พิมพ์ใบยกเลิกบิลไม่สำเร็จ${done.slipError ? ` (${done.slipError})` : ''} — พิมพ์ใหม่ได้จากแท็บ "ยกเลิกแล้ว"`}
+              </div>
+            )}
           </div>
         )}
 
@@ -168,6 +209,12 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
                 )}
               </div>
               <div style={{ fontSize: '1.1rem', fontWeight: 900, color: b.cancelled ? '#94a3b8' : '#0f172a', minWidth: 90, textAlign: 'right' }}>฿{baht(b.total)}</div>
+              {b.cancelled && b.void && onPrintVoidSlip && (
+                <button onClick={() => reprintSlip(b)} disabled={printing === `void:${b.orderNumber}`} title="พิมพ์ใบยกเลิกบิลซ้ำ"
+                  style={{ ...btn('#fff', '#991b1b', '#fecaca'), opacity: printing === `void:${b.orderNumber}` ? 0.5 : 1 }}>
+                  <Printer size={15} /> ใบยกเลิก
+                </button>
+              )}
               {!b.cancelled && onPrintPreBill && (
                 <button onClick={() => printStatement(b)} disabled={printing === b.orderNumber} title="พิมพ์ใบแจ้งยอด (QR ยอดปัจจุบัน)"
                   style={{ ...btn('#fff', '#334155', '#cbd5e1'), padding: '0.55rem 0.65rem', opacity: printing === b.orderNumber ? 0.5 : 1 }}>
@@ -212,7 +259,7 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
               </div>
             </div>
 
-            <label style={{ display: 'block', fontWeight: 700, marginTop: '0.85rem', fontSize: '0.9rem' }}>หมายเหตุ (จำเป็น)</label>
+            <label style={{ display: 'block', fontWeight: 700, marginTop: '0.85rem', fontSize: '0.9rem' }}>หมายเหตุ (จำเป็น) <span style={{ fontWeight: 500, color: '#64748b', fontSize: '0.78rem' }}>· พิมพ์ลงใบยกเลิกบิลด้วย</span></label>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', margin: '0.4rem 0' }}>
               {QUICK_REASONS.map(r => (
                 <button key={r} onClick={() => setReason(reason.trim() ? `${reason.trim()} · ${r}` : r)}
@@ -226,6 +273,7 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
 
             <ul style={{ fontSize: '0.8rem', color: '#475569', paddingLeft: '1.1rem', margin: '0.4rem 0 0', lineHeight: 1.6 }}>
               <li>บิลจะหลุดจากยอดขายและสรุปยอดวันนี้ ยกเลิกแล้วย้อนกลับไม่ได้</li>
+              {onPrintVoidSlip && <li>พิมพ์<b>ใบยกเลิกบิล</b>ออกเครื่องใบเสร็จให้อัตโนมัติ (มีหมายเหตุ + ช่องเซ็นชื่อ) เก็บแนบรายงานปิดยอด</li>}
               {target.memberId && <li>ระบบสมาชิกจะหักแต้มที่ได้จากบิลนี้คืน และคืนคูปอง/Voucher ที่ใช้ในบิล</li>}
               <li><b>ระบบไม่คืนเงินให้เอง</b> — คืนเงินลูกค้า ฿{baht(target.total)} ที่ร้าน (โอนคืน/เงินสด)</li>
             </ul>

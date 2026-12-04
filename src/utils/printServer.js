@@ -186,7 +186,7 @@ PRINT_STEP_LABEL.format = 'จัดหน้าใบพิมพ์';
 
 // ทุกงานพิมพ์ประกาศสถานะผ่าน event นี้ — กล่องสถานะการพิมพ์ (PrintStatusToast) ฟังอยู่
 export const PRINT_JOB_EVENT = 'print_job_status';
-const PRINT_TYPE_LABEL = { receipt: 'ใบเสร็จ', kitchen: 'ใบครัว', prebill: 'ใบแจ้งยอด', taxinvoice: 'ใบกำกับภาษี', closeday: 'รายงานปิดยอด' };
+const PRINT_TYPE_LABEL = { receipt: 'ใบเสร็จ', kitchen: 'ใบครัว', prebill: 'ใบแจ้งยอด', taxinvoice: 'ใบกำกับภาษี', closeday: 'รายงานปิดยอด', voidbill: 'ใบยกเลิกบิล' };
 let printJobSeq = 0;
 const announce = (detail) => {
   try { window.dispatchEvent(new CustomEvent(PRINT_JOB_EVENT, { detail })); } catch (e) { /* ไม่มี window (เทส) */ }
