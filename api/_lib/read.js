@@ -146,6 +146,8 @@ export async function handleGet(action, params) {
            SELECT TOP (200) RowId, ${ORDER_COLS} FROM dbo.Orders WHERE 1 = 1${branchFilter(branchId)} ORDER BY RowId DESC
          ) t
          WHERE OrderNumber IN (SELECT OrderNumber FROM (SELECT TOP (200) OrderNumber, [Status] FROM dbo.Orders WHERE 1 = 1${branchFilter(branchId)} ORDER BY RowId DESC) p WHERE LOWER(p.[Status]) = 'pending' AND p.OrderNumber IS NOT NULL)
+           -- บิลที่สลิปผ่านอัตโนมัติ: รอเครื่อง POS พิมพ์ใบเสร็จก่อน (api/_lib/slipVerify.js) · เกินเวลาแล้วปล่อยเอง กันใบครัวไม่ออก
+           AND NOT EXISTS (SELECT 1 FROM dbo.KioskPayments k WHERE k.orderNumber = t.OrderNumber AND k.holdUntil > SYSUTCDATETIME())
          ORDER BY RowId ASC`,
         { branchId }
       );

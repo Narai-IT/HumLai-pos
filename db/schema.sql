@@ -1171,3 +1171,7 @@ GO
 IF COL_LENGTH('dbo.KioskPayments', 'kitchenBy') IS NULL
   ALTER TABLE dbo.KioskPayments ADD kitchenBy NVARCHAR(120) NULL;
 GO
+-- สลิปผ่านอัตโนมัติ: พักใบครัวไว้ก่อน (ไม่เกิน 30 วิ) ให้เครื่อง POS พิมพ์ใบเสร็จที่แคชเชียร์ก่อน แล้วค่อยปล่อยให้ Print Server พิมพ์ใบครัว
+IF COL_LENGTH('dbo.KioskPayments', 'holdUntil') IS NULL
+  ALTER TABLE dbo.KioskPayments ADD holdUntil DATETIME2 NULL;
+GO
