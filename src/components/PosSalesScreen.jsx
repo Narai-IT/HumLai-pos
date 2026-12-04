@@ -955,24 +955,39 @@ const PosSalesScreen = ({
 
             {cart.length === 0 && sentItems.length === 0 && paidItems.length === 0 ? (
               <div className="pos2-cart-empty">{t('ยังไม่มีรายการ — แตะเมนูเพื่อเพิ่ม', 'No items yet — tap a menu item')}</div>
-            ) : cart.map(item => (
-              <div key={item.cartId} className="pos2-line-item">
+            ) : cart.map(item => {
+              // ชุดจากป๊อปอัพเดียวกัน (จานหลัก + รายการพ่วง/ของแถม) — ถังขยะรายการไหนก็ลบทั้งชุด
+              const setSize = item.groupId ? cart.filter(x => x.groupId === item.groupId).length : 0;
+              const inSet = setSize > 1;
+              const setChild = inSet && !item.isSetMain;
+              return (
+              <div key={item.cartId} className="pos2-line-item"
+                style={inSet ? { borderLeft: '4px solid #f59e0b', ...(setChild ? { marginLeft: 14, marginTop: -4, background: '#fffbeb' } : {}) } : undefined}>
                 <div className="pos2-line-top">
                   <div className="pos2-line-name">
+                    {setChild && <span style={{ color: '#d97706', fontWeight: 900 }}>↳ </span>}
                     {lang === 'th' ? item.food.name : (item.food.nameEn || item.food.name)}
                     {item.food.priceName && <span className="pos2-tag">{item.food.priceName}</span>}
+                    {inSet && item.isSetMain && <span className="pos2-tag" style={{ background: '#fef3c7', color: '#b45309' }}>{t(`ชุด ${setSize} รายการ`, `set of ${setSize}`)}</span>}
                   </div>
-                  <button className="pos2-icon-btn" onClick={() => onRemoveFromCart(item.cartId)} title={t('ลบ', 'Remove')}>
+                  <button className="pos2-icon-btn" onClick={() => onRemoveFromCart(item.cartId)}
+                    title={inSet ? t(`ลบทั้งชุด (${setSize} รายการ)`, `Remove the whole set (${setSize})`) : t('ลบ', 'Remove')}>
                     <Trash2 size={15} />
                   </button>
                 </div>
                 {optionText(item) && <div className="pos2-line-opt">{optionText(item)}</div>}
                 <div className="pos2-line-bottom">
+                  {setChild ? (
+                    <span style={{ fontSize: '0.75rem', color: '#b45309', fontWeight: 800 }}>
+                      {item.quantity || 1}× · {t('จำนวนตามชุด', 'follows the set')}
+                    </span>
+                  ) : (
                   <div className="pos2-qty">
                     <button onClick={() => onUpdateQuantity(item.cartId, -1)} disabled={(item.quantity || 1) <= 1}><Minus size={14} /></button>
                     <span>{item.quantity || 1}</span>
                     <button onClick={() => onUpdateQuantity(item.cartId, 1)}><Plus size={14} /></button>
                   </div>
+                  )}
                   <div className="pos2-line-price">฿{(unitPrice(item) * (item.quantity || 1)).toLocaleString()}</div>
                 </div>
                 <input
@@ -982,7 +997,8 @@ const PosSalesScreen = ({
                   placeholder={t('📝 หมายเหตุ เช่น ไม่ใส่ผัก', '📝 Note e.g. no veggies')}
                 />
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="pos2-cart-foot">
