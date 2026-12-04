@@ -11,6 +11,7 @@ import { nextIds } from './ids.js';
 import { login, authorize, clearEnforceCache } from './auth.js';
 import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment } from './kioskPayment.js';
 import { memberOnlyProblem } from './memberOnly.js';
+import { hrCall, getHrLink, saveHrLink, hrLinkStatus } from './hrBridge.js';
 import { kioskVerifySlip, getSlipImage, getSlipChecks, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen, releaseSlipKitchen } from './slipVerify.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
@@ -53,6 +54,11 @@ const POST_ACTIONS = {
   kioskVerifySlip,
   claimSlipKitchen,
   releaseSlipKitchen,
+  // พนักงาน/ตารางงาน/สแกนหน้า → ฐาน HR ของออฟฟิศ (api/_lib/hrBridge.js)
+  hrCall,
+  hrLinkStatus,
+  getHrLink,
+  saveHrLink,
   getEasySlipConfig:       async () => getEasySlipConfig(),
   saveEasySlipConfig,
   testEasySlip:            async () => testEasySlip(),

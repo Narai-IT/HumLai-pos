@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { PageHead, Notice, NumInput } from './shared';
 import { OrderStockCount } from './OrderStock';
 import { apiGet, apiPost, useBranch, STATUS, fmt, thaiToday, addDays, thDate } from './util';
+import { hrCall } from './hr';
 
 const daysBetween = (from, to) => Math.max(0, Math.round((new Date(to + 'T00:00:00Z') - new Date(from + 'T00:00:00Z')) / 86400e3));
 
@@ -34,11 +35,13 @@ function PosStockCount({ branchId, branches, canPickBranch, userName = '' }) {
     setLoading(false);
   }, [branch]);
   useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
-  // รายชื่อพนักงานไว้เลือกคนนับ (ผู้จัดการขึ้นไปเท่านั้นที่อ่านได้ — แคชเชียร์พิมพ์ชื่อเองได้)
+  // รายชื่อพนักงานไว้เลือกคนนับ — จากทะเบียน HR ออฟฟิศ (สาขาที่ยังไม่ผูก HR ใช้รายชื่อเดิมในเครื่อง · พิมพ์ชื่อเองได้เสมอ)
   useEffect(() => {
-    apiGet('getEmployees', { branch, status: 'active' })
-      .then(r => setStaffList(r.employees.map(e => e.nickName ? `${e.nickName} (${e.fullName})` : e.fullName)))
-      .catch(() => setStaffList([]));
+    hrCall('getScheduleEmployees', { branchId: branch })
+      .then(r => setStaffList((r.data || []).map(e => e.name || e.fullName).filter(Boolean)))
+      .catch(() => apiGet('getEmployees', { branch, status: 'active' })
+        .then(r => setStaffList(r.employees.map(e => e.nickName ? `${e.nickName} (${e.fullName})` : e.fullName)))
+        .catch(() => setStaffList([])));
   }, [branch]);
 
   const items = useMemo(() => data ? data.items : [], [data]);

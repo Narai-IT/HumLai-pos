@@ -149,11 +149,13 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
   'getWasteOptions',
   // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
-  'getSlipImage', 'getSlipChecks', 'claimSlipKitchen', 'releaseSlipKitchen']);
+  'getSlipImage', 'getSlipChecks', 'claimSlipKitchen', 'releaseSlipKitchen',
+  // พนักงาน/ตารางงาน/สแกนหน้าในฐาน HR ออฟฟิศ — ต้องรู้ว่าใครทำ (สิทธิ์รายคำสั่งตรวจใน hrBridge.js)
+  'hrCall', 'hrLinkStatus']);
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
-  'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
+  'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip', 'getHrLink', 'saveHrLink', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
   'upsertMenu', 'deleteMenu', 'saveMenu', 'saveMenuOrder', 'upsertCategory', 'deleteCategory', 'saveCategories',
   'upsertPromotion', 'deletePromotion', 'savePromotions', 'saveDiscounts', 'uploadImage', 'uploadMenuImageHost',
   'saveBOM', 'upsertIngredient', 'deleteIngredient'
@@ -177,7 +179,9 @@ const ALWAYS_HQ = new Set(['clearSalesData', 'resetAllSheetData', 'getUsers', 's
   // กุญแจ POS ของระบบสมาชิก — ใครได้ไปส่งบิลให้แต้มในนามสาขาได้
   'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey',
   // คีย์ EasySlip — ใครได้ไปใช้โควตาตรวจสลิปของร้านได้
-  'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip']);
+  'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip',
+  // การเชื่อมฐาน HR ออฟฟิศ (กุญแจ + ผูกรหัสสาขา)
+  'getHrLink', 'saveHrLink']);
 // ติดตั้งใหม่ที่ยังไม่มีพนักงานคนไหนตั้งรหัส (หน้าล็อกอินมีปุ่มเข้าตั้งค่าครั้งแรก ไม่มี token) — ต้องเปิดหน้าพนักงานแล้วสร้างคนแรกได้
 const SETUP_OK = new Set(['getUsers', 'saveUsers']);
 async function noPinYet() {

@@ -119,7 +119,7 @@ export const DEFAULT_SHIFTS = [
 ];
 export const LEAVE_TYPES = ['ลาป่วย', 'ลากิจ', 'ลาพักร้อน', 'ขาดงาน'];
 
-async function readShifts() {
+export async function readShifts() {
   try {
     const res = await query(`SELECT [value] FROM dbo.Settings WHERE [key] = 'shift_presets'`);
     const list = res.recordset.length ? JSON.parse(res.recordset[0].value || '[]') : null;

@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, UtensilsCrossed, Tag, LogOut, Store, Layers, FileSpreadsheet, Globe, Users, Settings,
   FlaskConical, BarChart2, Building2, Images, Receipt, Crown, Printer, LayoutGrid, ListChecks, Menu, X, History,
-  UserPlus, CalendarDays, ClipboardList, CalendarCheck, Trash2, PackageCheck, KeyRound, ChefHat, FileChartColumn } from 'lucide-react';
+  UserPlus, CalendarDays, ScanFace, ClipboardList, CalendarCheck, Trash2, PackageCheck, KeyRound, ChefHat, FileChartColumn } from 'lucide-react';
 import './Admin.css';
 
 // เมนูหลังบ้านจัดเป็นหมวด — admin = เห็นเฉพาะแอดมิน (แคชเชียร์ไม่เห็น) · สิทธิ์ตรงกับ Route ใน App.jsx
@@ -25,9 +25,10 @@ const NAV_GROUPS = [
     { to: '/admin/banner', icon: Images, th: 'แบนเนอร์', en: 'Banner', admin: true }
   ] },
   { th: 'พนักงาน', en: 'Staff', items: [
-    { to: '/admin/employees', end: true, icon: Users, th: 'รายชื่อพนักงาน', en: 'Employees', admin: true },
+    { to: '/admin/employees', end: true, icon: Users, th: 'รายชื่อพนักงาน', en: 'Employees' },
     { to: '/admin/employees/new', icon: UserPlus, th: 'เพิ่มพนักงาน', en: 'Add employee', admin: true },
-    { to: '/admin/schedule', icon: CalendarDays, th: 'ลงตารางสัปดาห์', en: 'Weekly schedule' }
+    { to: '/admin/schedule', icon: CalendarDays, th: 'ลงตารางสัปดาห์', en: 'Weekly schedule' },
+    { to: '/admin/attendance', icon: ScanFace, th: 'สแกนหน้า', en: 'Face scan' }
   ] },
   { th: 'สต๊อก', en: 'Inventory', items: [
     { to: '/admin/stock-count', icon: ClipboardList, th: 'นับสต๊อกและขอเบิก', en: 'Stock count & requisition' },
