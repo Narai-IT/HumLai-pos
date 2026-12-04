@@ -88,6 +88,24 @@ export const hasOwnPopupSteps = (item) => {
   return POPUP_NUMS.some(n => cfg[`hasPopup${n}`] === true);
 };
 
+// ── เมนู Set (เช่น Set A / Set B) — หน้าพนักงานยังเด้งป๊อปอัพให้เลือก (เมนูอื่นลงตะกร้าทันที) ──
+// นับเป็นเมนู Set เมื่อ: ชื่อเมนู/ชื่อราคา/หมวดของป๊อปอัพ/ตัวเลือกในป๊อปอัพ มีคำว่า "Set" หรือ "เซต/เซ็ต"
+const SET_RE = /(^|[^a-z])set|เซ็?ต/i;
+const isSetNamed = (x) => !!x && SET_RE.test(`${x.name || ''} ${x.nameEn || ''}`);
+export const isSetMenu = (food, categories = [], menu = []) => {
+  if (!food) return false;
+  if (isSetNamed(food)) return true;
+  if (getPriceOptions(food).some(o => SET_RE.test(o.name || ''))) return true;
+  const cfg = resolvePopupSource(food, categories);
+  return POPUP_NUMS.some(n => {
+    if (cfg[`hasPopup${n}`] !== true) return false;
+    const slug = cfg[`popup${n}Category`];
+    if (isSetNamed(categories.find(c => c.slug === slug))) return true;
+    const ids = (cfg[`popup${n}Items`] || []).map(String);
+    return menu.some(m => m && m.category === slug && (!ids.length || ids.includes(String(m.id))) && isSetNamed(m));
+  });
+};
+
 // หมวดที่ปิดคำถาม "ทานที่ร้าน / ห่อกลับบ้าน" ไว้ (hasDining === false) เช่นหมวดเครื่องดื่ม
 // ป้ายกำกับการรับประทานของรายการนั้นใช้ "ชื่อหมวด" แทน
 //
