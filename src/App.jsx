@@ -38,6 +38,7 @@ const ManageBOM = lazy(() => import('./components/admin/ManageBOM'));
 const Reports = lazy(() => import('./components/admin/Reports'));
 const Employees = lazy(() => import('./components/admin/backoffice/Employees'));
 const WorkSchedule = lazy(() => import('./components/admin/backoffice/WorkSchedule'));
+const Attendance = lazy(() => import('./components/admin/backoffice/Attendance'));
 const StockCount = lazy(() => import('./components/admin/backoffice/StockCount'));
 const MonthClose = lazy(() => import('./components/admin/backoffice/MonthClose'));
 const StockWaste = lazy(() => import('./components/admin/backoffice/StockWaste'));
@@ -2069,9 +2070,10 @@ function App() {
           {/* สต็อกวัตถุดิบ (คลัง POS) เลิกใช้ — นับสต๊อกและขอเบิกแทน */}
           <Route path="stock" element={<Navigate to="/admin/stock-count" replace />} />
           {/* หลังบ้าน > พนักงาน / สต๊อก (components/admin/backoffice) */}
-          <Route path="employees" element={isAdmin ? <Employees branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />
-          <Route path="employees/new" element={isAdmin ? <Employees key="new" startNew branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} /> : <Navigate to="/admin" replace />} />
+          <Route path="employees" element={<Employees branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} />} />
+          <Route path="employees/new" element={isAdmin ? <Employees key="new" startNew branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit /> : <Navigate to="/admin" replace />} />
           <Route path="schedule" element={<WorkSchedule branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} userName={currentUser?.username || ''} />} />
+          <Route path="attendance" element={<Attendance branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} />} />
           <Route path="stock-count" element={<StockCount branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEditPar={isAdmin} userName={currentUser?.username || ''} />} />
           <Route path="month-close" element={isAdmin ? <MonthClose branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
           <Route path="stock-waste" element={<StockWaste branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
