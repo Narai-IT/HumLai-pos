@@ -311,13 +311,63 @@ const PosSalesScreen = ({
     heldCoupons.current.filter(id => !now.includes(id)).forEach(id => crmCall('crmReleaseCoupon', { couponId: id, ref: couponRef.current, branchId }));
     heldCoupons.current = now;
   }, [selectedDiscount, branchId]);
-  // เปลี่ยนโต๊ะ = คนละบิล ส่วนลด สมาชิก และคูปองที่จองไว้ของโต๊ะเก่าต้องไม่ติดมา
+  // ── จำสมาชิก/ส่วนลด/คูปองไว้กับโต๊ะ ── สลับไปโต๊ะอื่นแล้วกลับมา (หรือรีเฟรชหน้า) สมาชิกยังอยู่ที่โต๊ะเดิม
+  // จำในเครื่องนี้ (localStorage) ต่อสาขา · เก็บรอบการสั่ง (SessionId) ไว้ด้วย: โต๊ะจ่ายแล้วลูกค้ากลุ่มใหม่ = คนละรอบ ไม่ดึงสมาชิกเก่ามา
+  const TABLE_MEMO_KEY = `pos_table_member_${branchId || ''}`;
+  const TABLE_MEMO_TTL = 12 * 60 * 60 * 1000;
+  const readTableMemo = () => { try { return JSON.parse(localStorage.getItem(TABLE_MEMO_KEY) || '{}') || {}; } catch { return {}; } };
+  const writeTableMemo = (memo) => {
+    try {
+      const now = Date.now();
+      Object.keys(memo).forEach(k => { if (!(now - Number(memo[k] && memo[k].at) < TABLE_MEMO_TTL)) delete memo[k]; });
+      localStorage.setItem(TABLE_MEMO_KEY, JSON.stringify(memo));
+    } catch { /* ไม่มีที่เก็บ */ }
+  };
+  // ค่าของโต๊ะที่กำลังเปิดอยู่ — อัปเดตหลังวาดเสร็จ ตอนสลับโต๊ะจึงยังเป็นของโต๊ะเก่า
+  const tableLive = useRef({});
   useEffect(() => {
-    heldCoupons.current.forEach(id => crmCall('crmReleaseCoupon', { couponId: id, ref: couponRef.current, branchId }));
-    heldCoupons.current = [];
-    couponRef.current = newCouponRef('pos');
-    setSelectedDiscount(null); setMember(null); setMemberErr(''); setWalletMsg('');
-  }, [tableNumber, branchId]);
+    tableLive.current = { member, discount: selectedDiscount, couponRef: couponRef.current,
+      sessions: [...new Set(sentItems.map(o => String(o.SessionId ?? '')).filter(Boolean))] };
+  });
+  // เปลี่ยนโต๊ะ = คนละบิล — เก็บของโต๊ะเก่าไว้ (คูปองที่จองยังค้างกับโต๊ะนั้น) แล้วดึงของโต๊ะใหม่ (ถ้ามี)
+  useEffect(() => {
+    const memo = readTableMemo();
+    const saved = tableNumber ? memo[String(tableNumber)] : null;
+    const nowSessions = new Set(sentItems.map(o => String(o.SessionId ?? '')).filter(Boolean));
+    const sameRound = saved && (now => now - Number(saved.at) < TABLE_MEMO_TTL)(Date.now())
+      && (!(saved.sessions || []).length || saved.sessions.some(id => nowSessions.has(id)));
+    if (sameRound) {
+      couponRef.current = saved.couponRef || newCouponRef('pos');
+      heldCoupons.current = saved.discount && saved.discount.crmCoupons ? saved.discount.crmCoupons.map(c => c.id) : [];
+      setSelectedDiscount(saved.discount || null); setMember(saved.member || null);
+    } else {
+      heldCoupons.current = [];
+      couponRef.current = newCouponRef('pos');
+      setSelectedDiscount(null); setMember(null);
+    }
+    setMemberErr(''); setWalletMsg('');
+    const leaving = String(tableNumber || '');
+    return () => {
+      if (!leaving) return;
+      const cur = tableLive.current;
+      const m = readTableMemo();
+      if (cur.member || cur.discount) m[leaving] = { member: cur.member || null, discount: cur.discount || null, couponRef: cur.couponRef, sessions: cur.sessions || [], at: Date.now() };
+      else delete m[leaving];
+      writeTableMemo(m);
+    };
+  }, [tableNumber, branchId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // รายการของโต๊ะโหลดตามมาทีหลัง (เพิ่งเปิดหน้า) → ลองดึงสมาชิกที่จำไว้อีกรอบเมื่อรอบการสั่งตรงกัน
+  const sentSessionsKey = [...new Set(sentItems.map(o => String(o.SessionId ?? '')).filter(Boolean))].sort().join('|');
+  useEffect(() => {
+    if (!tableNumber || member || selectedDiscount || !sentSessionsKey) return;
+    const saved = readTableMemo()[String(tableNumber)];
+    if (!saved || !(Date.now() - Number(saved.at) < TABLE_MEMO_TTL)) return;
+    const now = new Set(sentSessionsKey.split('|'));
+    if (!(saved.sessions || []).some(id => now.has(id))) return;
+    couponRef.current = saved.couponRef || couponRef.current;
+    heldCoupons.current = saved.discount && saved.discount.crmCoupons ? saved.discount.crmCoupons.map(c => c.id) : [];
+    setSelectedDiscount(saved.discount || null); setMember(saved.member || null);
+  }, [sentSessionsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // ── Voucher (ใช้แทนเงิน ไม่ใช่ส่วนลด): ใช้กับบิลของโต๊ะนี้ก่อนพิมพ์ใบแจ้งยอด → QR เฉพาะยอดที่ลูกค้าต้องจ่ายเพิ่ม ──
   // ระบบสมาชิกตรวจและจองไว้ (voucherRef) · ส่งต่อให้หน้าชำระเงินชุดเดียวกัน ไม่ต้องยิงซ้ำ · ทุกคนที่ชำระเงินได้ใช้ได้
   const voucherRef = useRef(newCouponRef('vc'));
@@ -406,6 +456,8 @@ const PosSalesScreen = ({
       'This bill has members-only items. Remove the member anyway?'))) return;
     unsent.forEach(i => onRemoveFromCart(i.cartId));
     setMember(null); setMemberErr(''); setWalletMsg(''); setSelectedDiscount(null);
+    // เอาสมาชิกออกเอง = ลืมที่จำไว้กับโต๊ะนี้ด้วย
+    if (tableNumber) { const m = readTableMemo(); delete m[String(tableNumber)]; writeTableMemo(m); }
   };
   // สั่งอาหารได้ต่อเมื่อเปิดกะและเลือกโต๊ะแล้ว — กันคีย์ของลอยแล้วหายตอนเลือกโต๊ะทีหลัง
   const guardedOrderClick = (food) => {
