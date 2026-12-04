@@ -49,7 +49,7 @@ const LiquorStorage = lazy(() => import('./components/LiquorStorage'));
 const WasteRecord = lazy(() => import('./components/WasteRecord'));
 const StaffStockCount = lazy(() => import('./components/StaffStockCount'));
 const CustomerKiosk = lazy(() => import('./components/CustomerKiosk'));
-import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig } from './utils/popupConfig';
+import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig, isSetMenu } from './utils/popupConfig';
 import { priceForSaleType, readTablesConfig } from './utils/salePricing';
 import { categoryVisibleFor } from './utils/categoryVisibility';
 import './index.css';
@@ -801,28 +801,29 @@ function App() {
     return priceForSaleType(opts, customerType) || opts[0];
   };
 
-  // ถามเรื่อง "ทานที่ร้าน / ห่อกลับบ้าน" เฉพาะตอนขายแบบทานที่ร้าน
-  // (ถ้าหัวตะกร้าเลือก Takehome/Deli ไว้แล้ว ถือว่ารู้ชุดราคาแน่นอน ไม่ต้องถามซ้ำ)
-  const askDining = customerType === '';
-
   // รายการหมายเหตุที่ร้านตั้งไว้ ใช้ในป๊อปอัพหน้าขาย
   const posNoteConfig = React.useMemo(() => resolveNoteConfig(posSettings), [posSettings]);
 
   // หน้าพนักงาน: กดเมนู = ลงตะกร้าทันที ไม่เด้งป๊อปอัพเลือกตัวเลือก (ป๊อปอัพมีเฉพาะหน้าลูกค้าสั่งเอง/QR)
   // ทานที่ร้าน/ห่อกลับใช้ตามปุ่มประเภทที่หัวโต๊ะ · ตัวเลือกอื่น (เช่น ชนิดไก่) พิมพ์ในช่องหมายเหตุของรายการ
   // เมนูชุดยังพ่วงเมนูในชุดมาให้เหมือนเดิม (ไม่มีตัวเลือก)
-  const handleOrderClick = (food) => {
+  // ยกเว้นเมนู Set (Set A / Set B ฯลฯ) ยังเด้งป๊อปอัพให้เลือกตัวเลือกของชุด (ไม่ถามทานที่ร้าน — ใช้ตามปุ่มหัวโต๊ะ)
+  const staffDining = (food) => {
     const cats = allCategories.length > 0 ? allCategories : categories;
     const cfg = resolvePopupSource(food, cats);
-    handleConfirmOrder(food, {
-      allPopups: [],
-      dining: customerType === 'Takehome'
-        ? { id: 'takeaway', name: 'ห่อกลับบ้าน', nameEn: 'Takeaway' }
-        : (cfg.hasDining === false
-          ? categoryDining(food, cats)
-          : { id: 'dine_in', name: 'ทานที่ร้าน', nameEn: 'Dine-in' })
-    });
+    return customerType === 'Takehome'
+      ? { id: 'takeaway', name: 'ห่อกลับบ้าน', nameEn: 'Takeaway' }
+      : (cfg.hasDining === false
+        ? categoryDining(food, cats)
+        : { id: 'dine_in', name: 'ทานที่ร้าน', nameEn: 'Dine-in' });
   };
+  const handleOrderClick = (food) => {
+    const cats = allCategories.length > 0 ? allCategories : categories;
+    if (isSetMenu(food, cats, allMenu.length > 0 ? allMenu : liveMenu)) { setSelectedFood(food); return; }
+    handleConfirmOrder(food, { allPopups: [], dining: staffDining(food) });
+  };
+  // ป๊อปอัพเมนู Set ของหน้าพนักงาน → การรับประทานใช้ตามปุ่มประเภทที่หัวโต๊ะ
+  const handleStaffWizardConfirm = (food, details, ...rest) => handleConfirmOrder(food, { ...details, dining: staffDining(food) }, ...rest);
 
   // เพิ่ม 1 รายการลงตะกร้า — ถ้ามีรายการเหมือนกันเป๊ะอยู่แล้ว (เมนู/ราคา/ตัวเลือก/ชื่อลูกค้า/การรับประทาน)
   // ให้บวกจำนวนแทนการเพิ่มบรรทัดใหม่
@@ -2079,12 +2080,12 @@ function App() {
           liveMenu={allMenu.length > 0 ? allMenu : liveMenu}
           categories={allCategories.length > 0 ? allCategories : categories}
           basePrice={Number(resolvePrice(selectedFood)?.price) || 0}
-          askDining={askDining}
+          askDining={false}
           hasPriceForCustomerType={hasPriceForCustomerType}
           noteOptions={posNoteConfig.options}
           allowCustomNote={posNoteConfig.allowCustom}
           onClose={() => setSelectedFood(null)}
-          onConfirm={handleConfirmOrder}
+          onConfirm={handleStaffWizardConfirm}
         />
       )}
 
