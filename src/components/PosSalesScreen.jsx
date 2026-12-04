@@ -463,13 +463,36 @@ const PosSalesScreen = ({
     return { isFlattened: true, name: qty > 1 ? `${name} (x${qty})` : name, amount: unitPrice(i) * qty, subItems: subs };
   });
 
+  // ── ใบแจ้งยอดพิมพ์ได้ครั้งเดียวต่อยอด ──
+  // จำ "หน้าตาบิล" ตอนพิมพ์ล่าสุดของโต๊ะนี้ (รายการ/จำนวน/ราคา/ส่วนลด/Voucher/ยอด) — บิลยังเหมือนเดิม = พิมพ์ซ้ำไม่ได้
+  // มีรายการเพิ่ม/ยกเลิก/เปลี่ยนส่วนลด → ยอดเปลี่ยน พิมพ์ใบใหม่ได้ · ใบหาย ผู้จัดการพิมพ์ซ้ำได้
+  const prebillSig = JSON.stringify([
+    String(tableNumber || ''),
+    sentItems.map(o => [o.SessionId, o.ItemName, Number(o.Quantity) || 1, Number(o.ItemPrice) || 0, o.Options || '']),
+    cartBillLines().map(l => [l.name, l.amount, l.subItems]),
+    discountAmount, vouchers.map(v => v.id || v.code), amountDue
+  ]);
+  const prebillKey = `prebill_sig_${branchId || branch || ''}_${tableNumber || ''}`;
+  const readPrebill = () => { try { return localStorage.getItem(prebillKey) || ''; } catch { return ''; } };
+  const [prebillTick, setPrebillTick] = useState(0);   // พิมพ์แล้ว → อ่านค่าใหม่
+  const [prebillBusy, setPrebillBusy] = useState(false);
+  const prebillPrinted = React.useMemo(() => !!tableNumber && readPrebill() === prebillSig, [prebillKey, prebillSig, prebillTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prebillLocked = prebillPrinted && !isAdmin;
+
   // ใบแจ้งยอดให้ลูกค้าตรวจก่อนจ่าย — รวมของที่ส่งครัวแล้ว + ของในตะกร้าที่ยังไม่ส่ง
   // (พิมพ์ใบแจ้งยอด/ให้ลูกค้าสแกนจ่ายก่อน แล้วค่อยกดส่งรายการอาหารเข้าครัวได้) · ยอดรวม/ส่วนลด/VAT คิดรวมตะกร้าอยู่แล้ว
-  const handlePrintPreBill = () => {
+  const handlePrintPreBill = async () => {
     if (sentItems.length === 0 && cart.length === 0) {
       alert(t('ยังไม่มีรายการในบิล', 'Nothing on the bill yet.'));
       return;
     }
+    if (prebillBusy) return;
+    if (prebillLocked) {
+      alert(t('พิมพ์ใบแจ้งยอดของยอดนี้ไปแล้ว (พิมพ์ได้ครั้งเดียว)\nมีรายการเพิ่ม/ยกเลิก/ส่วนลด ยอดเปลี่ยนแล้วจึงพิมพ์ใหม่ได้\nใบหาย ให้ผู้จัดการพิมพ์ซ้ำ', 'This check bill was already printed. Print again after the bill changes, or ask a manager.'));
+      return;
+    }
+    if (prebillPrinted && !window.confirm(t('ยอดนี้พิมพ์ใบแจ้งยอดไปแล้ว — พิมพ์ซ้ำ? (ผู้จัดการ)', 'Already printed — print again? (manager)'))) return;
+    const sig = prebillSig, key = prebillKey;
     const m2 = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     // ยอดอาหาร แสดงเมื่อมีส่วนลด/ค่าบริการ/VAT (ไม่งั้นซ้ำกับยอดรวม)
     const summary = (discountAmount > 0 || serviceCharge > 0 || vat > 0) ? [{ label: 'ยอดอาหาร', value: m2(subtotal) }] : [];
@@ -484,7 +507,7 @@ const PosSalesScreen = ({
     }
 
     const guests = (() => { try { return localStorage.getItem('customer_count_' + tableNumber) || ''; } catch { return ''; } })();
-    onPrintPreBill({
+    const order = {
       orderNumber: `โต๊ะ ${tableNumber}`,
       customerDetails: { name: `โต๊ะ ${tableNumber}${guests ? ` (${guests} ท่าน)` : ''}` },
       items: [...sentItems.map(o => {
@@ -500,7 +523,13 @@ const PosSalesScreen = ({
       summary,
       total: amountDue.toLocaleString(),
       totalAmount: amountDue   // ยอดตัวเลขสำหรับ QR สแกนจ่ายท้ายบิล (หัก Voucher แล้ว)
-    });
+    };
+    setPrebillBusy(true);
+    try {
+      const res = await onPrintPreBill(order);
+      // พิมพ์ไม่ออก = ไม่ล็อก กดพิมพ์ใหม่ได้
+      if (res && res.printed) { try { localStorage.setItem(key, sig); } catch { /* ไม่มีที่เก็บ */ } setPrebillTick(n => n + 1); }
+    } finally { setPrebillBusy(false); }
   };
 
   // ชำระเงินได้เฉพาะของที่ส่งครัวแล้ว — ของในตะกร้าที่ยังไม่ส่งจะไม่อยู่ในบิล
@@ -1055,9 +1084,13 @@ const PosSalesScreen = ({
               ) : (
                 <>
                   {/* ลำดับการใช้: พิมพ์ใบแจ้งยอด (ลูกค้าตรวจ/สแกนจ่าย) → ส่งรายการอาหารเข้าครัว → ชำระเงิน */}
-                  <button className="pos2-prebill" onClick={handlePrintPreBill} disabled={(sentItems.length === 0 && cart.length === 0) || !tableNumber}
-                    title={t('พิมพ์ใบแจ้งยอดให้ลูกค้าตรวจ/สแกนจ่าย — รวมรายการที่ยังไม่ส่งครัว', 'Print a check bill (includes unsent items)')}>
-                    🧾 {t('พิมพ์ใบแจ้งยอด', 'Check bill')}{vouchers.length ? ` (QR ฿${amountDue.toLocaleString()})` : ''}
+                  <button className="pos2-prebill" onClick={handlePrintPreBill} disabled={(sentItems.length === 0 && cart.length === 0) || !tableNumber || prebillLocked || prebillBusy}
+                    title={prebillLocked
+                      ? t('พิมพ์ใบแจ้งยอดของยอดนี้แล้ว — มีรายการเพิ่ม/ยกเลิก/ส่วนลด จึงพิมพ์ใหม่ได้ · ใบหายให้ผู้จัดการพิมพ์ซ้ำ', 'Already printed for this total')
+                      : t('พิมพ์ใบแจ้งยอดให้ลูกค้าตรวจ/สแกนจ่าย — รวมรายการที่ยังไม่ส่งครัว', 'Print a check bill (includes unsent items)')}>
+                    {prebillPrinted
+                      ? <>🔒 {t('พิมพ์ใบแจ้งยอดแล้ว', 'Check bill printed')}{isAdmin ? t(' · พิมพ์ซ้ำ', ' · reprint') : ''}</>
+                      : <>🧾 {prebillBusy ? t('กำลังพิมพ์…', 'Printing…') : t('พิมพ์ใบแจ้งยอด', 'Check bill')}{vouchers.length ? ` (QR ฿${amountDue.toLocaleString()})` : ''}</>}
                   </button>
                   <button className="pos2-send" onClick={onSendOrder} disabled={cart.length === 0 || !tableNumber}>
                     ✅ {t('ส่งรายการอาหาร', 'Send order')}
