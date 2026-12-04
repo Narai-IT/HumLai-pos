@@ -12,6 +12,7 @@ export const KINDS = {
   cancel_item: 'ยกเลิกรายการ',
   prebill: 'พิมพ์ใบแจ้งยอด',
   pay: 'ชำระเงิน',
+  member_skip: 'ปิดบิลไม่ใช้สมาชิก',
   edit_bill: 'แก้ไขบิล',
   void_bill: 'ยกเลิกบิล',
   queue_issue: 'ออกบัตรคิว',
@@ -21,7 +22,7 @@ export const KINDS = {
   queue_cancel: 'ยกเลิกคิว'
 };
 // เหตุการณ์ที่เกิดที่หน้าเว็บ (เซิร์ฟเวอร์ไม่เห็นเอง) ให้หน้าเว็บส่งมาบันทึก
-export const CLIENT_KINDS = new Set(['kitchen_print', 'kitchen_print_fail', 'prebill']);
+export const CLIENT_KINDS = new Set(['kitchen_print', 'kitchen_print_fail', 'prebill', 'member_skip']);
 
 const DDL = `
 IF OBJECT_ID('dbo.ActivityLog', 'U') IS NULL

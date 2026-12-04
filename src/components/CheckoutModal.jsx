@@ -166,6 +166,13 @@ const CheckoutModal = ({
     const names = new Set((menu || []).filter(m => m && m.memberOnly === true).map(m => m.name));
     return [...new Set((tableOrderItems || []).map(i => i && i.ItemName).filter(n => names.has(n)))];
   }, [menu, tableOrderItems]);
+  // สมาชิกหลุด/ลูกค้าไม่มีบัตรแล้ว แต่เมนูสมาชิกส่งครัวไปแล้ว → พนักงานกดยืนยัน "ปิดบิลโดยไม่ใช้สมาชิก" ได้ (บันทึกไว้ในบันทึกการทำงาน)
+  const [skipMember, setSkipMember] = useState(false);
+  const memberBlock = memberOnlyInBill.length > 0 && !member && !skipMember;
+  const confirmSkipMember = () => {
+    if (!window.confirm(`ปิดบิลโดยไม่ใช้สมาชิก?\n\nบิลนี้มีเมนูเฉพาะสมาชิก: ${memberOnlyInBill.join(', ')}\nไม่มีบัตรสมาชิก = ไม่สะสมแต้ม/ไม่ใช้คูปอง และไม่นับโควตาเมนูสมาชิก\nระบบจะบันทึกชื่อพนักงานที่กดไว้ในบันทึกการทำงาน`)) return;
+    setSkipMember(true);
+  };
   // โควตาเมนูสมาชิกวันนี้ (หลังบ้าน > เมนูสมาชิก) — บิลนี้สั่งเกินที่เหลือ = ชำระเงินไม่ได้
   const [mQuota, setMQuota] = useState(null);
   const mqMemberId = member ? member.id : '';
@@ -445,7 +452,7 @@ const CheckoutModal = ({
     const usedVouchers = pc.details && pc.details.voucher > 0 ? { list: voucherAlloc(), ref: voucherRef.current } : null;
     // สแกน Voucher ไว้แต่สุดท้ายจ่ายวิธีอื่น → ปล่อยคืน
     if (!usedVouchers) vouchers.forEach(v => crmCall('crmVoucherRelease', { voucherId: v.id, ref: voucherRef.current, branchId }));
-    onComplete(grand, pc.method, pc.details, { print, receiptOrder: buildReceiptOrder(), buildReceiptHtml, member, discountAmount, discountName: selectedDiscount ? selectedDiscount.name : '', crmCoupon, vouchers: usedVouchers });
+    onComplete(grand, pc.method, pc.details, { print, receiptOrder: buildReceiptOrder(), buildReceiptHtml, member, discountAmount, discountName: selectedDiscount ? selectedDiscount.name : '', crmCoupon, vouchers: usedVouchers, memberSkipped: !member && memberOnlyInBill.length > 0 ? memberOnlyInBill : null });
   };
 
   useEffect(() => {
@@ -612,11 +619,26 @@ const CheckoutModal = ({
                 )}
               </div>
             )}
-            {memberOnlyInBill.length > 0 && !member && (
+            {memberBlock && (
               <div role="alert" style={{ border: '2px solid #f59e0b', background: '#fffbeb', color: '#92400e', borderRadius: '12px', padding: '0.7rem 0.9rem', marginBottom: '0.75rem', fontWeight: 700, fontSize: '0.9rem' }}>
                 👑 {lang === 'th'
                   ? `บิลนี้มีเมนูเฉพาะสมาชิก (${memberOnlyInBill.join(', ')}) · ยิง QR บัตรสมาชิกก่อนชำระเงิน`
                   : `Members-only items in this bill (${memberOnlyInBill.join(', ')}) · scan the member card first`}
+                <div style={{ fontWeight: 500, fontSize: '0.8rem', marginTop: '6px' }}>
+                  {lang === 'th' ? 'สมาชิกหลุด / ลูกค้าไม่มีบัตรแล้ว แต่อาหารส่งครัวไปแล้ว:' : 'Member lost but the food was already sent:'}
+                </div>
+                <button type="button" onClick={confirmSkipMember}
+                  style={{ marginTop: '6px', width: '100%', border: '1.5px solid #b45309', background: '#fff', color: '#92400e', borderRadius: '8px', padding: '8px', fontWeight: 800, fontSize: '0.88rem', cursor: 'pointer' }}>
+                  {lang === 'th' ? 'ปิดบิลโดยไม่ใช้สมาชิก' : 'Close bill without member'}
+                </button>
+              </div>
+            )}
+            {skipMember && !member && memberOnlyInBill.length > 0 && (
+              <div style={{ border: '1px dashed #b45309', background: '#fffbeb', color: '#92400e', borderRadius: '10px', padding: '0.5rem 0.8rem', marginBottom: '0.75rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ flex: 1 }}>👑 {lang === 'th' ? `ปิดบิลโดยไม่ใช้สมาชิก (${memberOnlyInBill.join(', ')}) · บันทึกไว้ในบันทึกการทำงาน` : `Closing without member (${memberOnlyInBill.join(', ')}) · logged`}</span>
+                <button type="button" onClick={() => setSkipMember(false)} style={{ border: 0, background: 'transparent', color: '#b45309', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', fontSize: '0.8rem' }}>
+                  {lang === 'th' ? 'ยกเลิก' : 'Undo'}
+                </button>
               </div>
             )}
             {quotaProblem && (
@@ -627,9 +649,9 @@ const CheckoutModal = ({
             <button
               // มี Voucher จากหน้าขายแล้ว → ไปหน้า Voucher เลย เก็บเฉพาะยอดที่เหลือ
               onClick={() => setPaymentStep(vouchersFromSales ? 'voucher' : 'payment_method')}
-              disabled={(memberOnlyInBill.length > 0 && !member) || !!quotaProblem}
+              disabled={memberBlock || !!quotaProblem}
               className="confirm-btn"
-              style={{ width: '100%', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', fontWeight: '800', ...((memberOnlyInBill.length > 0 && !member) || quotaProblem ? { opacity: 0.45, cursor: 'not-allowed' } : {}) }}
+              style={{ width: '100%', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', fontWeight: '800', ...(memberBlock || quotaProblem ? { opacity: 0.45, cursor: 'not-allowed' } : {}) }}
             >
               {lang === 'th' ? `ดำเนินการชำระเงิน ฿${grand.toLocaleString()}` : `Proceed to Payment ฿${grand.toLocaleString()}`}
               <ChevronRight size={18} style={{ display: 'inline', verticalAlign: 'middle', marginLeft: '6px' }} />

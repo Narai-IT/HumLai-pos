@@ -1438,6 +1438,12 @@ function App() {
       setSaveAlert({ type: 'error', msg: `⚠️ บันทึกบิลโต๊ะ ${tableNumber || '-'} (${paymentMethod}) ขึ้นระบบไม่สำเร็จ! สาเหตุ: ${error.message} — ข้อมูลถูกสำรองไว้ในเครื่องแล้ว ระบบจะลองส่งซ้ำเองทุก ${PENDING_RETRY_MS / 60000} นาที และพิมพ์ใบกำกับภาษีอย่างย่อตามให้เมื่อบันทึกได้` });
     }
 
+    // ปิดบิลที่มีเมนูสมาชิกโดยไม่มีบัตรสมาชิก (สมาชิกหลุด) → บันทึกไว้ให้หัวหน้าตรวจย้อนหลังได้
+    if (Array.isArray(printInfo.memberSkipped) && printInfo.memberSkipped.length) {
+      logActivity({ kind: 'member_skip', branchId: branchKey, tableNo: String(tableNumber || ''), orderNumber: finalNo || newOrderNumber, amount: finalTotal,
+        staff: currentUser?.username || '', detail: `เมนูสมาชิก: ${printInfo.memberSkipped.join(', ')}` });
+    }
+
     // เลขจริงจากเซิร์ฟเวอร์ → แก้เลขชั่วคราวบนจอ
     if (finalNo && finalNo !== newOrderNumber) {
       setOrders(prev => prev.map(o => (o.id === newOrderNumber ? { ...o, id: finalNo, orderNumber: finalNo } : o)));
