@@ -129,6 +129,9 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
   const [expanded, setExpanded] = useState({});  // แถบที่กดขยาย
   const [notice, setNotice] = useState('');
   const hidden = useRef(new Set());              // เพิ่งกดไป — ซ่อนไว้ก่อนระหว่างรอรอบดึงถัดไป
+  // พนักงานกด "ซ่อนไว้ก่อน" ระหว่างรอลูกค้าโอน → ย่อเป็นแถบเล็ก ใช้หน้าขาย/พิมพ์ใบอื่นได้ เสียงเงียบ
+  // มีโต๊ะใหม่เข้ามา หรือสถานะเปลี่ยน (ลูกค้าแจ้งโอน) → เด้งเต็มจอ + ดังอีกครั้ง
+  const [hideSnap, setHideSnap] = useState(null);   // { id: status } ตอนกดซ่อน
 
   const load = useCallback(async () => {
     try {
@@ -159,12 +162,16 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
   // เสียงเตือนดังต่อเนื่องไม่หยุด (เว้นแค่ช่วงหายใจสั้น ๆ) จนกว่าจะยืนยัน/ปฏิเสธครบทุกโต๊ะ
   // แท็บที่กำลังเล่นเสียงอยู่ เบราว์เซอร์ไม่หน่วงตัวจับเวลา จึงดังต่อเนื่องแม้สลับไปหน้าอื่น
   const hasPending = payments.length > 0;
+  // ยังย่ออยู่ได้เฉพาะตอนทุกโต๊ะเป็นโต๊ะเดิมสถานะเดิมตอนกดซ่อน (ยืนยันโต๊ะใหม่ไปแล้ว → กลับไปย่อโต๊ะเดิมต่อ)
+  const minimized = !!hideSnap && hasPending && payments.every(p => hideSnap[p.id] === p.status);
+  const hideForNow = () => setHideSnap(Object.fromEntries(payments.map(p => [p.id, p.status])));
+  const ringing = hasPending && !minimized;
   useEffect(() => {
-    if (!hasPending) return undefined;
+    if (!ringing) return undefined;
     alarm();
     const t = setInterval(alarm, RING_EVERY_MS);
     return () => clearInterval(t);
-  }, [hasPending]);
+  }, [ringing]);
   // เสียงยังถูกเบราว์เซอร์ปิดอยู่ไหม (ไม่มีใครแตะจอเลยตั้งแต่เปิดหน้า) — โชว์ปุ่มให้กดเปิด
   const [muted, setMuted] = useState(false);
   useEffect(() => {
@@ -226,6 +233,27 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     ) : null;
   }
 
+  if (minimized) {
+    const total = payments.reduce((sum, p) => sum + (Number(p.total) || 0), 0);
+    const oldest = payments.reduce((a, p) => (!a || p.requestedAt < a.requestedAt ? p : a), null);
+    return (
+      <div style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 3000, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start', maxWidth: 'min(460px, calc(100vw - 32px))' }}>
+        {notice && <div style={{ background: '#0f172a', color: '#fff', borderRadius: 10, padding: '0.5rem 0.8rem', fontWeight: 700, fontSize: '0.85rem', boxShadow: '0 8px 20px rgba(0,0,0,0.25)' }}>{notice}</div>}
+        <button onClick={() => setHideSnap(null)} className="kiosk-pay-pill"
+          style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#1d4ed8', color: '#fff', border: '3px solid #bfdbfe', borderRadius: 999, padding: '0.6rem 1.1rem', fontWeight: 800, fontSize: '0.95rem', cursor: 'pointer', fontFamily: 'inherit', boxShadow: '0 10px 26px rgba(29,78,216,0.45)', textAlign: 'left' }}>
+          <span style={{ fontSize: '1.3rem' }}>🔔</span>
+          <span>
+            รอลูกค้าโอน {payments.length} โต๊ะ · ฿{money(total)}
+            <span style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: '#dbeafe' }}>
+              {payments.slice(0, 3).map(tableLabel).join(', ')}{payments.length > 3 ? ` +${payments.length - 3}` : ''} · {oldest ? minutesAgo(oldest.requestedAt) : ''} · แตะเพื่อเปิด
+            </span>
+          </span>
+        </button>
+        <style>{'@keyframes kioskPillPulse{0%,100%{box-shadow:0 10px 26px rgba(29,78,216,.45),0 0 0 0 rgba(59,130,246,.55)}50%{box-shadow:0 10px 26px rgba(29,78,216,.45),0 0 0 10px rgba(59,130,246,0)}}.kiosk-pay-pill{animation:kioskPillPulse 1.8s ease-in-out infinite}'}</style>
+      </div>
+    );
+  }
+
   const newestId = payments.reduce((a, p) => (!a || p.requestedAt > a.requestedAt ? p : a), null)?.id;
 
   return (
@@ -233,7 +261,13 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
       <div style={{ width: '100%', maxWidth: 540, display: 'flex', flexDirection: 'column', gap: 12, fontFamily: 'inherit', color: '#0f172a' }}>
         <div style={{ background: '#0f172a', color: '#fff', borderRadius: 14, padding: '0.7rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800 }}>
           <span>🔔 ลูกค้าสั่งผ่าน QR · รอชำระเงิน</span>
-          <span style={{ background: '#f59e0b', borderRadius: 999, padding: '0.1rem 0.7rem', fontSize: '0.85rem' }}>รอยืนยัน {payments.length} โต๊ะ</span>
+          <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span style={{ background: '#f59e0b', borderRadius: 999, padding: '0.1rem 0.7rem', fontSize: '0.85rem' }}>รอยืนยัน {payments.length} โต๊ะ</span>
+            <button onClick={hideForNow} title="ย่อไว้มุมจอ ใช้หน้าขาย/พิมพ์ใบอื่นได้ · มีโต๊ะใหม่จะเด้งขึ้นมาเอง"
+              style={{ background: '#fff', color: '#0f172a', border: 'none', borderRadius: 999, padding: '0.25rem 0.8rem', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+              ➖ ซ่อนไว้ก่อน
+            </button>
+          </span>
         </div>
         {muted && (
           <button onClick={() => { unlockAudio(); setTimeout(alarm, 150); setTimeout(() => setMuted(!soundReady()), 500); }}
@@ -313,7 +347,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
             </div>
           );
         })}
-        <div style={{ color: '#e2e8f0', fontSize: '0.78rem', textAlign: 'center' }}>เช็กยอดเงินเข้าในแอปธนาคารของร้านก่อนกดยืนยัน</div>
+        <div style={{ color: '#e2e8f0', fontSize: '0.78rem', textAlign: 'center' }}>เช็กยอดเงินเข้าในแอปธนาคารของร้านก่อนกดยืนยัน · ยังไม่โอน กด "ซ่อนไว้ก่อน" แล้วใช้หน้าขาย/พิมพ์ใบอื่นได้</div>
       </div>
     </div>
   );
