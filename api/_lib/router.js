@@ -11,7 +11,7 @@ import { nextIds } from './ids.js';
 import { login, authorize, clearEnforceCache } from './auth.js';
 import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment } from './kioskPayment.js';
 import { memberOnlyProblem } from './memberOnly.js';
-import { kioskVerifySlip, getSlipImage, getSlipChecks, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen } from './slipVerify.js';
+import { kioskVerifySlip, getSlipImage, getSlipChecks, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen, releaseSlipKitchen } from './slipVerify.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
 import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
@@ -52,6 +52,7 @@ const POST_ACTIONS = {
   // ตรวจสลิปอัตโนมัติ (EasySlip · slipVerify.js): ลูกค้าแนบสลิป · หน้าขายจองพิมพ์ใบครัว · หลังบ้านตั้งค่าคีย์
   kioskVerifySlip,
   claimSlipKitchen,
+  releaseSlipKitchen,
   getEasySlipConfig:       async () => getEasySlipConfig(),
   saveEasySlipConfig,
   testEasySlip:            async () => testEasySlip(),

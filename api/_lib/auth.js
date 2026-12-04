@@ -149,7 +149,7 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
   'getWasteOptions',
   // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
-  'getSlipImage', 'getSlipChecks', 'claimSlipKitchen']);
+  'getSlipImage', 'getSlipChecks', 'claimSlipKitchen', 'releaseSlipKitchen']);
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { API_URL } from '../utils/api';
-import { printKitchenOrder } from '../utils/printerRouting';
-import { runAutoPrintNow, getKitchenAutoPrintStatus } from '../utils/printServer';
+import { printKitchenOrder, getPrinterByType } from '../utils/printerRouting';
+import { runAutoPrintNow, getKitchenAutoPrintStatus, sendPrintJob } from '../utils/printServer';
 
 // ── ลูกค้าสแกน QR สั่งอาหาร → เด้งการ์ดที่หน้าขายของสาขานั้น ตั้งแต่ลูกค้าเปิดหน้า QR ชำระเงิน ──
 // awaiting = ลูกค้าเปิด QR แล้ว ยังไม่กดแจ้งโอน (การ์ดสีฟ้า) · pending = ลูกค้ากด "ฉันโอนเงินแล้ว" (การ์ดสีส้ม/แดง)
@@ -119,6 +119,31 @@ const printKitchen = async (payment, allMenu) => {
   }, allMenu);
 };
 
+// ใบเสร็จที่แคชเชียร์ของบิลที่สลิปผ่านอัตโนมัติ — จ่ายด้วยการโอน ไม่เปิดลิ้นชัก (noDrawer)
+const money2 = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const printSlipReceipt = async (payment) => {
+  const printer = getPrinterByType('receipt');
+  if (!printer || !printer.ip) return { success: false, error: 'ยังไม่ได้ตั้งเครื่องพิมพ์ใบเสร็จ' };
+  const table = String(payment.tableNo || '');
+  const orderData = {
+    id: payment.orderNumber,
+    orderNumber: payment.orderNumber,
+    dining: payment.dining || '',
+    noDrawer: true,
+    paid: true,
+    customerDetails: { name: table ? `โต๊ะ ${table}` : (payment.dining || '') },
+    items: (payment.items || []).map(it => ({
+      isFlattened: true,
+      name: it.qty > 1 ? `${it.name} (x${it.qty})` : it.name,
+      amount: Number(it.amount) || 0,
+      subItems: it.options ? String(it.options).split(', ').filter(Boolean) : []
+    })),
+    summary: [{ label: 'ชำระโดย', value: 'เงินโอน (ตรวจสลิปอัตโนมัติ)', group: 'pay' }],
+    total: money2(payment.total)
+  };
+  return sendPrintJob({ ip: printer.ip, printerType: 'receipt', orderData }).catch(e => ({ success: false, error: e.message }));
+};
+
 // เซิร์ฟเวอร์ตรวจแล้วว่าราคาที่ลูกค้าส่งมาไม่ตรงเมนู (api/_lib/kioskPricing.js)
 const isAwaiting = (p) => p && p.status === 'awaiting';
 // ลูกค้าแนบสลิปแล้วแต่ตรวจอัตโนมัติไม่ผ่าน (failed) / ตรวจไม่ได้ (error) — api/_lib/slipVerify.js
@@ -169,8 +194,16 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
           body: JSON.stringify({ action: 'claimSlipKitchen', id: p.id, by: userName || 'pos' }) });
         const json = await res.json().catch(() => null);
         if (!json || !json.claimed) return;
+        // ใบเสร็จที่แคชเชียร์ก่อน → ปล่อยใบครัว (เซิร์ฟเวอร์พักไว้รอ) → ใบครัว
+        const rc = await printSlipReceipt(p);
+        await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ action: 'releaseSlipKitchen', id: p.id }) }).catch(() => null);
         const pr = await printKitchen(p, allMenuRef.current);
-        if (!pr || !pr.success) setNotice(`⚠️ ${tableLabel(p)} สลิปผ่านแล้ว (บิล ${p.orderNumber || '-'}) แต่พิมพ์ใบครัวไม่สำเร็จ: ${(pr && pr.error) || 'เช็ก Print Server'} — พิมพ์ซ้ำได้ที่โต๊ะนั้น`);
+        const fails = [
+          !rc || !rc.success ? `ใบเสร็จ (${(rc && rc.error) || 'เช็กเครื่องพิมพ์'})` : '',
+          !pr || !pr.success ? `ใบครัว (${(pr && pr.error) || 'เช็ก Print Server'})` : ''
+        ].filter(Boolean);
+        if (fails.length) setNotice(`⚠️ ${tableLabel(p)} สลิปผ่านแล้ว (บิล ${p.orderNumber || '-'}) แต่พิมพ์${fails.join(' และ ')}ไม่สำเร็จ — พิมพ์ซ้ำได้ที่โต๊ะนั้น`);
       } catch { autoSeen.current.delete(p.id); }   // เน็ตสะดุด → รอบหน้าลองจองใหม่
     });
   }; });
@@ -278,7 +311,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
               <span style={{ fontSize: '1.2rem' }}>✅</span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <b>{tableLabel(p)} · ฿{money(p.total)} · ตรวจสลิปผ่าน</b>
-                <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600 }}>ออกบิล {p.orderNumber || '-'} และส่งครัวแล้ว · ไม่ต้องกดอะไร · {clock(p.respondedAt)}</span>
+                <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600 }}>ออกบิล {p.orderNumber || '-'} · พิมพ์ใบเสร็จและส่งครัวแล้ว · ไม่ต้องกดอะไร · {clock(p.respondedAt)}</span>
               </span>
               <button onClick={() => { autoGone.current.add(p.id); setAutoList(l => l.filter(x => x.id !== p.id)); }} aria-label="ปิด"
                 style={{ background: 'none', border: 'none', color: '#166534', cursor: 'pointer', fontSize: '1rem', padding: 0 }}>✕</button>

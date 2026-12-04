@@ -20,6 +20,7 @@ import { findById, approveKioskPayment, AUTO_BY } from './kioskPayment.js';
 const CONFIG_KEY = 'easyslip_config';
 const BASE = () => String(process.env.EASYSLIP_BASE_URL || 'https://api.easyslip.com/v2').replace(/\/+$/, '');
 const MAX_TRIES = 5;
+const HOLD_KITCHEN_SEC = 30;   // สลิปผ่าน: ใบครัวรอใบเสร็จที่แคชเชียร์ได้นานสุดกี่วินาที
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;           // EasySlip รับรูปไม่เกิน 4 MB
 const KEEP_IMAGE_DAYS = 60;
 const TIMEOUT_MS = 20000;
@@ -284,6 +285,8 @@ export async function kioskVerifySlip(data) {
       await setSlip(id, { result: 'failed', reason, checkId, checks: { ...j.checks, fresh: false } });
       return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: { ...j.checks, fresh: false } } };
     }
+    // พักใบครัวไว้ก่อนออกบิล — เครื่อง POS พิมพ์ใบเสร็จที่แคชเชียร์ก่อนแล้วปล่อย (releaseSlipKitchen) · ไม่มีเครื่องไหนเปิด = ปล่อยเองเมื่อครบเวลา
+    await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id`, { id }).catch(() => {});
     const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)');
     if (!done.success) {
       // ออกบิลไม่สำเร็จ → ปล่อยเลขอ้างอิงคืน (แนบสลิปเดิมใหม่ได้) และให้พนักงานกดยืนยันเอง
@@ -387,7 +390,15 @@ export async function testEasySlip() {
   return { success: true, info: quotaOf(r.data) };
 }
 
-// หน้าขาย: เครื่องแรกที่เห็นบิลที่สลิปผ่านอัตโนมัติ จองสิทธิ์พิมพ์ใบครัว (เครื่องอื่นได้ false)
+// หน้าขาย: พิมพ์ใบเสร็จเสร็จแล้ว (หรือพิมพ์ไม่ได้) → ปล่อยใบครัวให้ Print Server พิมพ์ได้เลย ไม่ต้องรอครบเวลา
+export async function releaseSlipKitchen(data) {
+  const id = text(data.id, 60);
+  if (!id) return { success: false, error: 'ไม่ได้ระบุรายการ' };
+  await query(`UPDATE dbo.KioskPayments SET holdUntil = NULL WHERE id = @id`, { id });
+  return { success: true };
+}
+
+// หน้าขาย: เครื่องแรกที่เห็นบิลที่สลิปผ่านอัตโนมัติ จองสิทธิ์พิมพ์ใบเสร็จ + ใบครัว (เครื่องอื่นได้ false)
 export async function claimSlipKitchen(data) {
   const id = text(data.id, 60);
   const by = text(data.by || data._ip || 'pos', 120) || 'pos';
