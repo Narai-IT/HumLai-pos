@@ -56,7 +56,7 @@ import './index.css';
 import { sendPrintJob, setReceiptHeader, setPrintBranch, getReceiptHeader } from './utils/printServer';
 import { receiptHeaderStyle } from './utils/receiptStyle';
 import { print80mm } from './utils/print80mm';
-import { getPrinterByType, getPrinters, mergeServerPrinters, printKitchenOrder, printPreBill } from './utils/printerRouting';
+import { getPrinterByType, getPrinters, mergeServerPrinters, printKitchenOrder, printPreBill, printVoidBill } from './utils/printerRouting';
 import { makePayQr } from './utils/payQr';
 import CancelItemDialog from './components/CancelItemDialog';
 import { API_URL, setAuthToken, hasAuthToken, AUTH_REQUIRED_EVENT } from './utils/api';
@@ -2022,7 +2022,7 @@ function App() {
 
       {showVoidBillPage && (
         <Suspense fallback={null}>
-          <VoidBillPage branchId={branchKey} discounts={posDiscounts} settings={checkoutSettings} menu={allMenu} onPrintPreBill={handlePrintPreBill} canVoid={isAdmin} canDiscount={isAdmin} onClose={() => setShowVoidBillPage(false)} />
+          <VoidBillPage branchId={branchKey} discounts={posDiscounts} settings={checkoutSettings} menu={allMenu} onPrintPreBill={handlePrintPreBill} onPrintVoidSlip={printVoidBill} canVoid={isAdmin} canDiscount={isAdmin} onClose={() => setShowVoidBillPage(false)} />
         </Suspense>
       )}
 

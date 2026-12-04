@@ -7,7 +7,7 @@
 //   3) เครื่องครัวที่ไม่ได้จำกัดหมวด → บาร์ที่ไม่จำกัดหมวด → เครื่องครัวเครื่องแรก
 // ===============================================================
 
-import { sendPrintJob } from './printServer';
+import { sendPrintJob, checkPrintServer } from './printServer';
 
 const PRINTERS_KEY = 'printers_config';
 
@@ -341,4 +341,20 @@ export const printPreBill = async (order) => {
     return { success: false, error: 'ยังไม่ได้ตั้งค่าเครื่องพิมพ์ใบเสร็จ — ไปที่ จัดการหลังบ้าน > ตั้งค่าเครื่องพิมพ์' };
   }
   return await sendPrintJob({ ip: printer.ip, printerType: 'prebill', orderData: order });
+};
+
+// ใบยกเลิกบิล — ออกเครื่องใบเสร็จ (ไม่เปิดลิ้นชัก)
+// Print Server รุ่นเก่าไม่รู้จักใบนี้ จะพิมพ์ออกมาเป็นหัว "ใบเสร็จรับเงิน" → เช็กก่อน ไม่ส่งไปให้พิมพ์ผิดแบบ
+// (ต่อ Print Server ตรง ๆ ไม่ได้ เช่นแท็บเล็ต = ส่งผ่านคิวตามปกติ)
+export const printVoidBill = async (voidBill) => {
+  const printer = getReceiptPrinter(getPrinters());
+  if (!printer) {
+    return { success: false, error: 'ยังไม่ได้ตั้งค่าเครื่องพิมพ์ใบเสร็จ — ไปที่ จัดการหลังบ้าน > ตั้งค่าเครื่องพิมพ์' };
+  }
+  const health = await checkPrintServer(2500).catch(() => null);
+  const features = health && health.online && health.info ? health.info.features : null;
+  if (Array.isArray(features) && !features.includes('voidBill')) {
+    return { success: false, outdated: true, error: 'Print Server ยังเป็นรุ่นเก่า พิมพ์ใบยกเลิกบิลไม่ได้ — รัน update-printer.bat ที่คอมเครื่อง Print Server แล้วกดพิมพ์ใหม่' };
+  }
+  return await sendPrintJob({ ip: printer.ip, printerType: 'voidbill', orderData: { orderNumber: voidBill.orderNumber, voidBill } });
 };

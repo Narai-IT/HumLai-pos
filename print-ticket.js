@@ -141,7 +141,7 @@ const kitchenImageRows = (items = []) => items.map(item => {
 });
 
 // การจัดหน้าตามความกว้างกระดาษของงานพิมพ์นั้น (ส่งเป็นพารามิเตอร์ — งานพิมพ์หลายใบพร้อมกันคนละขนาดไม่ปนกัน)
-const layout = (cols = LINE) => ({
+export const layout = (cols = LINE) => ({
   cols,
   sep: '-'.repeat(cols),
   leftRight: (left, right) => leftRightAt(cols, left, right),
@@ -305,6 +305,76 @@ const printDailyClose = (printer, r, L = layout()) => {
   printer.println('ผู้ตรวจนับเงิน ________________');
 };
 
+// ── ใบยกเลิกบิล (หน้าขาย > เพิ่มเติม > ยกเลิกบิล) ──
+// พิมพ์ทุกครั้งที่ยกเลิกบิลที่ชำระแล้ว ให้ร้านเก็บแนบเป็นหลักฐาน (คืนเงินลูกค้า/ตรวจปิดยอด) · ไม่ใช่ใบเสร็จ ไม่เปิดลิ้นชัก
+// v = { orderNumber, tableNo, billAt, paymentMethod, staff, memberId, items:[{name,qty,price,options}], discount:{name,amount},
+//       total, reason, voidedBy, voidedAt, crmLabel, pointsReversed, reprint }
+export const printVoidBill = (printer, v, header = {}, L = layout()) => {
+  const clean = (x) => String(x ?? '').trim();
+  const rule = () => printer.println(L.sep);
+  const row = (k, val) => { if (clean(val)) L.wrap(printable(L.leftRight(k, clean(val)))).forEach(l => printer.println(l)); };
+
+  printer.alignCenter();
+  if (clean(header.name)) { printer.bold(true); L.wrap(printable(clean(header.name))).forEach(l => printer.println(l)); printer.bold(false); }
+  rule();
+  printer.setTextDoubleHeight();
+  printer.invert(true);
+  printer.println(' ใบยกเลิกบิล ');
+  printer.invert(false);
+  printer.setTextNormal();
+  printer.println('VOID BILL');
+  printer.println('บิลนี้ถูกยกเลิกแล้ว ไม่ใช่ใบเสร็จรับเงิน');
+  if (v.reprint) printer.println('(พิมพ์ซ้ำ)');
+  rule();
+
+  printer.alignLeft();
+  row('เลขที่บิล', v.orderNumber || '-');
+  if (clean(v.tableNo)) row('โต๊ะ', v.tableNo);
+  if (v.billAt) row('เวลาบิล', `${thaiDateTime(v.billAt)} น.`);
+  row('ชำระด้วย', v.paymentMethod);
+  row('แคชเชียร์', v.staff);
+  row('สมาชิก', v.memberId);
+  rule();
+
+  (v.items || []).forEach(it => {
+    const amount = money2(it.price);
+    const lines = L.wrap(printable(`${Number(it.qty) || 1}x ${clean(it.name)}`), L.cols - widthOf(amount) - 1);
+    lines.forEach((l, i) => printer.println(i === lines.length - 1 ? L.leftRight(l, amount) : l));
+    (it.options || []).forEach(o => L.wrap(printable(`   - ${clean(o)}`)).forEach(l => printer.println(l)));
+  });
+  if (v.discount && Number(v.discount.amount) > 0) {
+    rule();
+    row(clean(v.discount.name) || 'ส่วนลด', `-${money2(v.discount.amount)}`);
+  }
+  rule();
+  printer.setTextDoubleHeight();
+  printer.println(L.leftRight('ยอดที่ยกเลิก', '฿' + money2(v.total)));
+  printer.setTextNormal();
+  rule();
+
+  row('ยกเลิกเมื่อ', `${thaiDateTime(v.voidedAt || new Date())} น.`);
+  row('ยกเลิกโดย', v.voidedBy || '-');
+  printer.bold(true);
+  printer.println('หมายเหตุ:');
+  printer.bold(false);
+  L.wrap(printable(`  ${clean(v.reason) || '-'}`)).forEach(l => printer.println(l));
+  if (clean(v.memberId) && clean(v.crmLabel)) {
+    L.wrap(printable(`ระบบสมาชิก: ${clean(v.crmLabel)}${v.pointsReversed ? ` (${v.pointsReversed} แต้ม)` : ''}`)).forEach(l => printer.println(l));
+  }
+  rule();
+  printer.bold(true);
+  printer.println(L.leftRight('คืนเงินลูกค้า', '฿' + money2(v.total)));
+  printer.bold(false);
+  printer.println('[ ] โอนคืน   [ ] เงินสด   [ ] ไม่ต้องคืน');
+  printer.println('');
+  printer.println('ผู้ยกเลิก  ______________________');
+  printer.println('');
+  printer.println('ผู้รับเงินคืน ____________________');
+  printer.println('');
+  printer.alignCenter();
+  printer.println('*** แนบใบนี้กับรายงานปิดยอด ***');
+};
+
 // พิมพ์ 1 ใบ — คืนค่า { success, error } ไม่ throw ออกไป
 // ให้ผู้เรียกตัดสินใจเองว่าจะตอบ HTTP อะไรหรือจะลองใหม่ไหม
 // ── บัตรคิว ──
@@ -426,6 +496,14 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       const sent = await send(`Queue ticket ${orderData.queue.code}`);
       if (note && sent.success) sent.warning = [sent.warning, note].filter(Boolean).join(' · ');
       return sent;
+    }
+
+    // ใบยกเลิกบิล — ไม่เปิดลิ้นชัก (เงินคืนพนักงานจัดการเอง)
+    if (printerType === 'voidbill') {
+      if (!orderData.voidBill) return { success: false, stage: 'format', error: 'ไม่มีข้อมูลใบยกเลิกบิล' };
+      printVoidBill(printer, orderData.voidBill, orderData.header || {}, L);
+      printer.cut();
+      return send(`Void bill ${orderData.voidBill.orderNumber || ''}`.trim());
     }
 
     if (printerType === 'closeday') {

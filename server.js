@@ -7,10 +7,10 @@ import { registerAutoPrint } from './auto-print.js';
 import { registerPrintQueue } from './print-queue.js';
 
 const SERVER_NAME = 'humlai-print-server';
-const SERVER_VERSION = '1.16.2';   // 1.16.2 = จำบิลที่พิมพ์แล้วด้วยเลขบิล+เวลาเปิดบิล (ล้างยอดขายแล้วเลขบิลเริ่ม #001 ใหม่ ใบครัว QR ยังออก)
+const SERVER_VERSION = '1.17.0';   // 1.17.0 = ใบยกเลิกบิล (พิมพ์ทุกครั้งที่ยกเลิกบิลที่ชำระแล้ว พร้อมหมายเหตุ)
 // ความสามารถที่ Print Server ตัวนี้มี — หน้าเว็บใช้เช็คว่าเครื่องนี้รันโค้ดเวอร์ชันใหม่พอไหม
 // (เครื่องที่ยังรันตัวเก่าจะไม่มี features กลับมา หน้าเว็บจะได้บอกให้อัปเดตแทนที่จะฟ้อง 404 เฉย ๆ)
-const SERVER_FEATURES = ['autoPrint', 'privateNetwork', 'taxInvoice', 'printerStatus', 'printSteps', 'printQueue', 'payQr', 'paperWidth', 'printStyle', 'optionRouting', 'kanitTicket'];
+const SERVER_FEATURES = ['autoPrint', 'privateNetwork', 'taxInvoice', 'printerStatus', 'printSteps', 'printQueue', 'payQr', 'paperWidth', 'printStyle', 'optionRouting', 'kanitTicket', 'voidBill'];
 const DEFAULT_PRINTER_PORT = 9100;
 
 const app = express();
