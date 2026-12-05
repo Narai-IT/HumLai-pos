@@ -114,6 +114,22 @@ const SYSTEM_ERRORS = {
 };
 const systemReason = (r) => SYSTEM_ERRORS[r.code] || `EasySlip ตอบกลับผิดพลาด (${r.code || r.status || '-'})`;
 
+// ผู้รับตามที่ธนาคารส่งมา (เก็บใน SlipChecks.Receiver ไว้ดูว่าเงินเข้าไหน — เช่น K SHOP จ่ายเป็นบิลให้บริษัท
+// เลขร้านค้าไปอยู่ในช่องอ้างอิง ไม่ใช่เลขบัญชีผู้รับ) · ✔ = บัญชีที่ EasySlip จับคู่ได้
+function receiverInfo(raw, matched) {
+  const r = raw.receiver || {};
+  const a = r.account || {};
+  const num = (x) => (x && x.account ? `${x.type ? x.type + ' ' : ''}${x.account}` : '');
+  const names = [a.name && a.name.th, a.name && a.name.en].map(v => String(v || '').trim()).filter(Boolean);
+  return [
+    matched ? `✔ ${matched.nameTh || matched.nameEn || ''} ${matched.bankNumber || ''}`.trim() : '',
+    [...new Set(names)].join(' / '),
+    num(a.bank), num(a.proxy),
+    r.merchantId ? `ร้าน ${r.merchantId}` : '',
+    ...['ref1', 'ref2', 'ref3'].map(k => (raw[k] ? `${k} ${raw[k]}` : ''))
+  ].filter(Boolean).join(' · ');
+}
+
 // ── ตรวจผลจาก EasySlip ทีละข้อ ──
 function judge(data, { total, acct, maxAgeMin, now = new Date() }) {
   const raw = data.rawSlip || {};
@@ -154,8 +170,7 @@ function judge(data, { total, acct, maxAgeMin, now = new Date() }) {
     slipDate: slipDate && !Number.isNaN(slipDate.getTime()) ? slipDate.toISOString() : null,
     senderName: text((raw.sender && raw.sender.account && raw.sender.account.name && (raw.sender.account.name.th || raw.sender.account.name.en)) || '', 200),
     senderBank: text((raw.sender && raw.sender.bank && (raw.sender.bank.short || raw.sender.bank.name)) || '', 60),
-    receiver: text([matched && (matched.nameTh || matched.nameEn), (recvAcct.name && (recvAcct.name.th || recvAcct.name.en)),
-      (recvAcct.bank && recvAcct.bank.account) || (recvAcct.proxy && recvAcct.proxy.account)].filter(Boolean)[0] || '', 200),
+    receiver: text(receiverInfo(raw, matched), 200),
     isDuplicate: data.isDuplicate === true
   };
 }

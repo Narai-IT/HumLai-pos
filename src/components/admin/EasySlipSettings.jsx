@@ -198,7 +198,8 @@ export default function EasySlipSettings() {
                         <td style={{ padding: '0.3rem 0.4rem', textAlign: 'right' }}>{money(c.Expected)}</td>
                         <td style={{ padding: '0.3rem 0.4rem', textAlign: 'right', color: c.Amount != null && Number(c.Amount) !== Number(c.Expected) ? '#b91c1c' : undefined }}>{money(c.Amount)}</td>
                         <td style={{ padding: '0.3rem 0.4rem', fontWeight: 800, color: r.color, whiteSpace: 'nowrap' }}>{r.text}</td>
-                        <td style={{ padding: '0.3rem 0.4rem' }}>{c.Result === 'passed' ? [c.SenderName, c.SenderBank].filter(Boolean).join(' · ') || '-' : (c.Reason || '-')}</td>
+                        <td style={{ padding: '0.3rem 0.4rem' }}>{c.Result === 'passed' ? [c.SenderName, c.SenderBank].filter(Boolean).join(' · ') || '-' : (c.Reason || '-')}
+                          {c.Result !== 'passed' && c.Receiver && <div style={{ ...sub, fontSize: '0.74rem', wordBreak: 'break-all' }} data-testid="slip-receiver">ผู้รับในสลิป: {c.Receiver}</div>}</td>
                         <td style={{ padding: '0.3rem 0.4rem', whiteSpace: 'nowrap' }}>{c.OrderNumber || '-'}</td>
                         <td style={{ padding: '0.3rem 0.4rem' }}>{c.HasImage ? <button type="button" style={{ ...btn, padding: '0.2rem 0.5rem', fontSize: '0.78rem' }} onClick={() => viewImage(c)}><ImageIcon size={13} /> รูป</button> : null}</td>
                       </tr>
