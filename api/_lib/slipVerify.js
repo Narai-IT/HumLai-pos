@@ -16,6 +16,7 @@
 import { query, typed, sql } from './db.js';
 import { thaiTimeISO } from './time.js';
 import { findById, approveKioskPayment, AUTO_BY } from './kioskPayment.js';
+import { receiptAutoPrintActive } from './printQueue.js';
 
 const CONFIG_KEY = 'easyslip_config';
 const BASE = () => String(process.env.EASYSLIP_BASE_URL || 'https://api.easyslip.com/v2').replace(/\/+$/, '');
@@ -302,7 +303,7 @@ export async function kioskVerifySlip(data) {
     }
     // พักใบครัวไว้ก่อนออกบิล — เครื่อง POS พิมพ์ใบเสร็จที่แคชเชียร์ก่อนแล้วปล่อย (releaseSlipKitchen) · ไม่มีเครื่องไหนเปิด = ปล่อยเองเมื่อครบเวลา
     await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id`, { id }).catch(() => {});
-    const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)');
+    const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)', { skipTable: true });
     if (!done.success) {
       // ออกบิลไม่สำเร็จ → ปล่อยเลขอ้างอิงคืน (แนบสลิปเดิมใหม่ได้) และให้พนักงานกดยืนยันเอง
       const reason = `สลิปถูกต้อง แต่ออกบิลไม่สำเร็จ: ${done.error || '-'}`;
@@ -418,6 +419,9 @@ export async function claimSlipKitchen(data) {
   const id = text(data.id, 60);
   const by = text(data.by || data._ip || 'pos', 120) || 'pos';
   if (!id) return { success: false, error: 'ไม่ได้ระบุรายการ' };
+  // Print Server ของสาขาพิมพ์ใบเสร็จ + ใบครัวเองอยู่ (รุ่น 1.19+) → หน้าขายไม่ต้องพิมพ์
+  const row = await findById(id);
+  if (row && receiptAutoPrintActive(row.branchId)) return { success: true, claimed: false, printServer: true };
   const r = await query(`UPDATE dbo.KioskPayments SET kitchenBy = @by WHERE id = @id AND [status] = 'approved' AND respondedBy = @auto AND kitchenBy IS NULL`,
     { id, by, auto: AUTO_BY });
   return { success: true, claimed: !!r.rowsAffected[0] };
