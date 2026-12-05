@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import PrintSteps from '../PrintSteps';
 import PrintServerDownload from './PrintServerDownload';
 import PrintQueuePanel from './PrintQueuePanel';
+import PrintRoutingCheck from './PrintRoutingCheck';
 import { Printer, Save, CheckCircle, XCircle, AlertCircle, Plus, Trash2, Search, RefreshCw, Wifi, Server, Settings2, Copy } from 'lucide-react';
 import {
   checkPrintServer,
@@ -1108,6 +1109,8 @@ const ManagePrinters = ({ branchId = '', branches = [] }) => {
             <Save size={18} /> {saved ? 'บันทึกแล้ว ✓' : 'บันทึกการตั้งค่า'}
           </button>
         </div>
+
+        <PrintRoutingCheck printers={printers} branchId={branchId} />
 
         <div style={{ marginTop: '1.25rem', background: '#fff7ed', border: '1px solid #ffedd5', padding: '1rem', borderRadius: '10px', color: '#c2410c', fontSize: '0.88rem' }}>
           <strong>หมายเหตุ:</strong> เครื่องพิมพ์ ESC/POS ในวงแลนคุยกันด้วย TCP port 9100 ซึ่งเบราว์เซอร์เปิด socket เองไม่ได้

@@ -59,6 +59,10 @@ let baselineDone = false;    // รอบแรกหลังเปิดสว
 let timer = null;
 let polling = false;
 let menuCache = { items: [], at: 0 };
+// รายการเครื่องพิมพ์ของสาขาจากระบบ (ตั้งค่าเครื่องพิมพ์ในหลังบ้าน) — ดึงมาพร้อมเมนูทุก 5 นาที
+// เดิมใช้แต่ชุดที่หน้าตั้งค่าส่งมาเก็บไว้ที่เครื่องนี้ ถ้าไปแก้หมวดจากเครื่องอื่น (มือถือ/หลังบ้าน)
+// Print Server ไม่รู้ ใบของ QR ยังออกเครื่องเดิม (เช่น เครื่องดื่มยังไปครัว) — null = ยังไม่ได้ดึง/ระบบไม่มีรายการ ใช้ชุดที่เก็บไว้
+let serverPrinters = null;
 // สคริปต์ที่ deploy อยู่ยังไม่รู้จัก getKitchenQueue (เวอร์ชันเก่า) → ถอยไปใช้ getLive ตลอดทั้งรอบชีวิตโปรเซส
 let legacyGas = false;
 
@@ -136,11 +140,32 @@ const getMenu = async () => {
     const data = await fetchGas('getStatic');
     const items = Array.isArray(data && data.menu) ? data.menu : [];
     menuCache = { items, at: Date.now() };
+    serverPrinters = branchPrinters(data && data.printers);
   } catch (e) {
     console.warn('[auto-print] ดึงเมนูไม่สำเร็จ ใช้เครื่องพิมพ์ครัวเป็นค่าเริ่มต้น:', e.message);
     menuCache = { items: menuCache.items, at: Date.now() };
   }
   return menuCache.items;
+};
+
+// สาขาของ Print Server นี้ = ?branch= ใน URL ที่หน้าตั้งค่าส่งมา
+const configBranch = () => {
+  try { return new URL(config.gasUrl).searchParams.get('branch') || ''; } catch { return ''; }
+};
+
+// เครื่องพิมพ์ของสาขานี้จากระบบ รวมกับชุดที่เก็บไว้ (ฟิลด์ที่ระบบส่งมาว่าง ใช้ค่าที่เก็บไว้) — ตรรกะเดียวกับ mergeServerPrinters ของหน้าเว็บ
+// ไม่รู้สาขา หรือระบบไม่มีเครื่องพิมพ์ของสาขานี้ → null (ใช้ชุดที่เก็บไว้เหมือนเดิม)
+export const branchPrinters = (list, branch = configBranch(), local = config.printers || []) => {
+  if (!branch || !Array.isArray(list)) return null;
+  const mine = list.filter(p => p && (!p.branchId || String(p.branchId) === String(branch)));
+  if (mine.length === 0) return null;
+  return mine.map(p => {
+    const old = local.find(l => String(l.id) === String(p.id)) || local.find(l => l.ip && l.ip === p.ip);
+    if (!old) return p;
+    const merged = { ...old, ...p };
+    Object.keys(p).forEach(k => { if ((p[k] === '' || p[k] === undefined || p[k] === null) && old[k] !== undefined) merged[k] = old[k]; });
+    return merged;
+  });
 };
 
 // ── ประกอบบิลจากแถวในชีต Orders (ตรรกะเดียวกับหน้าเว็บ) ──────
@@ -187,7 +212,8 @@ export const buildOrdersFromRows = (rows = []) => {
 // ── จับคู่รายการกับเครื่องพิมพ์ (ตรรกะเดียวกับ src/utils/printerRouting.js) ──
 const stripQty = (name) => String(name || '').replace(/\s*\(x\d+\)\s*$/, '').trim();
 
-const printersWithIp = () => (config.printers || []).filter(p => p && p.ip);
+const activePrinters = () => serverPrinters || config.printers || [];
+const printersWithIp = () => activePrinters().filter(p => p && p.ip);
 
 const printerByType = (type) => printersWithIp().find(p => p.type === type) || null;
 
@@ -494,6 +520,9 @@ export const registerAutoPrint = (app) => {
     if (body.printBacklogOnStart !== undefined) config.printBacklogOnStart = !!body.printBacklogOnStart;
     if (body.enabled !== undefined) config.enabled = !!body.enabled;
     saveConfig();
+    // ค่าใหม่จากหน้าตั้งค่า → ดึงเมนู/เครื่องพิมพ์ของสาขาใหม่รอบถัดไปเลย ไม่รอครบ 5 นาที
+    menuCache = { items: menuCache.items, at: 0 };
+    serverPrinters = null;
     // เพิ่งเปิดสวิตช์ = เริ่มนับ baseline ใหม่ ไม่พ่นบิลเก่าที่ค้างอยู่
     if (!wasEnabled && config.enabled) baselineDone = false;
     restartTimer();
