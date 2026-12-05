@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Save, X, Printer, FlaskConical, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
-import { emptyPopupFields, extractPopupConfig, flattenPopupConfig, hasOwnPopupSteps } from '../../utils/popupConfig';
+import { emptyPopupFields, extractPopupConfig, flattenPopupConfig, hasOwnPopupSteps, getPriceOptions } from '../../utils/popupConfig';
 import { API_URL, nextItemId } from '../../utils/api';
 
 // ปุ่มเลื่อนลำดับเมนูขึ้น/ลง
@@ -1144,6 +1144,53 @@ const ManageMenu = () => {
                                   </div>
                                 </div>
                               )}
+                              {/* เมนูเพิ่มเงิน (คิดราคาจริง) — เช่น น้ำแข็งแก้ว ในขั้นเลือกเครื่องดื่มของเซต
+                                  ลูกค้ากด + เพิ่มได้หลายที่ ไม่นับในจำนวนที่เลือก คิดเงินตามราคาเมนูจริง */}
+                              {(() => {
+                                const extrasProp = `popup${num}Extras`;
+                                const chosen = (Array.isArray(editingItem[extrasProp]) ? editingItem[extrasProp] : []).map(String);
+                                const priceOf = (m) => { const o = getPriceOptions(m)[0]; return o ? o.price : 0; };
+                                const options = menuItems.filter(m => m.isActive !== false && String(m.id) !== String(editingItem.id) && !chosen.includes(String(m.id)));
+                                const setExtras = (list) => setEditingItem(prev => ({ ...prev, [extrasProp]: list }));
+                                return (
+                                  <div data-testid={`popup${num}-extras`} style={{ marginTop: '0.75rem', border: '1.5px solid #0ea5e9', background: 'rgba(14,165,233,0.07)', borderRadius: '8px', padding: '0.6rem 0.75rem' }}>
+                                    <div style={{ fontSize: '0.85rem', fontWeight: 700 }}>
+                                      {lang === 'th' ? '➕ เมนูเพิ่มเงิน (คิดราคาจริง) ในขั้นนี้' : '➕ Paid add-ons in this step (real price)'}
+                                    </div>
+                                    {chosen.length > 0 && (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.45rem' }}>
+                                        {chosen.map(id => {
+                                          const m = menuItems.find(x => String(x.id) === id);
+                                          return (
+                                            <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', background: 'rgba(14,165,233,0.16)', color: '#0369a1', borderRadius: 999, padding: '0.2rem 0.3rem 0.2rem 0.65rem', fontSize: '0.8rem', fontWeight: 700 }}>
+                                              {m ? `${m.name} · ฿${priceOf(m)}` : `${id} (ไม่พบเมนู)`}
+                                              <button type="button" aria-label={lang === 'th' ? 'เอาออก' : 'Remove'} onClick={() => setExtras(chosen.filter(x => x !== id))}
+                                                style={{ border: 'none', background: 'transparent', color: '#0369a1', cursor: 'pointer', fontWeight: 800, padding: '0 0.25rem', margin: 0 }}>✕</button>
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                    <select value="" onChange={e => { if (e.target.value) setExtras([...chosen, e.target.value]); }}
+                                      style={{ marginTop: '0.45rem', padding: '0.4rem', width: '100%', borderRadius: '4px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)' }}>
+                                      <option value="">{lang === 'th' ? '+ เลือกเมนูที่จะให้กดเพิ่ม' : '+ Pick a menu item'}</option>
+                                      {categories.map(c => {
+                                        const list = options.filter(m => m.category === c.slug);
+                                        return list.length ? (
+                                          <optgroup key={c.slug} label={c.name}>
+                                            {list.map(m => <option key={m.id} value={String(m.id)}>{m.name} · ฿{priceOf(m)}</option>)}
+                                          </optgroup>
+                                        ) : null;
+                                      })}
+                                    </select>
+                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                                      {lang === 'th'
+                                        ? 'ลูกค้ากด + เพิ่มได้หลายที่ · ไม่นับในจำนวนที่เลือกของขั้นนี้ · คิดเงินตามราคาเมนูจริง แม้ขั้นนี้ตั้งเป็นฟรี · ขึ้นเป็นรายการของตัวเองในบิล และใบออกเครื่องพิมพ์ตามหมวดของเมนูนั้น'
+                                        : 'Customers tap + to add · not counted in this step’s picks · charged at the menu’s own price · own bill line, routed to that item’s printer'}
+                                    </div>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           )}
                         </div>
