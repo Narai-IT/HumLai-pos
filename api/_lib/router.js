@@ -18,7 +18,7 @@ import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSett
 import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
 import { syncMenuToCrm, lookupMember, crmStatus, flushCrmQueue, memberWallet, reserveCoupon, releaseCoupon, redeemReward, cancelRedeem, sendMemberCode, checkMemberCode, joinLink, checkVoucher, releaseVoucher, verifyKioskMember } from './crm.js';
 import { branchForWrite, resolveBranchAlias, saveBranchAliases } from './branch.js';
-import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob, noteKitchenPoll, kitchenAutoPrintStatus } from './printQueue.js';
+import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob, noteKitchenPoll, kitchenAutoPrintStatus, reportKitchenPrintFail, getKitchenPrintFails, dismissKitchenPrintFail } from './printQueue.js';
 import { getVoidableBills, voidBill } from './billVoid.js';
 import { editBill } from './billEdit.js';
 import { logClientActivity, getActivityLog } from './activity.js';
@@ -73,6 +73,8 @@ const POST_ACTIONS = {
   getPrintAgentKey,
   claimPrintJobs,
   reportPrintJob,
+  reportKitchenPrintFail,
+  dismissKitchenPrintFail,
   addTableOrder:           write.addTableOrder,
   clearAllTableOrders:     write.clearAllTableOrders,
   clearTableOrders:        write.clearTableOrders,
@@ -228,6 +230,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getCrmStatus':      return { success: true, ...(await crmStatus()) };
     // มี Print Server ดึงใบครัว (QR) ของสาขานี้อยู่ไหม / กี่เครื่อง
     case 'getKitchenAutoPrint': return { success: true, ...kitchenAutoPrintStatus(params.branch) };
+    case 'getKitchenPrintFails': return getKitchenPrintFails(params);
     case 'getVoidableBills':  return await getVoidableBills(params);
     // ดูได้เฉพาะหัวหน้า/แอดมิน (ตรวจซ้ำแม้ไม่ได้เปิดบังคับล็อกอิน)
     case 'getActivityLog':    return user && user.role === 'admin' ? await getActivityLog(params) : { success: false, auth: 'forbidden', error: 'รายงานนี้ดูได้เฉพาะหัวหน้าและแอดมิน' };
