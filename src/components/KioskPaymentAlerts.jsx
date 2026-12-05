@@ -3,10 +3,11 @@ import { API_URL } from '../utils/api';
 import { printKitchenOrder, getPrinterByType } from '../utils/printerRouting';
 import { runAutoPrintNow, getKitchenAutoPrintStatus, sendPrintJob } from '../utils/printServer';
 
-// ── ลูกค้าสแกน QR สั่งอาหาร → แถบสถานะการชำระเงินมุมล่างซ้ายของหน้าขายสาขานั้น (ไม่เด้งบังจอ ไม่มีเสียง) ──
-// awaiting = ลูกค้าเปิด QR แล้ว ยังไม่กดแจ้งโอน · pending = ลูกค้ากด "ฉันโอนเงินแล้ว" · แนบสลิปแต่ตรวจไม่ผ่าน = สีแดง
-// แตะรายการ = ดูรายละเอียด/ยืนยันเงินเข้าเอง (กรณีสลิปไม่ผ่านหรือลูกค้าไม่ได้แนบสลิป)
-// สลิปผ่านการตรวจอัตโนมัติ = ออกบิลเอง เครื่องแรกที่เห็นพิมพ์ใบเสร็จที่แคชเชียร์ + ใบครัว ไม่ต้องกดอะไร
+// ── ลูกค้าสแกน QR สั่งอาหาร → แถบมุมล่างซ้ายของหน้าขาย เฉพาะบิลที่พนักงานต้องตรวจเอง (ไม่เด้งบังจอ ไม่มีเสียง) ──
+// ลูกค้ายังเปิดหน้า QR อยู่ (awaiting) = ไม่แสดง · pending = ลูกค้ากดแจ้งโอน (ไม่ได้แนบสลิป) / แนบสลิปแต่ตรวจไม่ผ่าน
+// แตะรายการ = ดูรายละเอียด/ยืนยันเงินเข้าเอง
+// สลิปผ่านการตรวจอัตโนมัติ = ออกบิลเอง ไม่ขึ้นที่หน้าพนักงานเลย — Print Server 1.19+ พิมพ์ใบเสร็จ + ใบครัวเอง
+//   (Print Server รุ่นเก่า/ไม่ได้เปิดพิมพ์อัตโนมัติ → หน้าขายเครื่องแรกที่เห็นพิมพ์ให้แทนแบบเงียบ ๆ แจ้งเฉพาะตอนพิมพ์ไม่ออก)
 // ทุกเครื่องหน้าขายของสาขาเดียวกันเห็นชุดเดียวกัน ใครกดก่อน เครื่องอื่นหายเองในรอบดึงถัดไป
 
 const POLL_MS = 5000;
@@ -83,6 +84,9 @@ const printSlipReceipt = async (payment) => {
 
 // เซิร์ฟเวอร์ตรวจแล้วว่าราคาที่ลูกค้าส่งมาไม่ตรงเมนู (api/_lib/kioskPricing.js)
 const isAwaiting = (p) => p && p.status === 'awaiting';
+// ลูกค้าเปิดหน้า QR ค้างไว้นานเกินนี้โดยไม่แนบสลิป (อาจโอนแล้วปิดหน้าไป) → ขึ้นให้พนักงานเช็กเงินเข้าเอง
+const AWAITING_SHOW_MIN = 3;
+const stillOrdering = (p) => isAwaiting(p) && (Date.now() - new Date(p.requestedAt).getTime()) < AWAITING_SHOW_MIN * 60000;
 // ลูกค้าแนบสลิปแล้วแต่ตรวจอัตโนมัติไม่ผ่าน (failed) / ตรวจไม่ได้ (error) — api/_lib/slipVerify.js
 const slipOf = (p) => (p && p.slip && (p.slip.result === 'failed' || p.slip.result === 'error') ? p.slip : null);
 const hasPriceProblem = (p) => !!(p && p.priceCheck && Array.isArray(p.priceCheck.problems) && p.priceCheck.problems.length);
@@ -97,9 +101,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
   const toggleDock = () => setDockOpen(o => { try { localStorage.setItem(DOCK_KEY, o ? '0' : '1'); } catch { /* ไม่เป็นไร */ } return !o; });
   const [openId, setOpenId] = useState(null);
   // สลิปผ่านการตรวจอัตโนมัติ (ออกบิลแล้ว ไม่ต้องกด) → แถบเขียวแจ้ง 90 วิ · เครื่องแรกที่เห็นพิมพ์ใบครัว
-  const [autoList, setAutoList] = useState([]);
   const autoSeen = useRef(new Set());           // เครื่องนี้จัดการแล้ว (จองพิมพ์/แจ้ง) — ไม่ทำซ้ำทุกรอบ
-  const autoGone = useRef(new Set());           // กดปิดแถบแล้ว
   const [slipView, setSlipView] = useState(null);   // { table, url, error } รูปสลิปที่กดดู
 
   const handleAutoRef = useRef(() => {});
@@ -108,7 +110,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
       const res = await fetch(`${API_URL}?action=getPendingKioskPayments&branch=${encodeURIComponent(branchId || '')}`);
       const json = await res.json();
       if (json && json.success && Array.isArray(json.payments)) {
-        setPayments(json.payments.filter(p => !hidden.current.has(p.id)));
+        setPayments(json.payments.filter(p => !hidden.current.has(p.id) && !stillOrdering(p)));
       }
       if (json && json.success && Array.isArray(json.autoApproved)) handleAutoRef.current(json.autoApproved);
     } catch { /* เน็ตหลุด — รอบหน้าลองใหม่ */ }
@@ -119,8 +121,6 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
   const onApprovedRef = useRef(onApproved);
   useEffect(() => { allMenuRef.current = allMenu; onApprovedRef.current = onApproved; });
   useEffect(() => { handleAutoRef.current = (list) => {
-    const fresh = list.filter(p => Date.now() - new Date(p.respondedAt).getTime() < 90 * 1000 && !autoGone.current.has(p.id));
-    setAutoList(fresh);
     list.forEach(async (p) => {
       if (autoSeen.current.has(p.id)) return;
       autoSeen.current.add(p.id);
@@ -130,6 +130,8 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
         const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
           body: JSON.stringify({ action: 'claimSlipKitchen', id: p.id, by: userName || 'pos' }) });
         const json = await res.json().catch(() => null);
+        // Print Server ของสาขาพิมพ์เองอยู่ → สะกิดให้ดึงคิวทันที (ได้เฉพาะเครื่องที่ต่อ Print Server ตรง) ไม่ต้องรอรอบ
+        if (json && json.printServer) { runAutoPrintNow().catch(() => {}); return; }
         if (!json || !json.claimed) return;
         // ใบเสร็จที่แคชเชียร์ก่อน → ปล่อยใบครัว (เซิร์ฟเวอร์พักไว้รอ) → ใบครัว
         const rc = await printSlipReceipt(p);
@@ -231,11 +233,11 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     if (sl) return sl.result === 'failed'
       ? { text: 'สลิปไม่ผ่าน · ตรวจเอง', color: '#b91c1c', bg: '#fef2f2' }
       : { text: 'แนบสลิปแล้ว · ตรวจเอง', color: '#b45309', bg: '#fffbeb' };
-    if (isAwaiting(p)) return { text: 'เปิด QR แล้ว · รอโอน', color: '#1d4ed8', bg: '#eff6ff' };
+    if (isAwaiting(p)) return { text: 'เปิด QR นานแล้ว · ยังไม่แนบสลิป · ตรวจเอง', color: '#b45309', bg: '#fffbeb' };
     return { text: 'แจ้งโอนแล้ว · รอแนบสลิป', color: '#b45309', bg: '#fffbeb' };
   };
 
-  if (payments.length === 0 && autoList.length === 0 && !notice) return slipModal;
+  if (payments.length === 0 && !notice) return slipModal;
 
   const total = payments.reduce((sum, p) => sum + (Number(p.total) || 0), 0);
   const needsHand = payments.filter(p => slipOf(p) || hasPriceProblem(p)).length;
@@ -249,27 +251,16 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
           <button onClick={() => setNotice('')} aria-label="ปิด" style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}>✕</button>
         </div>
       )}
-      {(payments.length > 0 || autoList.length > 0) && (
+      {payments.length > 0 && (
         <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 8px 24px rgba(15,23,42,0.18)', overflow: 'hidden' }}>
           <button onClick={toggleDock} data-testid="kiosk-pay-dock-head"
             style={{ ...rowStyle, borderTop: 'none', background: '#0f172a', color: '#fff', padding: '0.5rem 0.7rem', fontWeight: 800, fontSize: '0.86rem' }}>
-            <span style={{ flex: 1 }}>📱 สั่งผ่าน QR{payments.length ? ` · รอชำระ ${payments.length} บิล · ฿${money(total)}` : ''}</span>
+            <span style={{ flex: 1 }}>📱 สั่งผ่าน QR · รอตรวจเงินเข้า {payments.length} บิล · ฿{money(total)}</span>
             {needsHand > 0 && <span style={{ background: '#dc2626', borderRadius: 999, padding: '0 0.5rem', fontSize: '0.72rem' }}>ตรวจเอง {needsHand}</span>}
             <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{dockOpen ? '▾ ย่อ' : '▸ ดู'}</span>
           </button>
           {dockOpen && (
             <div style={{ maxHeight: '55vh', overflowY: 'auto' }}>
-              {autoList.map(p => (
-                <div key={p.id} data-testid="kiosk-pay-auto" style={{ ...rowStyle, cursor: 'default', background: '#f0fdf4' }}>
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <b style={{ fontSize: '0.86rem' }}>{tableLabel(p)}</b>
-                    <span style={{ display: 'block', fontSize: '0.74rem', color: '#15803d', fontWeight: 700 }}>✅ สลิปผ่าน · บิล {p.orderNumber || '-'} · พิมพ์ใบเสร็จ + ส่งครัวแล้ว · {clock(p.respondedAt)}</span>
-                  </span>
-                  <b style={{ fontSize: '0.84rem', color: '#15803d' }}>฿{money(p.total)}</b>
-                  <button onClick={() => { autoGone.current.add(p.id); setAutoList(l => l.filter(x => x.id !== p.id)); }} aria-label="ปิด"
-                    style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 0 }}>✕</button>
-                </div>
-              ))}
               {payments.map(p => {
                 const st = stateOf(p);
                 const isOpen = openId === p.id;

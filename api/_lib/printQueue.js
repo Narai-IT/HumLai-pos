@@ -281,12 +281,22 @@ export async function reportPrintJob(data) {
 // เก็บในหน่วยความจำพอ (หายตอนรีสตาร์ท API แล้วกลับมาเองในรอบดึงถัดไป)
 const KITCHEN_POLL_ACTIVE_SEC = 90;
 const kitchenPollers = new Map();     // branch → Map(agentKey → { at, agent, ip })
-export function noteKitchenPoll(branch, agent, ip) {
+export function noteKitchenPoll(branch, agent, ip, receipts = false) {
   const b = String(branch || '');
   const name = text(agent, 120);
   const key = name || ('ip:' + text(ip, 64));
   if (!kitchenPollers.has(b)) kitchenPollers.set(b, new Map());
-  kitchenPollers.get(b).set(key, { at: Date.now(), agent: name, ip: text(ip, 64) });
+  kitchenPollers.get(b).set(key, { at: Date.now(), agent: name, ip: text(ip, 64), receipts: !!receipts });
+}
+// มี Print Server รุ่นที่พิมพ์ใบเสร็จของบิลสลิปผ่านเองดึงคิวสาขานี้อยู่ไหม (หน้าขายจะได้ไม่ต้องพิมพ์)
+export function receiptAutoPrintActive(branch) {
+  const b = String(branch || '').toLowerCase();
+  const cutoff = Date.now() - KITCHEN_POLL_ACTIVE_SEC * 1000;
+  for (const [key, m] of kitchenPollers) {
+    if (String(key).toLowerCase() !== b) continue;
+    for (const v of m.values()) if (v.receipts && v.at >= cutoff) return true;
+  }
+  return false;
 }
 export function kitchenAutoPrintStatus(branch) {
   const b = String(branch || '');

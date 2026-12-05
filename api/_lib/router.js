@@ -293,7 +293,8 @@ export async function route({ method, params = {}, body, ip = '' }) {
     if (!auth.ok) return auth.response;
     if (action === 'ping') return await ping();
     // Print Server พิมพ์ออเดอร์ QR อัตโนมัติ มาดึงคิวใบครัว — จำไว้ว่าสาขานี้มีใครพิมพ์ให้อยู่ (agent = ชื่อเครื่อง จาก Print Server 1.16.0+)
-    if (action === 'getKitchenQueue') noteKitchenPoll(params.branch, params.agent, ip);
+    // receipts=1 = Print Server 1.19+ พิมพ์ใบเสร็จของบิลที่สลิปผ่านเองด้วย (หน้าขายไม่ต้องพิมพ์)
+    if (action === 'getKitchenQueue') noteKitchenPoll(params.branch, params.agent, ip, params.receipts === '1' && !!params.branch);
     const fromRead = await handleGet(action, params);
     if (fromRead) return fromRead;
     const extra = await handleExtraGet(action, params, auth.user || null);

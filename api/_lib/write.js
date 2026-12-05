@@ -259,14 +259,15 @@ export async function handleKioskPaidOrder(data) {
     });
 
     // 3) รายการรายโต๊ะ สถานะ paid — โต๊ะยังโชว์ว่ามีลูกค้า แต่ระบบไม่เก็บเงินซ้ำ
-    const tableRows = items.map(item => {
+    //    สลิปผ่านการตรวจอัตโนมัติ (skipTable) = จบในตัว ไม่ขึ้นที่โต๊ะหน้าพนักงาน — Print Server พิมพ์ใบเสร็จ + ใบครัวเอง
+    const tableRows = data.skipTable ? [] : items.map(item => {
       const opt = itemOptionText(item);
       const paidNote = '💳 ชำระแล้ว ' + orderNo;
       return [table, session, (item.food && item.food.name) || '', (item.food && item.food.nameEn) || '',
         Number(item.food && item.food.price) || 0, Number(item.quantity) || 1,
         opt ? `${opt} | ${paidNote}` : paidNote, time, 'paid', by, branchId];
     });
-    await insertRows('TableOrders', TABLE_COLS, tableRows, runner);
+    if (tableRows.length) await insertRows('TableOrders', TABLE_COLS, tableRows, runner);
 
     // 4) ส่งแต้มเข้าระบบสมาชิก (ลูกค้าใส่เลขสมาชิกก่อนสั่ง) — เข้าคิวพร้อมบิล
     await queueBill(runner, branchId, billPayload({

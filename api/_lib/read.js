@@ -4,6 +4,7 @@ import { query } from './db.js';
 import { dayStart, dayEnd } from './time.js';
 import { requestedBranch, branchFilter, defaultBranchId, getBranchAliases } from './branch.js';
 import { getMenuBranchRows, applyBranchMenu } from './menuBranch.js';
+import { claimSlipReceipts } from './kioskPayment.js';
 import {
   mapOrder, mapTableOrder, mapMenu, mapCategory, mapPromotion, mapUser, mapBranch, mapPrinter,
   mapDiscount, mapLiquor, mapWaste, mapApproval, mapOutstanding, mapShift, mapPayment,
@@ -141,6 +142,11 @@ export async function handleGet(action, params) {
     // ?branch= → Print Server ของแต่ละสาขาพิมพ์เฉพาะใบครัวของร้านตัวเอง
     case 'getKitchenQueue': {
       const branchId = requestedBranch(params);
+      // Print Server 1.19+ (receipts=1): บิลที่สลิปผ่านอัตโนมัติ → จองพิมพ์ใบเสร็จ + ปล่อยใบครัวที่พักไว้ ก่อนอ่านคิวใบครัวด้านล่าง
+      // ไม่ระบุสาขา = ไม่รับใบเสร็จ (กันพิมพ์ใบเสร็จของสาขาอื่น)
+      const receipts = params.receipts === '1' && params.branch
+        ? await claimSlipReceipts([params.branch, branchId], 'print-server:' + String(params.agent || '').slice(0, 100))
+        : undefined;
       const res = await query(
         `SELECT ${ORDER_COLS} FROM (
            SELECT TOP (200) RowId, ${ORDER_COLS} FROM dbo.Orders WHERE 1 = 1${branchFilter(branchId)} ORDER BY RowId DESC
@@ -151,7 +157,7 @@ export async function handleGet(action, params) {
          ORDER BY RowId ASC`,
         { branchId }
       );
-      return { orders: res.recordset.map(mapOrder) };
+      return receipts ? { orders: res.recordset.map(mapOrder), receipts } : { orders: res.recordset.map(mapOrder) };
     }
 
     // ?branch= → เมนูที่ปรับตามสาขา (เปิด/ปิดขาย ราคา ปริ้นเตอร์) — ไม่ส่ง = เมนูกลาง

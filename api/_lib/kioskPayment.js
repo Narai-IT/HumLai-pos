@@ -195,7 +195,7 @@ export async function respondKioskPayment(data) {
 }
 
 // ออกบิลของคำขอชำระนี้ (พนักงานกดได้รับเงินแล้ว หรือสลิปผ่านการตรวจอัตโนมัติ)
-export async function approveKioskPayment(id, by, paymentMethod) {
+export async function approveKioskPayment(id, by, paymentMethod, opts = {}) {
   const at = thaiTimeISO();
   // จองรายการก่อน (pending/awaiting → approving) กันสองเครื่องออกบิลซ้อนกัน
   // awaiting = ลูกค้ายังไม่กดแจ้งโอน แต่พนักงานเห็นเงินเข้าแล้ว ยืนยันได้เลย
@@ -216,7 +216,8 @@ export async function approveKioskPayment(id, by, paymentMethod) {
       ...payload,
       branchId: row.branchId || payload.branchId,
       sessionId: id,
-      paymentMethod
+      paymentMethod,
+      skipTable: !!opts.skipTable
     });
   } catch (err) {
     result = { success: false, error: err.message };
@@ -228,4 +229,25 @@ export async function approveKioskPayment(id, by, paymentMethod) {
   await query(`UPDATE dbo.KioskPayments SET [status] = 'approved', orderNumber = @no WHERE id = @id`, { id, no: result.orderNumber || '' });
   await markMemberMenuUsed(id, result.orderNumber || '');
   return { success: true, status: 'approved', payment: { ...mapRow(row), status: 'approved', orderNumber: result.orderNumber || '' } };
+}
+
+// ── Print Server: บิลที่สลิปผ่านอัตโนมัติ (10 นาทีล่าสุด) ที่ยังไม่มีใครพิมพ์ใบเสร็จ ──
+// จองทีละบิล (kitchenBy) กันพิมพ์ซ้ำหลายเครื่อง และปล่อยใบครัวที่พักไว้ (holdUntil) — ใบครัวมาในคิวรอบเดียวกัน หลังใบเสร็จ
+export async function claimSlipReceipts(branchIds, by) {
+  const ids = [...new Set((branchIds || []).map(b => text(b, 60)).filter(Boolean))];
+  if (!ids.length) return [];
+  const autoCutoff = thaiTimeISO(new Date(Date.now() - 10 * 60 * 1000));
+  const params = { by: text(by, 120) || 'print-server', auto: AUTO_BY, autoCutoff };
+  ids.forEach((b, i) => { params['b' + i] = b; });
+  try {
+    const res = await query(
+      `UPDATE dbo.KioskPayments SET kitchenBy = @by, holdUntil = NULL
+         OUTPUT ${COLS.split(', ').map(c => 'inserted.' + c).join(', ')}
+        WHERE [status] = 'approved' AND respondedBy = @auto AND kitchenBy IS NULL AND respondedAt >= @autoCutoff
+          AND branchId IN (${ids.map((_, i) => '@b' + i).join(', ')})`, params);
+    return res.recordset.map(mapRow).sort((a, b) => String(a.respondedAt).localeCompare(String(b.respondedAt)));
+  } catch (err) {
+    console.error('claimSlipReceipts:', err.message);
+    return [];
+  }
 }

@@ -125,7 +125,8 @@ const fetchGas = async (action, timeoutMs = 20000) => {
 // คิวใบครัวแบบเบา ๆ — ถ้าปลายทางที่ตั้งไว้ยังไม่มี action นี้ ให้ถอยไปใช้ getLive แบบเดิม
 const fetchQueue = async () => {
   if (!legacyGas) {
-    const data = await fetchGas('getKitchenQueue&agent=' + encodeURIComponent(AGENT_NAME));
+    // receipts=1 → ระบบส่งบิลที่สลิปผ่านอัตโนมัติมาให้พิมพ์ใบเสร็จด้วย (เฉพาะ Print Server ที่รู้สาขาของตัวเอง)
+    const data = await fetchGas('getKitchenQueue&agent=' + encodeURIComponent(AGENT_NAME) + (configBranch() ? '&receipts=1' : ''));
     if (!data || data.error !== 'Unknown GET action') return data;
     legacyGas = true;
     console.warn('[auto-print] ปลายทางที่ตั้งไว้ยังไม่รู้จัก getKitchenQueue — ใช้ getLive แทน (อัปเดต API เป็นเวอร์ชันใหม่จะเบากว่า)');
@@ -415,6 +416,52 @@ const printOrder = async (order, menu) => {
   };
 };
 
+// ── ใบเสร็จของบิลที่ลูกค้าสแกน QR แล้วสลิปผ่านการตรวจอัตโนมัติ ──
+// ระบบจองบิลให้เครื่องนี้แล้ว (ส่งมาครั้งเดียว) → พิมพ์ที่เครื่องใบเสร็จ ไม่เปิดลิ้นชัก (จ่ายด้วยการโอน)
+// พิมพ์ไม่ออก (เครื่องพิมพ์ดับ) → ลองใหม่รอบถัดไป สูงสุด MAX_ATTEMPTS ครั้ง
+let receiptQueue = [];   // [{ p, tries }]
+const money2 = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const receiptPrinter = () => printerByType('receipt') || printersWithIp().find(p => p.type !== 'queue') || null;
+export const slipReceiptOrder = (p, header = config.header) => {
+  const table = String(p.tableNo || '');
+  return {
+    id: p.orderNumber,
+    orderNumber: p.orderNumber,
+    dining: p.dining || '',
+    noDrawer: true,
+    paid: true,
+    customerDetails: { name: table ? `โต๊ะ ${table}` : (p.dining || '') },
+    items: (p.items || []).map(it => ({
+      isFlattened: true,
+      name: it.qty > 1 ? `${it.name} (x${it.qty})` : it.name,
+      amount: Number(it.amount) || 0,
+      subItems: it.options ? String(it.options).split(', ').filter(Boolean) : []
+    })),
+    summary: [{ label: 'ชำระโดย', value: 'เงินโอน (ตรวจสลิปอัตโนมัติ)', group: 'pay' }],
+    total: money2(p.total),
+    ...(header ? { header } : {})
+  };
+};
+const printSlipReceipts = async (incoming = []) => {
+  incoming.forEach(p => { if (p && p.id && !receiptQueue.some(x => x.p.id === p.id)) receiptQueue.push({ p, tries: 0 }); });
+  if (!receiptQueue.length) return 0;
+  const printer = receiptPrinter();
+  let ok = 0;
+  const left = [];
+  for (const r of receiptQueue) {
+    const res = printer
+      ? await printTicket({ ip: printer.ip, orderData: slipReceiptOrder(r.p), printerType: 'receipt' }).catch(e => ({ success: false, error: e.message }))
+      : { success: false, error: 'ยังไม่ได้ตั้งเครื่องพิมพ์ใบเสร็จ' };
+    if (res && res.success) { ok += 1; console.log(`[auto-print] ใบเสร็จบิล ${r.p.orderNumber} (สลิปผ่าน) พิมพ์แล้ว`); continue; }
+    r.tries += 1;
+    status.lastError = `ใบเสร็จบิล ${r.p.orderNumber}: ${(res && res.error) || 'พิมพ์ไม่สำเร็จ'}`;
+    console.error(`[auto-print] ใบเสร็จบิล ${r.p.orderNumber} พิมพ์ไม่สำเร็จ (ครั้งที่ ${r.tries}): ${(res && res.error) || '-'}`);
+    if (r.tries < MAX_ATTEMPTS) left.push(r);
+  }
+  receiptQueue = left;
+  return ok;
+};
+
 // ── รอบการทำงานหลัก ─────────────────────────────────────────
 export const pollOnce = async ({ force = false } = {}) => {
   if (!config.enabled && !force) return { skipped: 'ปิดสวิตช์อยู่' };
@@ -426,6 +473,12 @@ export const pollOnce = async ({ force = false } = {}) => {
     status.lastPollAt = new Date().toISOString();
     status.lastError = null;
 
+    // ใบเสร็จของบิลที่สลิปผ่าน พิมพ์ก่อนใบครัวของบิลเดียวกัน (ใบครัวอยู่ในคิวรอบนี้แล้ว)
+    const slipReceipts = Array.isArray(data && data.receipts) ? data.receipts : [];
+    if (slipReceipts.length || receiptQueue.length) await getMenu();   // โหลดรายการเครื่องพิมพ์ของสาขาก่อน (มากับเมนู)
+    const receiptsPrinted = await printSlipReceipts(slipReceipts);
+    const slipOrderNos = new Set(slipReceipts.map(p => String(p.orderNumber || '')));
+
     const orders = buildOrdersFromRows(Array.isArray(data && data.orders) ? data.orders : []);
     const pending = orders.filter(o => o.status === 'pending');
     status.pendingSeen = pending.length;
@@ -434,15 +487,16 @@ export const pollOnce = async ({ force = false } = {}) => {
     if (!baselineDone) {
       baselineDone = true;
       if (!config.printBacklogOnStart) {
-        pending.forEach(o => printed.add(orderKey(o)));
+        // บิลสลิปผ่านที่เพิ่งได้ใบเสร็จรอบนี้ ยังต้องออกใบครัว — ไม่นับเป็นบิลค้าง
+        pending.filter(o => !slipOrderNos.has(String(o.orderNumber))).forEach(o => printed.add(orderKey(o)));
         saveState();
         console.log(`[auto-print] เริ่มทำงาน — ข้ามบิลค้าง ${pending.length} ใบ (ตั้ง printBacklogOnStart=true ถ้าอยากให้พิมพ์ย้อนหลัง)`);
-        return { baseline: pending.length };
+        if (!pending.some(o => slipOrderNos.has(String(o.orderNumber)))) return { baseline: pending.length };
       }
     }
 
     const fresh = pending.filter(o => !isPrinted(o));
-    if (fresh.length === 0) return { printed: 0, pending: pending.length };
+    if (fresh.length === 0) return { printed: 0, pending: pending.length, receipts: receiptsPrinted };
 
     const menu = await getMenu();
     let okCount = 0;
@@ -470,7 +524,7 @@ export const pollOnce = async ({ force = false } = {}) => {
       }
     }
     saveState();
-    return { printed: okCount, pending: pending.length, tried: fresh.length };
+    return { printed: okCount, pending: pending.length, tried: fresh.length, receipts: receiptsPrinted };
   } catch (e) {
     status.lastError = e.message;
     console.error('[auto-print] ดึงออเดอร์ไม่สำเร็จ:', e.message);
