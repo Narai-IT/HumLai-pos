@@ -134,6 +134,8 @@ const PUBLIC = new Set(['ping', 'login', 'logActivity', 'getStatic', 'getKitchen
   // ลูกค้าแนบสลิปโอนเงิน (ตรวจกับ EasySlip) — จำกัดครั้งต่อบิล/ต่อเครื่องใน slipVerify.js
   'kioskVerifySlip',
   'claimPrintJobs', 'reportPrintJob',
+  // Print Server แจ้งใบครัวที่พิมพ์ไม่ออก — รับเฉพาะเลขบิลที่มีจริง (printQueue.js)
+  'reportKitchenPrintFail',
   // จอเรียกคิวหน้าร้าน / ลูกค้าสแกน QR บนบัตรคิว — ไม่มีชื่อ/เบอร์ลูกค้าในผลลัพธ์
   'queueBoard', 'queueStatus', 'queueVoice',
   'memberMenuQuota', 'memberMenuConfig',
@@ -192,7 +194,7 @@ async function noPinYet() {
 }
 
 // อ่านข้อมูลรายสาขาของหลังบ้าน — พนักงานสาขาเห็นเฉพาะสาขาตัวเองเสมอ (แม้ไม่ได้ส่ง ?branch= มา)
-const BRANCH_READS = new Set(['getSlipChecks', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
+const BRANCH_READS = new Set(['getKitchenPrintFails', 'getSlipChecks', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
 
 const RANK = { staff: 1, cashier: 2, admin: 3 };
 const need = (action) => {

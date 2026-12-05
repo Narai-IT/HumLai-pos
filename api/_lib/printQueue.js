@@ -314,3 +314,67 @@ export function kitchenAutoPrintStatus(branch) {
   list.sort((x, y) => x.secondsAgo - y.secondsAgo);
   return { active: list.length > 0, pollers: list };
 }
+
+// ── ใบครัวที่ Print Server พิมพ์อัตโนมัติไม่ออก (ลองครบแล้ว) → หน้าขายของสาขาขึ้นเตือน พร้อมปุ่มพิมพ์ใหม่ ──
+// Print Server ไม่มีคนล็อกอิน (ไม่ใช่ทุกร้านเปิดกุญแจคิวงานพิมพ์) จึงรับแจ้งแบบสาธารณะ แต่ต้องเป็นเลขบิลที่มีจริงของสาขานั้น
+// และเก็บได้จำกัดจำนวน — แย่สุดคือมีคนแจ้งปลอมให้บิลจริงขึ้นเตือน พนักงานกดปิดได้
+// เก็บในหน่วยความจำ (รีสตาร์ท API แล้วหาย — ใบครัวที่ค้างก่อนหน้านั้นต้องดูที่เครื่องพิมพ์เอง)
+const KITCHEN_FAIL_TTL_MS = 12 * 60 * 60 * 1000;
+const KITCHEN_FAIL_MAX = 30;
+const kitchenFails = new Map();   // branch (ตัวเล็ก) → [{ id, orderNumber, at, agent, error, tickets }]
+const failKey = (b) => String(b || '').trim().toLowerCase();
+const pruneFails = (key) => {
+  const cutoff = Date.now() - KITCHEN_FAIL_TTL_MS;
+  const list = (kitchenFails.get(key) || []).filter(f => f.at >= cutoff);
+  kitchenFails.set(key, list);
+  return list;
+};
+const cleanTicket = (t) => {
+  if (!t || typeof t !== 'object') return null;
+  const ip = text(t.ip, 64);
+  const od = t.orderData && typeof t.orderData === 'object' ? t.orderData : null;
+  if (!ip || !od || !Array.isArray(od.items) || !od.items.length) return null;
+  const json = JSON.stringify(od);
+  if (json.length > 20000) return null;
+  return {
+    ip,
+    printer: text(t.printer, 80) || ip,
+    error: text(t.error, 300),
+    items: od.items.slice(0, 40).map(i => text(i && (i.name || (i.food && i.food.name)), 120)).filter(Boolean),
+    orderData: JSON.parse(json)
+  };
+};
+
+export async function reportKitchenPrintFail(data) {
+  const orderNumber = text(data.orderNumber, 40);
+  if (!orderNumber) return { success: false, error: 'ไม่มีเลขบิล' };
+  const tickets = (Array.isArray(data.tickets) ? data.tickets.slice(0, 10) : []).map(cleanTicket).filter(Boolean);
+  if (!tickets.length) return { success: false, error: 'ไม่มีใบที่พิมพ์ไม่ออก' };
+  const branch = text(data.branch, 64);
+  const res = await query(
+    `SELECT TOP (1) BranchId FROM dbo.Orders WHERE OrderNumber = @n${branch ? ' AND BranchId = @b' : ''}`,
+    { n: orderNumber, ...(branch ? { b: branch } : {}) }
+  );
+  if (!res.recordset.length) return { success: false, error: 'ไม่พบบิลนี้' };
+  const key = failKey(res.recordset[0].BranchId || branch);
+  const list = pruneFails(key).filter(f => f.orderNumber !== orderNumber);
+  list.unshift({
+    id: crypto.randomUUID(), orderNumber, at: Date.now(),
+    agent: text(data.agent, 120), error: text(data.error, 500), tickets
+  });
+  kitchenFails.set(key, list.slice(0, KITCHEN_FAIL_MAX));
+  return { success: true };
+}
+
+export function getKitchenPrintFails(params = {}) {
+  const list = pruneFails(failKey(params.branch));
+  return { success: true, fails: list.map(f => ({ ...f, at: new Date(f.at).toISOString() })) };
+}
+
+export function dismissKitchenPrintFail(data) {
+  const key = failKey(data.branchId || data.branch);
+  const id = text(data.id, 60);
+  const list = pruneFails(key);
+  kitchenFails.set(key, list.filter(f => f.id !== id));
+  return { success: true, removed: list.length !== kitchenFails.get(key).length };
+}

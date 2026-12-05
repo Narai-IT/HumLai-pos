@@ -55,6 +55,7 @@ const isPrinted = (o) => {
   return !Number.isFinite(t) || t < legacyBefore;
 };
 let attempts = new Map();    // เลขบิล -> จำนวนครั้งที่พิมพ์ไม่สำเร็จ
+let ticketsDone = new Map(); // บิล (orderKey) -> ใบที่พิมพ์ออกแล้ว ระหว่างลองใหม่ (ลองใหม่เฉพาะใบที่ไม่ออก)
 let baselineDone = false;    // รอบแรกหลังเปิดสวิตช์ = ถือว่าบิลที่ค้างอยู่พิมพ์ไปแล้ว
 let timer = null;
 let polling = false;
@@ -335,8 +336,10 @@ const CHANNEL_PRICE_NAMES = new Set(['ปกติ', 'ราคาปกติ',
   'deli', 'delivery', 'เดลิเวอรี่', 'lineman', 'grab', 'shopee']);
 const isChannelPriceLabel = (raw) => CHANNEL_PRICE_NAMES.has(String(raw ?? '').replace(/^\s*(↳|•)\s*/, '').trim().toLowerCase());
 
-// พิมพ์ 1 บิล แยกใบตามเครื่องพิมพ์ของแต่ละเมนู — คืน { success, printed, total, error }
-const printOrder = async (order, menu) => {
+// พิมพ์ 1 บิล แยกใบตามเครื่องพิมพ์ของแต่ละเมนู — คืน { success, printed, total, error, doneKeys, failedTickets }
+// done = ใบที่พิมพ์ออกแล้วในรอบก่อน (ลองใหม่เฉพาะใบที่ไม่ออก — เครื่องดื่มไม่ออกซ้ำเพราะเครื่องครัวดับ)
+const ticketKey = (printer, items) => `${String(printer.ip || printer.id).trim().toLowerCase()}|${JSON.stringify(items.map(i => [i.name, i.subItems || []]))}`;
+const printOrder = async (order, menu, done = new Set()) => {
   const groups = new Map();
   // รวมตามเครื่องจริง (IP) — เครื่องเดียวกันที่ตั้งไว้สองรายการออกใบเดียว
   const keyOf = (printer) => String(printer.ip || printer.id).trim().toLowerCase();
@@ -397,13 +400,13 @@ const printOrder = async (order, menu) => {
   for (const { printer, items } of groups.values()) {
     const tickets = printsSeparately(printer) ? items.map(i => [i]) : [items];
     for (const ticketItems of tickets) {
-      const res = await printTicket({
-        ip: printer.ip,
-        // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (เดิมออกเป็นใบเสร็จมีหัวร้าน + เปิดลิ้นชัก)
-        printerType: 'kitchen',
-        orderData: { ...order, items: ticketItems, printStyle: effectivePrintStyle(printer), ...(config.header ? { header: config.header } : {}) }
-      });
-      results.push({ printer, ...res });
+      const key = ticketKey(printer, ticketItems);
+      if (done.has(key)) continue;
+      // ใบสั่งอาหารเป็นใบครัวเสมอ แม้ไปออกเครื่องที่ตั้งเป็น "ใบเสร็จ" (เดิมออกเป็นใบเสร็จมีหัวร้าน + เปิดลิ้นชัก)
+      const orderData = { ...order, items: ticketItems, printStyle: effectivePrintStyle(printer), ...(config.header ? { header: config.header } : {}) };
+      const res = await printTicket({ ip: printer.ip, printerType: 'kitchen', orderData })
+        .catch(e => ({ success: false, error: e.message }));
+      results.push({ printer, key, orderData, ...res });
     }
   }
 
@@ -412,8 +415,29 @@ const printOrder = async (order, menu) => {
     success: failed.length === 0,
     printed: results.length - failed.length,
     total: results.length,
+    doneKeys: results.filter(r => r.success).map(r => r.key),
+    failedTickets: failed.map(f => ({ printer: f.printer.name || f.printer.ip, ip: f.printer.ip, error: f.error || 'พิมพ์ไม่สำเร็จ', orderData: f.orderData })),
     error: failed.length ? failed.map(f => `${f.printer.name || f.printer.ip}: ${f.error}`).join(' | ') : null
   };
+};
+
+// ใบครัวที่ลองครบแล้วยังไม่ออก → แจ้งระบบ หน้าขายของสาขาขึ้นเตือนพร้อมปุ่มพิมพ์ใหม่ (API รุ่นเก่าไม่รู้จัก = ข้ามไปเงียบ ๆ)
+const reportKitchenFail = async (order, res) => {
+  try {
+    const r = await fetch(config.gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({
+        action: 'reportKitchenPrintFail', branch: configBranch(), agent: AGENT_NAME,
+        orderNumber: order.orderNumber, error: res.error || '', tickets: res.failedTickets || []
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await r.json().catch(() => null);
+    if (!data || !data.success) console.warn(`[auto-print] แจ้งหน้าขายเรื่องบิล ${order.orderNumber} ไม่สำเร็จ:`, (data && data.error) || `HTTP ${r.status}`);
+  } catch (e) {
+    console.warn(`[auto-print] แจ้งหน้าขายเรื่องบิล ${order.orderNumber} ไม่สำเร็จ:`, e.message);
+  }
 };
 
 // ── ใบเสร็จของบิลที่ลูกค้าสแกน QR แล้วสลิปผ่านการตรวจอัตโนมัติ ──
@@ -501,12 +525,15 @@ export const pollOnce = async ({ force = false } = {}) => {
     const menu = await getMenu();
     let okCount = 0;
     for (const order of fresh) {
-      const res = await printOrder(order, menu);
       const key = String(order.orderNumber);
       const doneKey = orderKey(order);
+      const done = ticketsDone.get(doneKey) || new Set();
+      const res = await printOrder(order, menu, done);
+      (res.doneKeys || []).forEach(k => done.add(k));
       if (res.success) {
         printed.add(doneKey);
         attempts.delete(key);
+        ticketsDone.delete(doneKey);
         okCount += 1;
         status.printedCount += 1;
         status.lastPrintAt = new Date().toISOString();
@@ -514,12 +541,15 @@ export const pollOnce = async ({ force = false } = {}) => {
       } else {
         const tries = (attempts.get(key) || 0) + 1;
         attempts.set(key, tries);
+        ticketsDone.set(doneKey, done);
         status.lastError = `บิล ${key}: ${res.error}`;
         console.error(`[auto-print] บิล ${key} พิมพ์ไม่สำเร็จ (ครั้งที่ ${tries}): ${res.error}`);
         if (tries >= MAX_ATTEMPTS) {
           printed.add(doneKey); // เลิกลอง ไม่งั้นจะวนพิมพ์บิลเดิมไม่จบ
           attempts.delete(key);
-          console.error(`[auto-print] เลิกลองบิล ${key} แล้ว — สั่งพิมพ์ซ้ำเองได้ที่หน้าครัว`);
+          ticketsDone.delete(doneKey);
+          console.error(`[auto-print] เลิกลองบิล ${key} แล้ว — หน้าขายจะขึ้นเตือนให้กดพิมพ์ใหม่`);
+          reportKitchenFail(order, res);
         }
       }
     }

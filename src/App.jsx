@@ -17,6 +17,7 @@ const SalesSummaryModal = lazy(() => import('./components/SalesSummaryModal'));
 const TaxInvoicePage = lazy(() => import('./components/TaxInvoicePage'));
 const VoidBillPage = lazy(() => import('./components/VoidBillPage'));
 const KioskPaymentAlerts = lazy(() => import('./components/KioskPaymentAlerts'));
+const KitchenPrintFailAlerts = lazy(() => import('./components/KitchenPrintFailAlerts'));
 const CheckoutModal = lazy(() => import('./components/CheckoutModal'));
 // โหลดแบบ lazy: หน้าหลังบ้าน/ครัว/เหล้า/บิลค้าง ไม่ต้องโหลดตอนเปิดหน้าร้าน → เริ่มแอปไวขึ้น
 const AdminLayout = lazy(() => import('./components/admin/AdminLayout'));
@@ -2113,6 +2114,13 @@ function App() {
             allMenu={allMenu.length > 0 ? allMenu : liveMenu}
             onApproved={() => { refreshTableOrders(); fetchOrdersFromSheet(); }}
           />
+        </Suspense>
+      )}
+
+      {/* ใบครัวที่ Print Server พิมพ์อัตโนมัติไม่ออก → แถบแดงด้านบน + ปุ่มพิมพ์ใหม่ */}
+      {currentUser && !isKioskPath && !isLandingPath && (
+        <Suspense fallback={null}>
+          <KitchenPrintFailAlerts branchId={branchKey} />
         </Suspense>
       )}
 
