@@ -21,6 +21,8 @@ const DINE_IN_LABEL = 'ทานที่ร้าน';
 // รูปเมนูขยาย: ใช้สองนิ้วซูม/ลากดู, แตะสองครั้งที่รูปเพื่อซูมเข้า-ออก
 // ตอนซูมอยู่ แตะพื้นที่ว่างจะคืนขนาดเดิม (ยังไม่ปิด) — ตอนไม่ซูม แตะพื้นที่ว่างจะปิดรูป
 const MAX_ZOOM = 4;
+// เปิดหน้า QR ไว้นานเท่านี้แล้วยังไม่แนบสลิป → แถบเตือนด้านบน (+ สั่นเบา ๆ บน Android)
+const SLIP_NUDGE_MS = 2 * 60 * 1000;
 const DOUBLE_TAP_ZOOM = 2.5;
 const ZoomableImage = ({ food, alt, onBackdropTap, hint }) => {
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
@@ -1128,6 +1130,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       return;
     }
     const snap = makeSnap();
+    setSlipTriedFor(paySessionRef.current);
     setSlip({ phase: 'checking', preview: image });
     const res = onVerifySlip ? await onVerifySlip(paySessionRef.current, image) : { success: false, error: 'ระบบยังไม่พร้อม' };
     if (res && res.success && res.status === 'approved') {
@@ -1144,6 +1147,46 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     }
     if (res && res.disabled) setSlipOn(false);
     setSlip({ phase: res && res.disabled ? 'error' : 'failed', preview: image, reason: (res && res.error) || '', checks: null, noRetry: !!(res && (res.tooMany || res.disabled)) });
+  };
+
+  // ── เตือนลูกค้าที่เปิดหน้า QR แล้วยังไม่แนบสลิป (เฉพาะสาขาที่เปิดตรวจสลิป) ──
+  //   'back' = เพิ่งกลับมาจากแอปอื่น (ส่วนใหญ่คือแอปธนาคาร) → หน้าต่างถาม "โอนเสร็จแล้วใช่ไหม?" ขึ้นทุกครั้งที่กลับมา
+  //   'late' = อยู่หน้านี้ครบ SLIP_NUDGE_MS แล้ว → แถบเตือนด้านบน ครั้งเดียวต่อรายการ
+  // แนบสลิปไปแล้ว (ผ่านหรือไม่ผ่าน) / พนักงานยืนยันแล้ว / ออกจากหน้า QR = เลิกเตือน
+  const [slipNudge, setSlipNudge] = useState('');
+  const [slipTriedFor, setSlipTriedFor] = useState('');
+  const slipPickAtRef = useRef(0);       // เวลาที่เปิดคลังรูปเลือกสลิป — กลับมาจากคลังรูปไม่นับว่า "กลับจากแอปธนาคาร"
+  const hiddenAtRef = useRef(0);
+  const lateNudgedRef = useRef('');
+  const nudgeWanted = screen === 'pay' && !payStage && slipOn && qrLive && payTotal > 0 && !slip
+    && !!paySessionRef.current && slipTriedFor !== paySessionRef.current;
+  const nudgeWantedRef = useRef(false);
+  nudgeWantedRef.current = nudgeWanted;
+  useEffect(() => { if (!nudgeWanted) setSlipNudge(''); }, [nudgeWanted]);
+  useEffect(() => {
+    if (!nudgeWanted) return undefined;
+    const session = paySessionRef.current;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') { hiddenAtRef.current = Date.now(); return; }
+      const away = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+      hiddenAtRef.current = 0;
+      if (away < 4000) return;                                        // สลับแอปแป๊บเดียว ไม่ใช่ไปโอน
+      if (Date.now() - slipPickAtRef.current < 120000) return;        // กลับมาจากหน้าเลือกรูปสลิป
+      setTimeout(() => { if (nudgeWantedRef.current) setSlipNudge('back'); }, 450);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    const t = lateNudgedRef.current === session ? null : setTimeout(() => {
+      if (!nudgeWantedRef.current) return;
+      lateNudgedRef.current = session;
+      setSlipNudge(prev => prev || 'late');
+      try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch { /* iPhone ไม่รองรับ */ }
+    }, SLIP_NUDGE_MS);
+    return () => { document.removeEventListener('visibilitychange', onVis); if (t) clearTimeout(t); };
+  }, [nudgeWanted]);
+  const openSlipPicker = () => {
+    setSlipNudge('');
+    slipPickAtRef.current = Date.now();
+    if (slipInputRef.current) slipInputRef.current.click();
   };
 
   // ระหว่างรอ — ถามสถานะทุก 3 วินาที (เก็บฟังก์ชันไว้ใน ref: หน้าหลัก render ใหม่บ่อย ไม่ให้ตัวจับเวลาเริ่มใหม่ทุกครั้ง)
@@ -1959,6 +2002,50 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   );
 
   // ── หน้าต่างผลตรวจสลิป: กำลังตรวจ / ไม่ผ่าน (เหตุผล + แนบใหม่) / ตรวจอัตโนมัติไม่ได้ (รอพนักงาน) ──
+  // เตือนแนบสลิป: 'back' = หน้าต่างล่างจอ · 'late' = แถบด้านบน
+  const renderSlipNudge = () => (slipNudge === 'back' ? (
+    <div role="dialog" aria-modal="true" aria-label={th ? 'แนบสลิปโอนเงิน' : 'Attach transfer slip'} data-testid="slip-nudge-sheet"
+      onClick={() => setSlipNudge('')}
+      style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: 520, borderRadius: '22px 22px 0 0', padding: '22px 18px calc(20px + env(safe-area-inset-bottom))', boxShadow: '0 -10px 30px rgba(0,0,0,0.2)' }}>
+        <div style={{ width: 44, height: 5, borderRadius: 9, background: '#e2e8f0', margin: '-8px auto 14px' }} />
+        <div style={{ fontSize: '2.4rem', textAlign: 'center' }} aria-hidden="true">🧾</div>
+        <div style={{ fontWeight: 900, fontSize: '1.25rem', color: '#0f172a', textAlign: 'center', marginTop: 4 }}>
+          {th ? 'โอนเงินเสร็จแล้วใช่ไหม?' : 'Done paying?'}
+        </div>
+        <div style={{ color: '#475569', fontSize: '0.92rem', textAlign: 'center', lineHeight: 1.55, margin: '8px 4px 14px' }}>
+          {th ? <>แนบสลิปตอนนี้ ระบบตรวจให้ทันที<br />แล้ว<b style={{ color: '#c2410c' }}>ส่งอาหารเข้าครัวเลย</b> ไม่ต้องรอพนักงาน</> : <>Attach your slip now — we check it instantly<br />and <b style={{ color: '#c2410c' }}>send your order to the kitchen</b>.</>}
+        </div>
+        <div style={{ background: '#fff7ed', border: '1.5px solid #fed7aa', borderRadius: 12, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', fontWeight: 800, color: '#9a3412', marginBottom: 14 }}>
+          <span>{th ? 'ยอดที่ต้องโอน' : 'Amount'}</span><span>฿{payTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+        </div>
+        <button type="button" onClick={openSlipPicker} data-testid="slip-nudge-attach"
+          style={{ ...bigBtnStyle(ORANGE, false), boxShadow: '0 8px 20px rgba(217,119,6,0.35)' }}>
+          <Paperclip size={21} /> {th ? 'แนบสลิปเลย' : 'Attach slip'}
+        </button>
+        <button type="button" onClick={() => setSlipNudge('')}
+          style={{ width: '100%', border: 'none', background: 'none', color: '#64748b', fontWeight: 700, fontSize: '0.9rem', padding: '12px 0 0', fontFamily: 'inherit', cursor: 'pointer' }}>
+          {th ? 'ยังไม่ได้โอน' : 'Not yet'}
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div role="alert" data-testid="slip-nudge-banner"
+      style={{ position: 'fixed', left: 10, right: 10, top: 'calc(10px + env(safe-area-inset-top))', zIndex: 2900, maxWidth: 520, margin: '0 auto', background: '#fffbeb', border: '2px solid #f59e0b', borderRadius: 16, padding: '10px 10px 10px 14px', boxShadow: '0 10px 28px rgba(0,0,0,0.18)', display: 'flex', gap: 10, alignItems: 'center' }}>
+      <div style={{ fontSize: '1.6rem' }} aria-hidden="true">⏰</div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 900, color: '#92400e', fontSize: '0.98rem' }}>{th ? 'ยังไม่ได้แนบสลิป' : 'Slip not attached yet'}</div>
+        <div style={{ color: '#a16207', fontSize: '0.8rem', lineHeight: 1.4, fontWeight: 600 }}>{th ? 'โอนแล้วแนบสลิป อาหารจะเข้าครัวทันที' : 'Paid? Attach the slip to send your order to the kitchen.'}</div>
+      </div>
+      <button type="button" onClick={openSlipPicker} data-testid="slip-nudge-attach"
+        style={{ border: 'none', borderRadius: 11, padding: '10px 12px', fontWeight: 900, color: '#fff', background: '#d97706', fontSize: '0.88rem', whiteSpace: 'nowrap', fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+        <Paperclip size={16} /> {th ? 'แนบเลย' : 'Attach'}
+      </button>
+      <button type="button" aria-label={th ? 'ปิด' : 'Close'} onClick={() => setSlipNudge('')}
+        style={{ border: 'none', background: 'none', color: '#a16207', fontSize: '1.1rem', fontWeight: 900, padding: '4px 2px', cursor: 'pointer', fontFamily: 'inherit' }}>✕</button>
+    </div>
+  ));
+
   const renderSlipSheet = () => {
     const checking = slip.phase === 'checking';
     const failed = slip.phase === 'failed';
@@ -2275,6 +2362,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
         </div>
 
         {slip && renderSlipSheet()}
+        {slipNudge && !slip && renderSlipNudge()}
         <div style={footerStyle}>
           {payTotal <= 0 ? (
             // ไม่ต้องโอน (คูปอง/ของฟรีครอบคลุมทั้งบิล) — กดยืนยันสั่งเอง
@@ -2290,8 +2378,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
             {slipOn && qrLive && (
               <>
                 <input ref={slipInputRef} type="file" accept="image/*" onChange={handleSlipFile} style={{ display: 'none' }} data-testid="slip-input" />
-                <button onClick={() => slipInputRef.current && slipInputRef.current.click()} disabled={!!(slip && slip.phase === 'checking')}
-                  style={{ ...bigBtnStyle(ORANGE, false), marginBottom: '0.5rem', boxShadow: '0 8px 20px rgba(217,119,6,0.35)' }}>
+                <button onClick={openSlipPicker} disabled={!!(slip && slip.phase === 'checking')} data-testid="slip-attach"
+                  style={{ ...bigBtnStyle(ORANGE, false), marginBottom: '0.5rem', boxShadow: slipNudge === 'late' ? '0 0 0 4px #fde68a, 0 0 0 8px rgba(245,158,11,0.35), 0 8px 20px rgba(217,119,6,0.35)' : '0 8px 20px rgba(217,119,6,0.35)' }}>
                   <Paperclip size={21} /> {th ? 'แนบสลิปโอนเงิน' : 'Attach transfer slip'}
                 </button>
               </>
