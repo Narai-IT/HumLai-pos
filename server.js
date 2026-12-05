@@ -7,7 +7,8 @@ import { registerAutoPrint } from './auto-print.js';
 import { registerPrintQueue } from './print-queue.js';
 
 const SERVER_NAME = 'humlai-print-server';
-const SERVER_VERSION = '1.18.0';   // 1.18.0 = ใบครัวสำเนา (ผู้จัดการพิมพ์ซ้ำ มีแถบ "สำเนา — ไม่ต้องทำเพิ่ม")
+const SERVER_VERSION = '1.18.1';   // 1.18.1 = พิมพ์อัตโนมัติ (QR) ใช้หมวด/เครื่องพิมพ์ล่าสุดจากระบบ ไม่ค้างค่าเก่า
+// 1.18.0 = ใบครัวสำเนา (ผู้จัดการพิมพ์ซ้ำ มีแถบ "สำเนา — ไม่ต้องทำเพิ่ม")
 // ความสามารถที่ Print Server ตัวนี้มี — หน้าเว็บใช้เช็คว่าเครื่องนี้รันโค้ดเวอร์ชันใหม่พอไหม
 // (เครื่องที่ยังรันตัวเก่าจะไม่มี features กลับมา หน้าเว็บจะได้บอกให้อัปเดตแทนที่จะฟ้อง 404 เฉย ๆ)
 const SERVER_FEATURES = ['autoPrint', 'privateNetwork', 'taxInvoice', 'printerStatus', 'printSteps', 'printQueue', 'payQr', 'paperWidth', 'printStyle', 'optionRouting', 'kanitTicket', 'voidBill', 'kitchenCopy'];

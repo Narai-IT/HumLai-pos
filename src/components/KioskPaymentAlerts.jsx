@@ -3,17 +3,14 @@ import { API_URL } from '../utils/api';
 import { printKitchenOrder, getPrinterByType } from '../utils/printerRouting';
 import { runAutoPrintNow, getKitchenAutoPrintStatus, sendPrintJob } from '../utils/printServer';
 
-// ── ลูกค้าสแกน QR สั่งอาหาร → เด้งการ์ดที่หน้าขายของสาขานั้น ตั้งแต่ลูกค้าเปิดหน้า QR ชำระเงิน ──
-// awaiting = ลูกค้าเปิด QR แล้ว ยังไม่กดแจ้งโอน (การ์ดสีฟ้า) · pending = ลูกค้ากด "ฉันโอนเงินแล้ว" (การ์ดสีส้ม/แดง)
-// ทั้งสองแบบกดยืนยันได้ทันทีที่เห็นเงินเข้า ลูกค้าย้อนกลับไปแก้ตะกร้า = การ์ดหายเอง
-// หลายโต๊ะพร้อมกัน = การ์ดซ้อนกัน รอนานสุดอยู่บน · การ์ดเต็ม 2 ใบแรก ที่เหลือย่อเป็นแถบ (กดเพื่อขยาย)
+// ── ลูกค้าสแกน QR สั่งอาหาร → แถบสถานะการชำระเงินมุมล่างซ้ายของหน้าขายสาขานั้น (ไม่เด้งบังจอ ไม่มีเสียง) ──
+// awaiting = ลูกค้าเปิด QR แล้ว ยังไม่กดแจ้งโอน · pending = ลูกค้ากด "ฉันโอนเงินแล้ว" · แนบสลิปแต่ตรวจไม่ผ่าน = สีแดง
+// แตะรายการ = ดูรายละเอียด/ยืนยันเงินเข้าเอง (กรณีสลิปไม่ผ่านหรือลูกค้าไม่ได้แนบสลิป)
+// สลิปผ่านการตรวจอัตโนมัติ = ออกบิลเอง เครื่องแรกที่เห็นพิมพ์ใบเสร็จที่แคชเชียร์ + ใบครัว ไม่ต้องกดอะไร
 // ทุกเครื่องหน้าขายของสาขาเดียวกันเห็นชุดเดียวกัน ใครกดก่อน เครื่องอื่นหายเองในรอบดึงถัดไป
-// เสียงเตือนดังต่อเนื่องจนกว่าจะไม่เหลือรายการรอยืนยัน
 
 const POLL_MS = 5000;
-// เสียงหนึ่งชุดยาว ~1 วินาที → เริ่มชุดใหม่ทุก 1.25 วินาที = ดังต่อเนื่อง
-const RING_EVERY_MS = 1250;
-const FULL_CARDS = 2;
+const DOCK_KEY = 'kiosk_pay_dock_open';
 
 const money = (n) => (Number(n) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const minutesAgo = (iso) => {
@@ -30,66 +27,6 @@ const tableLabel = (p) => {
   const t = String(p.tableNo || '').trim();
   if (!t || t === p.dining || /^(takehome|ทานที่ร้าน|ห่อกลับบ้าน)$/i.test(t)) return p.dining || 'สั่งเอง';
   return /^\d+$/.test(t) ? `โต๊ะ ${t}` : t;
-};
-
-// ── เสียงเตือน (สร้างจากเบราว์เซอร์ ไม่ต้องมีไฟล์เสียง) ──
-// "ติ๊ง-ต่อง-ติ๊ง" 2 รอบ เสียงแหลมช่วง 1–2 kHz ที่ลำโพงแท็บเล็ต/มือถือเล่นได้ดังที่สุด
-// ผ่านตัวบีบเสียง (compressor) ให้ดังเต็มที่โดยไม่แตก
-let audioCtx = null;
-let master = null;
-const getCtx = () => {
-  if (!audioCtx) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    audioCtx = new AC();
-    const comp = audioCtx.createDynamicsCompressor();
-    comp.threshold.value = -18;
-    comp.knee.value = 6;
-    comp.ratio.value = 8;
-    comp.attack.value = 0.002;
-    comp.release.value = 0.15;
-    master = audioCtx.createGain();
-    master.gain.value = 1;
-    // ชดเชยความดังหลังบีบเสียง ให้ยอดเสียงเกือบเต็มสเกล (~0.9) แต่ไม่แตก
-    const boost = audioCtx.createGain();
-    boost.gain.value = 1.7;
-    master.connect(comp).connect(boost).connect(audioCtx.destination);
-  }
-  return audioCtx;
-};
-// เบราว์เซอร์ไม่ให้เล่นเสียงจนกว่าจะมีคนแตะจอสักครั้ง — แตะตรงไหนก็ได้ = ปลดล็อก
-const unlockAudio = () => {
-  const ctx = getCtx();
-  if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
-};
-const soundReady = () => !!audioCtx && audioCtx.state === 'running';
-
-const NOTES = [1568, 1175, 1568]; // G6 – D6 – G6
-const tone = (ctx, freq, at, len) => {
-  // 2 เสียงซ้อน (square + triangle คู่แปด) = ชัดและแหลมกว่า sine เดิมมาก
-  [['square', freq, 0.22], ['triangle', freq * 2, 0.35]].forEach(([type, f, vol]) => {
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = type;
-    osc.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.exponentialRampToValueAtTime(vol, at + 0.01);
-    g.gain.setValueAtTime(vol, at + len * 0.6);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + len);
-    osc.connect(g).connect(master);
-    osc.start(at);
-    osc.stop(at + len + 0.02);
-  });
-};
-const alarm = () => {
-  try {
-    const ctx = getCtx();
-    if (!ctx) return;
-    if (ctx.state !== 'running') ctx.resume().catch(() => {});
-    const t0 = ctx.currentTime + 0.05;
-    [0, 0.85].forEach(round => NOTES.forEach((f, i) => tone(ctx, f, t0 + round + i * 0.22, 0.18)));
-    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-  } catch { /* เบราว์เซอร์ไม่ให้เล่นเสียง */ }
 };
 
 // ใบครัวของบิลที่เพิ่งยืนยัน — ปกติ Print Server (พิมพ์อัตโนมัติ) พิมพ์เอง สั่งให้ดึงเดี๋ยวนี้เลยจะได้ไม่ต้องรอรอบ
@@ -153,12 +90,12 @@ const hasPriceProblem = (p) => !!(p && p.priceCheck && Array.isArray(p.priceChec
 export default function KioskPaymentAlerts({ branchId = '', userName = '', allMenu = [], onApproved }) {
   const [payments, setPayments] = useState([]);
   const [busy, setBusy] = useState({});          // id → 'approve' | 'reject'
-  const [expanded, setExpanded] = useState({});  // แถบที่กดขยาย
   const [notice, setNotice] = useState('');
   const hidden = useRef(new Set());              // เพิ่งกดไป — ซ่อนไว้ก่อนระหว่างรอรอบดึงถัดไป
-  // พนักงานกด "ซ่อนไว้ก่อน" ระหว่างรอลูกค้าโอน → ย่อเป็นแถบเล็ก ใช้หน้าขาย/พิมพ์ใบอื่นได้ เสียงเงียบ
-  // มีโต๊ะใหม่เข้ามา หรือสถานะเปลี่ยน (ลูกค้าแจ้งโอน) → เด้งเต็มจอ + ดังอีกครั้ง
-  const [hideSnap, setHideSnap] = useState(null);   // { id: status } ตอนกดซ่อน
+  // แถบเปิด/ย่อ (จำไว้ต่อเครื่อง) · รายการที่แตะดูรายละเอียดอยู่
+  const [dockOpen, setDockOpen] = useState(() => { try { return localStorage.getItem(DOCK_KEY) !== '0'; } catch { return true; } });
+  const toggleDock = () => setDockOpen(o => { try { localStorage.setItem(DOCK_KEY, o ? '0' : '1'); } catch { /* ไม่เป็นไร */ } return !o; });
+  const [openId, setOpenId] = useState(null);
   // สลิปผ่านการตรวจอัตโนมัติ (ออกบิลแล้ว ไม่ต้องกด) → แถบเขียวแจ้ง 90 วิ · เครื่องแรกที่เห็นพิมพ์ใบครัว
   const [autoList, setAutoList] = useState([]);
   const autoSeen = useRef(new Set());           // เครื่องนี้จัดการแล้ว (จองพิมพ์/แจ้ง) — ไม่ทำซ้ำทุกรอบ
@@ -226,39 +163,6 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     return () => clearInterval(t);
   }, [load]);
 
-  // ปลดล็อกเสียงตั้งแต่พนักงานแตะจอครั้งแรก (ก่อนมีลูกค้าแจ้งโอน) จะได้ดังทันทีตอนมีรายการเข้า
-  useEffect(() => {
-    window.addEventListener('pointerdown', unlockAudio, true);
-    window.addEventListener('keydown', unlockAudio, true);
-    return () => {
-      window.removeEventListener('pointerdown', unlockAudio, true);
-      window.removeEventListener('keydown', unlockAudio, true);
-    };
-  }, []);
-
-  // เสียงเตือนดังต่อเนื่องไม่หยุด (เว้นแค่ช่วงหายใจสั้น ๆ) จนกว่าจะยืนยัน/ปฏิเสธครบทุกโต๊ะ
-  // แท็บที่กำลังเล่นเสียงอยู่ เบราว์เซอร์ไม่หน่วงตัวจับเวลา จึงดังต่อเนื่องแม้สลับไปหน้าอื่น
-  const hasPending = payments.length > 0;
-  // ยังย่ออยู่ได้เฉพาะตอนทุกโต๊ะเป็นโต๊ะเดิมสถานะเดิมตอนกดซ่อน (ยืนยันโต๊ะใหม่ไปแล้ว → กลับไปย่อโต๊ะเดิมต่อ)
-  const minimized = !!hideSnap && hasPending && payments.every(p => hideSnap[p.id] === p.status);
-  const hideForNow = () => setHideSnap(Object.fromEntries(payments.map(p => [p.id, p.status])));
-  const ringing = hasPending && !minimized;
-  useEffect(() => {
-    if (!ringing) return undefined;
-    alarm();
-    const t = setInterval(alarm, RING_EVERY_MS);
-    return () => clearInterval(t);
-  }, [ringing]);
-  // เสียงยังถูกเบราว์เซอร์ปิดอยู่ไหม (ไม่มีใครแตะจอเลยตั้งแต่เปิดหน้า) — โชว์ปุ่มให้กดเปิด
-  const [muted, setMuted] = useState(false);
-  useEffect(() => {
-    if (!hasPending) { setMuted(false); return undefined; }
-    const check = () => setMuted(!soundReady());
-    const t = setTimeout(check, 400);
-    const i = setInterval(check, 2000);
-    return () => { clearTimeout(t); clearInterval(i); };
-  }, [hasPending]);
-
   const respond = async (p, approve) => {
     if (busy[p.id]) return;
     // ราคาที่ลูกค้าส่งมาไม่ตรงเมนู — เซิร์ฟเวอร์คิดตามราคาเมนูแล้ว ต้องได้รับเงินครบตามยอดนั้นจริงก่อนยืนยัน
@@ -280,6 +184,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
       } else {
         hidden.current.add(p.id);
         setPayments(list => list.filter(x => x.id !== p.id));
+        setOpenId(null);
         if (approve) {
           const paid = { ...p, ...(json.payment || {}) };
           setNotice(`✅ ${tableLabel(p)} ยืนยันแล้ว · บิล ${paid.orderNumber || '-'} · กำลังพิมพ์ใบครัว`);
@@ -301,24 +206,9 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     setBusy(b => { const n = { ...b }; delete n[p.id]; return n; });
   };
 
-  // แถบเขียว: สลิปผ่านอัตโนมัติ (มุมขวาบน) + หน้าต่างดูรูปสลิป — แสดงทุกสถานะของการ์ด
-  const extras = (
+  // หน้าต่างดูรูปสลิปที่ลูกค้าแนบ
+  const slipModal = (
     <>
-      {autoList.length > 0 && (
-        <div style={{ position: 'fixed', top: 12, right: 12, zIndex: 3100, display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 'min(420px, calc(100vw - 24px))' }} data-testid="slip-auto-toasts">
-          {autoList.map(p => (
-            <div key={p.id} style={{ background: '#f0fdf4', border: '2px solid #16a34a', borderRadius: 12, padding: '0.55rem 0.8rem', boxShadow: '0 10px 26px rgba(0,0,0,0.2)', display: 'flex', gap: 10, alignItems: 'flex-start', color: '#14532d' }}>
-              <span style={{ fontSize: '1.2rem' }}>✅</span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <b>{tableLabel(p)} · ฿{money(p.total)} · ตรวจสลิปผ่าน</b>
-                <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600 }}>ออกบิล {p.orderNumber || '-'} · พิมพ์ใบเสร็จและส่งครัวแล้ว · ไม่ต้องกดอะไร · {clock(p.respondedAt)}</span>
-              </span>
-              <button onClick={() => { autoGone.current.add(p.id); setAutoList(l => l.filter(x => x.id !== p.id)); }} aria-label="ปิด"
-                style={{ background: 'none', border: 'none', color: '#166534', cursor: 'pointer', fontSize: '1rem', padding: 0 }}>✕</button>
-            </div>
-          ))}
-        </div>
-      )}
       {slipView && (
         <div onClick={() => setSlipView(null)} role="dialog" aria-modal="true" aria-label="รูปสลิป"
           style={{ position: 'fixed', inset: 0, zIndex: 3200, background: 'rgba(15,23,42,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
@@ -333,145 +223,112 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     </>
   );
 
-  if (payments.length === 0) {
-    return notice ? (<>{extras}
-      <div style={{ position: 'fixed', right: 16, bottom: 16, zIndex: 3000, background: '#0f172a', color: '#fff', borderRadius: 12, padding: '0.7rem 1rem', fontWeight: 700, maxWidth: 420, boxShadow: '0 10px 30px rgba(0,0,0,0.3)', display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-        <span style={{ flex: 1 }}>{notice}</span>
-        <button onClick={() => setNotice('')} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '1.1rem' }}>✕</button>
-      </div></>
-    ) : extras;
-  }
 
-  if (minimized) {
-    const total = payments.reduce((sum, p) => sum + (Number(p.total) || 0), 0);
-    const oldest = payments.reduce((a, p) => (!a || p.requestedAt < a.requestedAt ? p : a), null);
-    return (<>{extras}
-      <div style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 3000, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start', maxWidth: 'min(460px, calc(100vw - 32px))' }}>
-        {notice && <div style={{ background: '#0f172a', color: '#fff', borderRadius: 10, padding: '0.5rem 0.8rem', fontWeight: 700, fontSize: '0.85rem', boxShadow: '0 8px 20px rgba(0,0,0,0.25)' }}>{notice}</div>}
-        <button onClick={() => setHideSnap(null)} className="kiosk-pay-pill"
-          style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#1d4ed8', color: '#fff', border: '3px solid #bfdbfe', borderRadius: 999, padding: '0.6rem 1.1rem', fontWeight: 800, fontSize: '0.95rem', cursor: 'pointer', fontFamily: 'inherit', boxShadow: '0 10px 26px rgba(29,78,216,0.45)', textAlign: 'left' }}>
-          <span style={{ fontSize: '1.3rem' }}>🔔</span>
-          <span>
-            รอลูกค้าโอน {payments.length} โต๊ะ · ฿{money(total)}
-            <span style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: '#dbeafe' }}>
-              {payments.slice(0, 3).map(tableLabel).join(', ')}{payments.length > 3 ? ` +${payments.length - 3}` : ''} · {oldest ? minutesAgo(oldest.requestedAt) : ''} · แตะเพื่อเปิด
-            </span>
-          </span>
-        </button>
-        <style>{'@keyframes kioskPillPulse{0%,100%{box-shadow:0 10px 26px rgba(29,78,216,.45),0 0 0 0 rgba(59,130,246,.55)}50%{box-shadow:0 10px 26px rgba(29,78,216,.45),0 0 0 10px rgba(59,130,246,0)}}.kiosk-pay-pill{animation:kioskPillPulse 1.8s ease-in-out infinite}'}</style>
-      </div></>
-    );
-  }
+  // สถานะของแต่ละบิล: ข้อความสั้น + สี
+  const stateOf = (p) => {
+    const sl = slipOf(p);
+    if (hasPriceProblem(p)) return { text: 'ราคาไม่ตรงเมนู', color: '#b91c1c', bg: '#fef2f2' };
+    if (sl) return sl.result === 'failed'
+      ? { text: 'สลิปไม่ผ่าน · ตรวจเอง', color: '#b91c1c', bg: '#fef2f2' }
+      : { text: 'แนบสลิปแล้ว · ตรวจเอง', color: '#b45309', bg: '#fffbeb' };
+    if (isAwaiting(p)) return { text: 'เปิด QR แล้ว · รอโอน', color: '#1d4ed8', bg: '#eff6ff' };
+    return { text: 'แจ้งโอนแล้ว · รอแนบสลิป', color: '#b45309', bg: '#fffbeb' };
+  };
 
-  const newestId = payments.reduce((a, p) => (!a || p.requestedAt > a.requestedAt ? p : a), null)?.id;
+  if (payments.length === 0 && autoList.length === 0 && !notice) return slipModal;
 
-  return (<>{extras}
-    <div style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', overflowY: 'auto', padding: '2vh 1rem' }}>
-      <div style={{ width: '100%', maxWidth: 540, display: 'flex', flexDirection: 'column', gap: 12, fontFamily: 'inherit', color: '#0f172a' }}>
-        <div style={{ background: '#0f172a', color: '#fff', borderRadius: 14, padding: '0.7rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800 }}>
-          <span>🔔 ลูกค้าสั่งผ่าน QR · รอชำระเงิน</span>
-          <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span style={{ background: '#f59e0b', borderRadius: 999, padding: '0.1rem 0.7rem', fontSize: '0.85rem' }}>รอยืนยัน {payments.length} โต๊ะ</span>
-            <button onClick={hideForNow} title="ย่อไว้มุมจอ ใช้หน้าขาย/พิมพ์ใบอื่นได้ · มีโต๊ะใหม่จะเด้งขึ้นมาเอง"
-              style={{ background: '#fff', color: '#0f172a', border: 'none', borderRadius: 999, padding: '0.25rem 0.8rem', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-              ➖ ซ่อนไว้ก่อน
-            </button>
-          </span>
+  const total = payments.reduce((sum, p) => sum + (Number(p.total) || 0), 0);
+  const needsHand = payments.filter(p => slipOf(p) || hasPriceProblem(p)).length;
+  const rowStyle = { display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '0.45rem 0.6rem', border: 'none', borderTop: '1px solid #f1f5f9', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: '#0f172a' };
+
+  return (<>{slipModal}
+    <div data-testid="kiosk-pay-dock" style={{ position: 'fixed', left: 12, bottom: 12, zIndex: 900, width: 'min(360px, calc(100vw - 24px))', display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'inherit' }}>
+      {notice && (
+        <div style={{ background: '#0f172a', color: '#fff', borderRadius: 10, padding: '0.5rem 0.75rem', fontWeight: 700, fontSize: '0.82rem', display: 'flex', gap: 8, alignItems: 'flex-start', boxShadow: '0 8px 20px rgba(0,0,0,0.2)' }}>
+          <span style={{ flex: 1 }}>{notice}</span>
+          <button onClick={() => setNotice('')} aria-label="ปิด" style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}>✕</button>
         </div>
-        {muted && (
-          <button onClick={() => { unlockAudio(); setTimeout(alarm, 150); setTimeout(() => setMuted(!soundReady()), 500); }}
-            style={{ background: '#fef08a', border: '2px solid #ca8a04', borderRadius: 12, padding: '0.7rem 1rem', fontWeight: 800, fontSize: '0.95rem', color: '#713f12', cursor: 'pointer', fontFamily: 'inherit' }}>
-            🔇 เบราว์เซอร์ปิดเสียงแจ้งเตือนไว้ — แตะตรงนี้เพื่อเปิดเสียง
+      )}
+      {(payments.length > 0 || autoList.length > 0) && (
+        <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 8px 24px rgba(15,23,42,0.18)', overflow: 'hidden' }}>
+          <button onClick={toggleDock} data-testid="kiosk-pay-dock-head"
+            style={{ ...rowStyle, borderTop: 'none', background: '#0f172a', color: '#fff', padding: '0.5rem 0.7rem', fontWeight: 800, fontSize: '0.86rem' }}>
+            <span style={{ flex: 1 }}>📱 สั่งผ่าน QR{payments.length ? ` · รอชำระ ${payments.length} บิล · ฿${money(total)}` : ''}</span>
+            {needsHand > 0 && <span style={{ background: '#dc2626', borderRadius: 999, padding: '0 0.5rem', fontSize: '0.72rem' }}>ตรวจเอง {needsHand}</span>}
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{dockOpen ? '▾ ย่อ' : '▸ ดู'}</span>
           </button>
-        )}
-        {notice && <div style={{ background: '#fff', borderRadius: 10, padding: '0.55rem 0.8rem', fontWeight: 700, fontSize: '0.88rem' }}>{notice}</div>}
-
-        {payments.map((p, idx) => {
-          const isNew = p.id === newestId && payments.length > 1;
-          const full = idx < FULL_CARDS || expanded[p.id];
-          const flagged = hasPriceProblem(p);
-          const waitingQr = isAwaiting(p);
-          const sl = slipOf(p);
-          const accent = flagged || (sl && sl.result === 'failed') ? '#b91c1c' : waitingQr ? '#2563eb' : isNew ? '#ef4444' : '#f59e0b';
-          const stateText = sl ? (sl.result === 'failed' ? '📎 แนบสลิปแล้ว · ตรวจไม่ผ่าน' : '📎 แนบสลิปแล้ว · ตรวจเองด้วย') : waitingQr ? '📱 เปิด QR แล้ว · รอลูกค้าโอน' : '💸 ลูกค้ากดแจ้งโอนแล้ว';
-          if (!full) {
-            return (
-              <button key={p.id} onClick={() => setExpanded(e => ({ ...e, [p.id]: true }))}
-                style={{ background: '#fff', borderRadius: 12, padding: '0.65rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: `2px solid ${accent}`, fontWeight: 800, fontSize: '0.92rem', cursor: 'pointer', fontFamily: 'inherit', color: '#0f172a', textAlign: 'left' }}>
-                <span>{p.dining === 'ห่อกลับบ้าน' ? '🛍️' : '🍽️'} {tableLabel(p)} · {p.dining} <span style={{ color: '#64748b', fontWeight: 600, fontSize: '0.8rem' }}>· {sl ? (sl.result === 'failed' ? 'สลิปไม่ผ่าน' : 'แนบสลิปแล้ว') : waitingQr ? 'เปิด QR แล้ว' : 'แจ้งโอนแล้ว'} · {p.items.length} รายการ · {minutesAgo(p.requestedAt)}</span></span>
-                <span style={{ color: flagged ? '#b91c1c' : '#ea580c' }}>{flagged ? '⚠️ ราคาไม่ตรง · ' : ''}฿{money(p.total)} ▾</span>
-              </button>
-            );
-          }
-          const b = busy[p.id];
-          return (
-            <div key={p.id} style={{ background: '#fff', borderRadius: 16, overflow: 'hidden', border: `3px solid ${accent}`, boxShadow: '0 12px 30px rgba(0,0,0,0.25)' }}>
-              <div style={{ background: accent, color: '#fff', padding: '0.55rem 0.9rem', fontWeight: 900, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>{isNew ? 'ใหม่ · ' : ''}{tableLabel(p)} · {stateText}</span>
-                <span style={{ background: '#fff', color: waitingQr ? '#1d4ed8' : isNew ? '#dc2626' : '#b45309', borderRadius: 999, padding: '0.05rem 0.6rem', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{minutesAgo(p.requestedAt)}</span>
-              </div>
-              <div style={{ padding: '0.7rem 0.9rem' }}>
-                <div style={{ fontSize: '1.35rem', fontWeight: 900 }}>{tableLabel(p)}{p.dining && tableLabel(p) !== p.dining ? ` · ${p.dining}` : ''}</div>
-                <div style={{ color: '#64748b', fontSize: '0.78rem' }}>สั่งผ่าน QR · {waitingQr ? 'เปิดหน้า QR' : 'แจ้งโอน'} {clock(p.requestedAt)}</div>
-                {sl && (
-                  <div style={{ marginTop: 6, background: sl.result === 'failed' ? '#fef2f2' : '#fffbeb', border: `2px solid ${sl.result === 'failed' ? '#dc2626' : '#f59e0b'}`, borderRadius: 10, padding: '0.5rem 0.65rem', color: sl.result === 'failed' ? '#7f1d1d' : '#78350f', fontSize: '0.84rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                      <span style={{ fontWeight: 900 }}>
-                        {sl.result === 'failed' ? `ตรวจสลิปไม่ผ่าน: ${sl.reason || '-'}` : `ลูกค้าแนบสลิปแล้ว แต่ตรวจอัตโนมัติไม่ได้ (${sl.reason || '-'})`}
+          {dockOpen && (
+            <div style={{ maxHeight: '55vh', overflowY: 'auto' }}>
+              {autoList.map(p => (
+                <div key={p.id} data-testid="kiosk-pay-auto" style={{ ...rowStyle, cursor: 'default', background: '#f0fdf4' }}>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <b style={{ fontSize: '0.86rem' }}>{tableLabel(p)}</b>
+                    <span style={{ display: 'block', fontSize: '0.74rem', color: '#15803d', fontWeight: 700 }}>✅ สลิปผ่าน · บิล {p.orderNumber || '-'} · พิมพ์ใบเสร็จ + ส่งครัวแล้ว · {clock(p.respondedAt)}</span>
+                  </span>
+                  <b style={{ fontSize: '0.84rem', color: '#15803d' }}>฿{money(p.total)}</b>
+                  <button onClick={() => { autoGone.current.add(p.id); setAutoList(l => l.filter(x => x.id !== p.id)); }} aria-label="ปิด"
+                    style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 0 }}>✕</button>
+                </div>
+              ))}
+              {payments.map(p => {
+                const st = stateOf(p);
+                const isOpen = openId === p.id;
+                const sl = slipOf(p);
+                const flagged = hasPriceProblem(p);
+                const b = busy[p.id];
+                return (
+                  <div key={p.id} data-testid="kiosk-pay-row">
+                    <button onClick={() => setOpenId(isOpen ? null : p.id)} style={{ ...rowStyle, background: isOpen ? '#f8fafc' : '#fff' }}>
+                      <span style={{ width: 8, height: 8, borderRadius: 99, background: st.color, flexShrink: 0 }} />
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <b style={{ fontSize: '0.86rem' }}>{tableLabel(p)}</b>
+                        <span style={{ display: 'block', fontSize: '0.74rem', color: st.color, fontWeight: 700 }}>{st.text} · {minutesAgo(p.requestedAt)}</span>
                       </span>
-                      {sl.checkId && (
-                        <button onClick={() => openSlip(p)} style={{ flexShrink: 0, background: '#fff', border: '1.5px solid currentColor', color: 'inherit', borderRadius: 8, padding: '0.2rem 0.55rem', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', fontFamily: 'inherit' }}>ดูสลิป</button>
-                      )}
-                    </div>
-                    <div style={{ fontWeight: 600, marginTop: 2 }}>เช็กยอดเงินเข้าในแอปธนาคารเอง · ได้รับครบแล้วกด "ได้รับเงินแล้ว"</div>
+                      <b style={{ fontSize: '0.84rem' }}>฿{money(p.total)}</b>
+                      <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>{isOpen ? '▴' : '▾'}</span>
+                    </button>
+                    {isOpen && (
+                      <div style={{ padding: '0.4rem 0.7rem 0.65rem', background: '#f8fafc', fontSize: '0.8rem' }}>
+                        <div style={{ color: '#64748b', fontSize: '0.74rem' }}>{p.dining || ''}{p.dining ? ' · ' : ''}{isAwaiting(p) ? 'เปิดหน้า QR' : 'แจ้งโอน'} {clock(p.requestedAt)}</div>
+                        {(sl || flagged) && (
+                          <div style={{ marginTop: 4, background: st.bg, border: `1.5px solid ${st.color}`, borderRadius: 8, padding: '0.35rem 0.5rem', color: st.color, fontWeight: 700, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                            <span style={{ flex: 1 }}>
+                              {sl ? (sl.result === 'failed' ? `ตรวจสลิปไม่ผ่าน: ${sl.reason || '-'}` : `ตรวจสลิปอัตโนมัติไม่ได้ (${sl.reason || '-'})`) : ''}
+                              {flagged ? `${sl ? ' · ' : ''}ราคาที่ลูกค้าส่งมาไม่ตรงเมนู — บิลออกตามราคาเมนู` : ''}
+                            </span>
+                            {sl && sl.checkId && <button onClick={() => openSlip(p)} style={{ flexShrink: 0, background: '#fff', border: '1.5px solid currentColor', color: 'inherit', borderRadius: 6, padding: '0.1rem 0.45rem', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer', fontFamily: 'inherit' }}>ดูสลิป</button>}
+                          </div>
+                        )}
+                        <div style={{ marginTop: 4 }}>
+                          {p.items.map((it, i) => (
+                            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '0.05rem 0' }}>
+                              <span>{it.qty}× {it.name}{it.options ? <span style={{ color: '#64748b' }}> ({it.options})</span> : null}</span>
+                              <span>฿{Number(it.amount || 0).toLocaleString()}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <div style={{ color: '#64748b', fontSize: '0.72rem', marginTop: 4 }}>
+                          ลูกค้าแนบสลิปที่ผ่าน = ออกบิล พิมพ์ใบเสร็จและใบครัวเอง · ยืนยันเองได้เมื่อเห็นเงินเข้าแอปธนาคารครบ
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                          <button disabled={!!b} onClick={() => respond(p, false)}
+                            style={{ flex: 1, borderRadius: 8, padding: '0.45rem', fontWeight: 800, fontSize: '0.8rem', border: '1.5px solid #fecaca', background: '#fff', color: '#dc2626', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
+                            {b === 'reject' ? 'กำลังส่ง...' : 'ยังไม่ได้รับเงิน'}
+                          </button>
+                          <button disabled={!!b} onClick={() => respond(p, true)}
+                            style={{ flex: 1.5, borderRadius: 8, padding: '0.45rem', fontWeight: 800, fontSize: '0.8rem', border: 'none', background: '#16a34a', color: '#fff', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
+                            {b === 'approve' ? 'กำลังยืนยัน...' : 'ได้รับเงินแล้ว · ส่งครัว'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-                {waitingQr && !sl && (
-                  <div style={{ marginTop: 6, background: '#eff6ff', border: '1.5px solid #bfdbfe', borderRadius: 8, padding: '0.4rem 0.6rem', color: '#1e3a8a', fontSize: '0.8rem', fontWeight: 700 }}>
-                    ลูกค้ากำลังจะโอน — เห็นเงินเข้าแอปธนาคารครบแล้วกดยืนยันได้เลย ไม่ต้องรอลูกค้ากดแจ้ง
-                  </div>
-                )}
-                <div style={{ marginTop: 6 }}>
-                  {p.items.map((it, i) => (
-                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: '0.88rem', padding: '0.1rem 0' }}>
-                      <span>{it.qty}× {it.name}{it.options ? <span style={{ color: '#64748b' }}> ({it.options})</span> : null}</span>
-                      <b>฿{Number(it.amount || 0).toLocaleString()}</b>
-                    </div>
-                  ))}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '1.1rem', borderTop: '1px dashed #cbd5e1', marginTop: 6, paddingTop: 6 }}>
-                  <span>ยอดที่ต้องได้รับ</span><span style={{ color: '#ea580c' }}>฿{money(p.total)}</span>
-                </div>
-                {Number(p.total) === 0 && !flagged && (
-                  <div style={{ color: '#166534', fontSize: '0.8rem', fontWeight: 700 }}>ไม่ต้องโอน — เมนูราคา 0 / ของฟรี / คูปองครอบคลุมทั้งบิล</div>
-                )}
-                {flagged && (
-                  <div style={{ marginTop: 8, background: '#fef2f2', border: '2px solid #dc2626', borderRadius: 10, padding: '0.55rem 0.7rem', color: '#7f1d1d', fontSize: '0.84rem' }}>
-                    <div style={{ fontWeight: 900, fontSize: '0.95rem', color: '#b91c1c' }}>
-                      ⚠️ ราคาที่ลูกค้าส่งมาไม่ตรงเมนู{p.priceCheck.claimedTotal != null ? ` — ลูกค้าแจ้ง ฿${money(p.priceCheck.claimedTotal)} · ราคาตามเมนู ฿${money(p.total)}` : ''}
-                    </div>
-                    <ul style={{ margin: '0.3rem 0 0.3rem 1.1rem', padding: 0 }}>
-                      {p.priceCheck.problems.map((x, i) => <li key={i}>{x}</li>)}
-                    </ul>
-                    <div style={{ fontWeight: 700 }}>ยืนยัน = บิลออกตามราคาเมนู ฿{money(p.total)} · ตรวจยอดเงินเข้าให้ครบก่อน ไม่ครบให้กด "ยังไม่ได้รับเงิน"</div>
-                  </div>
-                )}
-                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                  <button disabled={!!b} onClick={() => respond(p, false)}
-                    style={{ flex: 1, borderRadius: 10, padding: '0.65rem', fontWeight: 800, fontSize: '0.88rem', border: '1.5px solid #fecaca', background: '#fff', color: '#dc2626', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
-                    {b === 'reject' ? 'กำลังส่ง...' : '✕ ยังไม่ได้รับเงิน'}
-                  </button>
-                  <button disabled={!!b} onClick={() => respond(p, true)}
-                    style={{ flex: 1.6, borderRadius: 10, padding: '0.65rem', fontWeight: 800, fontSize: '0.9rem', border: 'none', background: '#16a34a', color: '#fff', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
-                    {b === 'approve' ? 'กำลังยืนยัน...' : '✅ ได้รับเงินแล้ว · ส่งเข้าครัว'}
-                  </button>
-                </div>
-              </div>
+                );
+              })}
             </div>
-          );
-        })}
-        <div style={{ color: '#e2e8f0', fontSize: '0.78rem', textAlign: 'center' }}>เช็กยอดเงินเข้าในแอปธนาคารของร้านก่อนกดยืนยัน · ยังไม่โอน กด "ซ่อนไว้ก่อน" แล้วใช้หน้าขาย/พิมพ์ใบอื่นได้</div>
-      </div>
+          )}
+        </div>
+      )}
     </div></>
   );
 }
