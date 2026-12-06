@@ -151,7 +151,7 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
   'getWasteOptions',
   // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
-  'getSlipImage', 'getSlipChecks', 'claimSlipKitchen', 'releaseSlipKitchen',
+  'getSlipImage', 'getSlipChecks', 'getSlipStatus', 'claimSlipKitchen', 'releaseSlipKitchen',
   // พนักงาน/ตารางงาน/สแกนหน้าในฐาน HR ออฟฟิศ — ต้องรู้ว่าใครทำ (สิทธิ์รายคำสั่งตรวจใน hrBridge.js)
   'hrCall', 'hrLinkStatus']);
 
@@ -194,7 +194,7 @@ async function noPinYet() {
 }
 
 // อ่านข้อมูลรายสาขาของหลังบ้าน — พนักงานสาขาเห็นเฉพาะสาขาตัวเองเสมอ (แม้ไม่ได้ส่ง ?branch= มา)
-const BRANCH_READS = new Set(['getKitchenPrintFails', 'getSlipChecks', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
+const BRANCH_READS = new Set(['getKitchenPrintFails', 'getSlipChecks', 'getSlipStatus', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
 
 const RANK = { staff: 1, cashier: 2, admin: 3 };
 const need = (action) => {
