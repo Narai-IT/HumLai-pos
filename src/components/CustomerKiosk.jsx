@@ -1298,6 +1298,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     if (res && res.success) {
       const r = res.slip || {};
       // ธนาคารยังไม่ยืนยันรายการ (เช่น กรุงไทย) → ระบบตรวจซ้ำเองเบื้องหลัง ลูกค้ารอเฉย ๆ ไม่ต้องแนบใหม่
+      if (r.result === 'waiting') bankToldRef.current = paySessionRef.current;
       setSlip({ phase: r.result === 'waiting' ? 'bank' : r.result === 'error' ? 'error' : 'failed', preview: image, reason: r.reason || '', checks: r.checks || null });
       return;
     }
@@ -1350,6 +1351,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   checkPaymentRef.current = onCheckPayment;
   const langRef = useRef(lang);
   langRef.current = lang;
+  const bankToldRef = useRef('');   // รายการที่บอกลูกค้าแล้วว่า "ธนาคารกำลังยืนยัน" (ปิดแล้วไม่เด้งซ้ำทุก 3 วิ)
   // อยู่หน้า QR (แจ้งร้านแล้ว แต่ยังไม่กดแจ้งโอน) ก็ถาม — พนักงานเห็นเงินเข้าแล้วกดยืนยันก่อนได้
   const watchQr = screen === 'pay' && !payStage && qrLive;
   useEffect(() => {
@@ -1360,6 +1362,11 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       const st = await checkPaymentRef.current(paySessionRef.current);
       if (!alive || !st) return;
       if (typeof st.slipEnabled === 'boolean') setSlipOn(st.slipEnabled);
+      // เปิดหน้าใหม่ (เช่นกลับจากแอปธนาคาร) ระหว่างที่ธนาคารยังไม่ยืนยันสลิป → บอกลูกค้าอีกครั้งว่าระบบตรวจอยู่ ไม่ต้องแนบใหม่ (ครั้งเดียวต่อรายการ)
+      if (st.slip && st.slip.result === 'waiting' && st.status === 'pending' && bankToldRef.current !== paySessionRef.current) {
+        bankToldRef.current = paySessionRef.current;
+        setSlip(prev => prev || { phase: 'bank', preview: null, reason: st.slip.reason || '', checks: null });
+      }
       // ระบบตรวจซ้ำสลิปที่รอธนาคาร → ครบเวลาแล้วยังไม่ผ่าน/ไม่ผ่าน = อัปเดตหน้าต่างผลตรวจ
       if (st.slip && st.slip.result !== 'waiting' && st.slip.result !== 'passed') {
         setSlip(prev => (prev && prev.phase === 'bank'

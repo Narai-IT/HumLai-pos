@@ -144,6 +144,7 @@ export async function kioskPaymentCancel(data) {
 export async function getKioskPayment(params) {
   const row = await findById(text(params.id, 60)).catch(() => null);
   if (!row) return { success: false, error: 'ไม่พบรายการ' };
+  if (row.status === 'pending') resumeSlipRechecks().catch(() => {});   // ไม่มีหน้าขายเปิดอยู่ก็ยังตรวจซ้ำสลิปที่รอธนาคารต่อได้
   const status = row.status === 'approving' ? 'pending' : row.status;
   const slip = parse(row.slipJson);
   return { success: true, status, orderNumber: row.orderNumber || '', total: Number(row.total) || 0,
