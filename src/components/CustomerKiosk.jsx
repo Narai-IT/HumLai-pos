@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { ShoppingBag, CheckCircle, Globe, Plus, Minus, X, ChevronRight, ChevronLeft, Utensils, Menu, Download, ZoomIn, Pencil, Trash2, ShoppingCart, Paperclip } from 'lucide-react';
 import QRCode from 'qrcode';
@@ -181,23 +181,50 @@ const ZoomableImage = ({ food, alt, onBackdropTap, hint }) => {
   );
 };
 
-// ── ตะกร้าที่เลือกค้างไว้ (sessionStorage = เฉพาะแท็บนี้ ปิดแท็บแล้วหายเอง) ──
+// ── ตะกร้าที่เลือกค้างไว้ (localStorage แยกตามสาขา — ปิดแท็บ/ปิดเบราว์เซอร์แล้วเปิดใหม่ ตะกร้ายังอยู่) ──
+// ไม่แตะหน้าจอเกิน 10 นาที = ล้างตะกร้าทิ้ง (เตือนก่อน 1 นาที) — กันลูกค้าคนถัดไป/มื้อถัดไปเจอรายการเก่า
+// ยกเว้นหน้าชำระเงิน (ลูกค้าอาจกำลังโอนในแอปธนาคาร) → เก็บได้ถึง 3 ชั่วโมงเหมือนเดิม
 const DRAFT_KEY = 'kiosk_cart_draft';
 const DRAFT_MAX_AGE = 3 * 60 * 60 * 1000; // เกิน 3 ชั่วโมง = มื้อใหม่ เริ่มตะกร้าใหม่
-function readKioskDraft() {
+const IDLE_MS = 10 * 60 * 1000;           // ไม่ขยับเกิน 10 นาที → ล้างตะกร้า
+const IDLE_WARN_MS = 9 * 60 * 1000;       // นาทีที่ 9 → ถาม "ยังสั่งอยู่ไหม?"
+const nowMs = () => Date.now();   // ใช้ในคอมโพเนนต์ (นาฬิกาเดียวกับ Date.now)
+const draftKeyFor = (branch) => `${DRAFT_KEY}:${String(branch || 'main').trim().toLowerCase() || 'main'}`;
+const draftStore = () => { try { return window.localStorage; } catch { return null; } };
+// คืน { ...ตะกร้าที่ค้าง, restored } · หมดเวลา = { expired: จำนวนรายการที่ล้างไป } (เอาไว้บอกลูกค้า)
+function readKioskDraft(branch) {
   try {
-    const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
-    if (!d || !Array.isArray(d.cart) || !(Date.now() - Number(d.at) < DRAFT_MAX_AGE)) return null;
+    const store = draftStore();
+    const key = draftKeyFor(branch);
+    let d = store ? JSON.parse(store.getItem(key) || 'null') : null;
+    // ย้ายของเดิมจาก sessionStorage (เวอร์ชันก่อน) มาครั้งเดียว
+    try {
+      const legacy = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+      if (legacy && !d) d = legacy;
+      sessionStorage.removeItem(DRAFT_KEY);
+    } catch { /* ไม่มี sessionStorage */ }
+    if (!d || !Array.isArray(d.cart)) return null;
+    const age = Date.now() - Number(d.at);
+    const onPay = d.screen === 'pay' && d.cart.length > 0;
+    if (!(age >= 0) || age > DRAFT_MAX_AGE || (!onPay && d.cart.length > 0 && age > IDLE_MS)) {
+      if (store) store.removeItem(key);
+      // เกิน 3 ชม. = มื้อใหม่ ไม่ต้องบอก · ค้างเกิน 10 นาที = บอกว่าล้างไปแล้ว
+      // เก็บแบบทานที่ร้าน/ห่อกลับไว้ → เปิดมาเจอหน้าเมนูพร้อมป้าย "ล้างตะกร้าแล้ว" ไม่ต้องเลือกใหม่
+      return (d.cart.length && age <= DRAFT_MAX_AGE) ? { expired: d.cart.length, tableNo: d.tableNo, orderType: d.orderType } : null;
+    }
     // ตะกร้าว่าง = รายการชำระก่อนหน้าจบไปแล้ว → ห้ามใช้รหัสรายการชำระเดิมกับออเดอร์ใหม่
     // (เคยเป็นบั๊ก: สแกนโต๊ะเดิมสั่งรอบใหม่ ได้รหัสเดิมที่ร้านยืนยันไปแล้ว → ขึ้น "ชำระเงินสำเร็จ" ทันทีโดยไม่ได้ส่งออเดอร์)
     if (!d.cart.length) return { ...d, screen: 'menu', paySession: '' };
-    return { ...d, screen: ['cart', 'pay'].includes(d.screen) ? d.screen : 'menu' };
+    return { ...d, restored: true, screen: ['cart', 'pay'].includes(d.screen) ? d.screen : 'menu' };
   } catch { return null; }
 }
-function saveKioskDraft(d) {
+// at = เวลาที่ลูกค้าขยับล่าสุด (แตะ/เลื่อน/แก้ตะกร้า) ใช้นับ 10 นาที
+function saveKioskDraft(branch, d, at = Date.now()) {
   try {
-    if (!d.orderType && !d.cart.length) sessionStorage.removeItem(DRAFT_KEY);
-    else sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, at: Date.now() }));
+    const store = draftStore();
+    if (!store) return;
+    if (!d.orderType && !d.cart.length) store.removeItem(draftKeyFor(branch));
+    else store.setItem(draftKeyFor(branch), JSON.stringify({ ...d, at }));
   } catch { /* ที่เก็บเต็ม/ปิดไว้ — ใช้ต่อได้ แค่จำตะกร้าไม่ได้ */ }
 }
 
@@ -315,11 +342,14 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const tableParam = searchParams.get('table') || searchParams.get('t') || '';
   // ตะกร้าที่เลือกค้างไว้ในแท็บนี้ — มือถือมักโหลดหน้าใหม่เองตอนสลับไปแอปธนาคารแล้วกลับมา
   // ถ้าไม่เก็บไว้ ลูกค้าโอนเงินแล้วกลับมาเจอตะกร้าว่าง กด "ฉันโอนเงินแล้ว" ไม่ได้
-  const [draft] = useState(readKioskDraft);
-  const [tableNo, setTableNo] = useState(tableParam || (draft && draft.tableNo) || '');
+  // แยกตามสาขาจากลิงก์ (?b=) — มือถือเครื่องเดียวสแกนหลายสาขา ตะกร้าไม่ปนกัน
+  const [draftBranch] = useState(() => searchParams.get('b') || branchId || '');
+  const [draftRaw] = useState(() => readKioskDraft(draftBranch));
+  const draft = draftRaw && !draftRaw.expired ? draftRaw : null;
+  const [tableNo, setTableNo] = useState(tableParam || (draftRaw && draftRaw.tableNo) || '');
 
   // ทานที่ร้าน / ห่อกลับบ้าน — เลือกที่จอแรก ราคาทุกเมนูแสดงตามนี้
-  const [orderType, setOrderType] = useState((draft && draft.orderType) || '');
+  const [orderType, setOrderType] = useState((draftRaw && draftRaw.orderType) || '');
 
   // ── ระบบสมาชิก: ใส่เลขสมาชิก/เบอร์โทรก่อนสั่ง เพื่อสะสมแต้ม (ไม่บังคับ) ──
   // จำไว้ในแท็บนี้ รีเฟรชหน้าแล้วไม่ต้องกรอกใหม่
@@ -577,8 +607,124 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const totalItemsCount = cartCards.reduce((sum, item) => sum + item.quantity, 0);
 
   useEffect(() => { setQrSaveState(''); }, [isCheckoutOpen, payTotal]);
-  // จำตะกร้า/หน้าที่อยู่ไว้ทุกครั้งที่เปลี่ยน
-  useEffect(() => { saveKioskDraft({ orderType, tableNo, cart, screen, paySession: paySessionRef.current }); }, [orderType, tableNo, cart, screen]);
+  // จำตะกร้า/หน้าที่อยู่ไว้ทุกครั้งที่เปลี่ยน (นับเป็นการขยับด้วย)
+  const lastActiveRef = useRef(0);
+  const draftDataRef = useRef(null);
+  draftDataRef.current = { orderType, tableNo, cart, screen, paySession: paySessionRef.current };
+  useEffect(() => {
+    lastActiveRef.current = nowMs();
+    saveKioskDraft(draftBranch, { orderType, tableNo, cart, screen, paySession: paySessionRef.current });
+  }, [draftBranch, orderType, tableNo, cart, screen]);
+
+  // ── ไม่ขยับเกิน 10 นาที → ล้างตะกร้า (นาทีที่ 9 ถามก่อน "ยังสั่งอยู่ไหม?") ──
+  // แตะ/พิมพ์/เลื่อนหน้าจอ = ยังสั่งอยู่ · บันทึกเวลาลงเครื่องด้วย (ทุก ~15 วิ) ปิดแล้วเปิดใหม่จะนับต่อจากเวลาจริง
+  // หน้าชำระเงินไม่นับ — ลูกค้าอาจกำลังโอนในแอปธนาคาร
+  const [idleLeft, setIdleLeft] = useState(0);        // > 0 = กำลังโชว์หน้าเตือน (เหลือกี่วินาที)
+  const [cartClearedNote, setCartClearedNote] = useState(() => (draftRaw && draftRaw.expired) || 0);
+  const [restoredNote, setRestoredNote] = useState(() => (draft && draft.restored && draft.screen !== 'pay') ? 1 : 0);
+  const idleWatch = cart.length > 0 && screen !== 'pay';
+  const lastSavedAtRef = useRef(0);
+  const markActive = useCallback(() => {
+    const now = nowMs();
+    lastActiveRef.current = now;
+    if (now - lastSavedAtRef.current > 15000) {
+      lastSavedAtRef.current = now;
+      const d = draftDataRef.current;
+      if (d && d.cart.length) saveKioskDraft(draftBranch, d, now);
+    }
+  }, [draftBranch]);
+  const clearIdleCart = () => {
+    const n = draftDataRef.current ? draftDataRef.current.cart.length : 0;
+    dropCoupon();
+    setCart([]);
+    setSelectedFood(null);
+    setEditingRow(null);
+    setPreviewFood(null);
+    setIdleLeft(0);
+    setRestoredNote(0);
+    if (n) setCartClearedNote(n);
+  };
+  const clearIdleCartRef = useRef(clearIdleCart);
+  clearIdleCartRef.current = clearIdleCart;
+  const idleWarnOpenRef = useRef(false);
+  idleWarnOpenRef.current = idleWatch && idleLeft > 0;
+  useEffect(() => {
+    if (!idleWatch) return undefined;
+    // scroll นับเฉพาะการเลื่อนทั้งหน้า — แบนเนอร์/แถบหมวดที่เลื่อนเองอัตโนมัติไม่นับว่าลูกค้ายังอยู่
+    const onAct = (e) => {
+      if (idleWarnOpenRef.current) return;
+      if (e.type === 'scroll' && e.target !== document && e.target !== document.documentElement) return;
+      markActive();
+    };
+    const evs = ['pointerdown', 'keydown', 'scroll', 'touchstart', 'wheel'];
+    evs.forEach(e => window.addEventListener(e, onAct, { passive: true, capture: true }));
+    const check = () => {
+      const idle = nowMs() - lastActiveRef.current;
+      if (idle >= IDLE_MS) clearIdleCartRef.current();
+      else if (idle >= IDLE_WARN_MS) setIdleLeft(Math.max(1, Math.ceil((IDLE_MS - idle) / 1000)));
+      else setIdleLeft(0);
+    };
+    // จอดับ/สลับแอปแล้วกลับมา → เช็กทันที (ตัวจับเวลาในพื้นหลังมักถูกหน่วง)
+    const onVis = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVis);
+    const first = setTimeout(check, 0);
+    const t = setInterval(check, 1000);
+    return () => {
+      clearTimeout(first);
+      evs.forEach(e => window.removeEventListener(e, onAct, { capture: true }));
+      document.removeEventListener('visibilitychange', onVis);
+      clearInterval(t);
+    };
+  }, [idleWatch, markActive]);
+  const keepOrdering = () => {
+    lastSavedAtRef.current = 0;
+    markActive();
+    setIdleLeft(0);
+  };
+  // ตะกร้าที่กู้คืนมา → เช็กกับเมนูปัจจุบันครั้งเดียว: เมนูที่ร้านลบ/ปิดไปแล้ว เอาออกทั้งชุด (จานหลัก+รายการพ่วง)
+  const menuCheckedRef = useRef(!(draft && draft.restored));
+  const [droppedNote, setDroppedNote] = useState([]);
+  useEffect(() => {
+    if (menuCheckedRef.current || !rawMenu.length) return undefined;
+    const ids = new Set(rawMenu.map(m => String(m.id)));
+    const baseOf = (f) => String((f && (f.baseId || f.id)) || '').split('__')[0];
+    const t = setTimeout(() => {
+      menuCheckedRef.current = true;
+      setCart(prev => {
+        const badGroups = new Set();
+        const names = [];
+        prev.forEach(r => {
+          if (ids.has(baseOf(r.food))) return;
+          if (r.groupId) badGroups.add(r.groupId);
+          names.push(r.food && r.food.name);
+        });
+        if (!names.length) return prev;
+        setDroppedNote(names.filter(Boolean));
+        return prev.filter(r => ids.has(baseOf(r.food)) && !(r.groupId && badGroups.has(r.groupId)));
+      });
+    }, 0);
+    return () => clearTimeout(t);
+  }, [rawMenu]);
+
+  // ป้ายแจ้ง "ตะกร้าเดิมยังอยู่" ปิดเองใน 10 วิ · "ล้างตะกร้าแล้ว" ปิดเองใน 15 วิ
+  useEffect(() => {
+    if (!restoredNote) return undefined;
+    const t = setTimeout(() => setRestoredNote(0), 10000);
+    return () => clearTimeout(t);
+  }, [restoredNote]);
+  useEffect(() => {
+    if (!cartClearedNote) return undefined;
+    const t = setTimeout(() => setCartClearedNote(0), 15000);
+    return () => clearTimeout(t);
+  }, [cartClearedNote]);
+  // ลูกค้ากด "เริ่มใหม่" บนป้ายตะกร้าเดิม → ล้างเลย
+  const startFresh = () => {
+    dropCoupon();
+    setCart([]);
+    setRestoredNote(0);
+    setDroppedNote([]);
+    setIdleLeft(0);
+  };
 
   // ฟังก์ชันคูปอง (ใช้ cartSubtotal จึงต้องอยู่หลังคำนวณยอด)
   const loadKWallet = async () => {
@@ -994,13 +1140,22 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     }
   };
 
-  const PAY_KEY = 'kiosk_pending_payment';
-  const savePending = (snap) => { try { if (snap) sessionStorage.setItem(PAY_KEY, JSON.stringify(snap)); else sessionStorage.removeItem(PAY_KEY); } catch { /* ไม่มีที่เก็บ */ } };
+  // เก็บในเครื่อง (localStorage แยกสาขา) — ปิดเบราว์เซอร์ระหว่างรอพนักงานยืนยัน เปิดใหม่ยังอยู่หน้ารอเดิม (ไม่เกิน 3 ชม.)
+  const PAY_KEY = `kiosk_pending_payment:${String(draftBranch || 'main').toLowerCase()}`;
+  const savePending = (snap) => {
+    try {
+      if (snap) localStorage.setItem(PAY_KEY, JSON.stringify({ ...snap, savedAt: nowMs() }));
+      else localStorage.removeItem(PAY_KEY);
+      sessionStorage.removeItem('kiosk_pending_payment');   // ของเวอร์ชันก่อน
+    } catch { /* ไม่มีที่เก็บ */ }
+  };
 
   // เปิดหน้าใหม่/รีเฟรชระหว่างรอพนักงานยืนยัน → กลับมาที่หน้ารอเดิม
   useEffect(() => {
     try {
-      const snap = JSON.parse(sessionStorage.getItem(PAY_KEY) || 'null');
+      let snap = JSON.parse(localStorage.getItem(PAY_KEY) || 'null');
+      if (!snap) snap = JSON.parse(sessionStorage.getItem('kiosk_pending_payment') || 'null');
+      if (snap && snap.savedAt && !(nowMs() - Number(snap.savedAt) < DRAFT_MAX_AGE)) { localStorage.removeItem(PAY_KEY); snap = null; }
       if (snap && snap.id) {
         paySessionRef.current = snap.id;
         setPaySnap(snap);
@@ -1009,7 +1164,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
         setScreen('pay');
       }
     } catch { /* ข้อมูลเสีย ข้าม */ }
-  }, []);
+  }, [PAY_KEY]);
 
   const newPaySession = () => { if (!paySessionRef.current) paySessionRef.current = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; return paySessionRef.current; };
   // ส่งตะกร้าไปที่ร้าน — stage 'qr' = แค่เปิดหน้า QR (ยังไม่กดแจ้งโอน)
@@ -2046,6 +2201,89 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     </div>
   ));
 
+  // ── ป้ายจำตะกร้า: กู้คืนตะกร้าเดิม / เอาเมนูที่เลิกขายออก / ล้างเพราะไม่ใช้งาน + หน้าเตือนนาทีที่ 9 ──
+  const renderCartKeep = () => {
+    const modalOpen = !!(selectedFood || editingRow || previewFood);
+    const showRestored = restoredNote && cart.length > 0 && screen !== 'pay' && !modalOpen;
+    const showDropped = droppedNote.length > 0 && screen !== 'pay' && !modalOpen;
+    const showCleared = cartClearedNote > 0 && cart.length === 0 && !modalOpen;
+    const showWarn = idleWatch && idleLeft > 0;
+    const money = (n) => '฿' + (Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const closeBtn = (onClick, color) => (
+      <button type="button" aria-label={th ? 'ปิด' : 'Close'} onClick={onClick}
+        style={{ border: 'none', background: 'none', color, fontSize: '1.05rem', fontWeight: 900, padding: '4px 2px', cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 }}>✕</button>
+    );
+    const bar = { borderRadius: 14, padding: '10px 10px 10px 12px', boxShadow: '0 10px 26px rgba(0,0,0,0.16)', display: 'flex', gap: 10, alignItems: 'center', fontSize: '0.86rem', lineHeight: 1.4 };
+    if (!showRestored && !showDropped && !showCleared && !showWarn) return null;
+    const mm = Math.floor(idleLeft / 60);
+    const ss = String(idleLeft % 60).padStart(2, '0');
+    return (
+      <>
+        {(showRestored || showDropped || showCleared) && (
+          <div style={{ position: 'fixed', left: 0, right: 0, top: 'calc(8px + env(safe-area-inset-top))', zIndex: 2800, maxWidth: 480, margin: '0 auto', padding: '0 10px', display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>
+            {showRestored && (
+              <div role="status" data-testid="cart-restored" style={{ ...bar, pointerEvents: 'auto', background: '#f0fdf4', border: '2px solid #22c55e' }}>
+                <div style={{ fontSize: '1.4rem' }} aria-hidden="true">🛒</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 900, color: '#166534' }}>{th ? 'ตะกร้าเดิมยังอยู่' : 'Your cart is still here'}</div>
+                  <div style={{ color: '#15803d', fontWeight: 600, fontSize: '0.8rem' }}>{totalItemsCount} {th ? 'รายการ' : 'items'} · {money(cartSubtotal)}</div>
+                </div>
+                <button type="button" onClick={startFresh} data-testid="cart-restored-reset"
+                  style={{ border: '1.5px solid #86efac', borderRadius: 10, padding: '7px 10px', fontWeight: 800, color: '#166534', background: '#fff', fontSize: '0.8rem', whiteSpace: 'nowrap', fontFamily: 'inherit', cursor: 'pointer' }}>
+                  {th ? 'เริ่มใหม่' : 'Start over'}
+                </button>
+                {closeBtn(() => setRestoredNote(0), '#166534')}
+              </div>
+            )}
+            {showDropped && (
+              <div role="alert" data-testid="cart-dropped" style={{ ...bar, pointerEvents: 'auto', background: '#fffbeb', border: '2px solid #f59e0b' }}>
+                <div style={{ fontSize: '1.4rem' }} aria-hidden="true">⚠️</div>
+                <div style={{ flex: 1, minWidth: 0, color: '#92400e', fontWeight: 700 }}>
+                  {th ? 'เอาออกจากตะกร้าแล้ว (ร้านปิดขายเมนูนี้): ' : 'Removed (no longer available): '}{droppedNote.join(', ')}
+                </div>
+                {closeBtn(() => setDroppedNote([]), '#92400e')}
+              </div>
+            )}
+            {showCleared && (
+              <div role="status" data-testid="cart-cleared" style={{ ...bar, pointerEvents: 'auto', background: '#f1f5f9', border: '2px solid #94a3b8' }}>
+                <div style={{ fontSize: '1.4rem' }} aria-hidden="true">🧹</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 900, color: '#0f172a' }}>{th ? 'ล้างตะกร้าแล้ว' : 'Cart cleared'}</div>
+                  <div style={{ color: '#475569', fontWeight: 600, fontSize: '0.8rem' }}>
+                    {th ? 'ไม่มีการใช้งานเกิน 10 นาที — เลือกเมนูใหม่ได้เลย' : 'No activity for 10 minutes — please choose again.'}
+                  </div>
+                </div>
+                {closeBtn(() => setCartClearedNote(0), '#475569')}
+              </div>
+            )}
+          </div>
+        )}
+        {showWarn && (
+          <div role="dialog" aria-modal="true" aria-label={th ? 'ยังสั่งอยู่ไหม' : 'Still ordering?'} data-testid="idle-warn"
+            style={{ position: 'fixed', inset: 0, zIndex: 3100, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+            <div style={{ background: '#fff', width: '100%', maxWidth: 480, borderRadius: '22px 22px 0 0', padding: '22px 18px calc(20px + env(safe-area-inset-bottom))', boxShadow: '0 -10px 30px rgba(0,0,0,0.2)', textAlign: 'center' }}>
+              <div style={{ fontSize: '2.4rem' }} aria-hidden="true">⏳</div>
+              <div style={{ fontWeight: 900, fontSize: '1.25rem', color: '#0f172a', marginTop: 4 }}>{th ? 'ยังสั่งอยู่ไหม?' : 'Still ordering?'}</div>
+              <div style={{ color: '#475569', fontSize: '0.92rem', lineHeight: 1.55, margin: '8px 4px 12px' }}>
+                {th ? 'ไม่มีการใช้งานมาสักพัก ตะกร้าจะถูกล้างใน' : 'No activity for a while. Your cart will be cleared in'}
+              </div>
+              <div data-testid="idle-warn-count" style={{ fontSize: '2.2rem', fontWeight: 900, color: '#dc2626', fontVariantNumeric: 'tabular-nums', marginBottom: 6 }}>{mm}:{ss}</div>
+              <div style={{ color: '#64748b', fontSize: '0.82rem', marginBottom: 14 }}>{totalItemsCount} {th ? 'รายการ' : 'items'} · {money(cartSubtotal)}</div>
+              <button type="button" onClick={keepOrdering} data-testid="idle-keep"
+                style={{ ...bigBtnStyle(GREEN, false), boxShadow: '0 8px 20px rgba(22,163,74,0.35)' }}>
+                {th ? 'สั่งต่อ' : 'Keep ordering'}
+              </button>
+              <button type="button" onClick={clearIdleCart} data-testid="idle-clear"
+                style={{ width: '100%', border: 'none', background: 'none', color: '#64748b', fontWeight: 700, fontSize: '0.9rem', padding: '12px 0 0', fontFamily: 'inherit', cursor: 'pointer' }}>
+                {th ? 'ล้างตะกร้า เริ่มใหม่' : 'Clear cart & start over'}
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  };
+
   const renderSlipSheet = () => {
     const checking = slip.phase === 'checking';
     const failed = slip.phase === 'failed';
@@ -2872,6 +3110,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
           />
         );
       })()}
+      {renderCartKeep()}
     </div>
   );
 };
