@@ -5,6 +5,7 @@ import { dayStart, dayEnd } from './time.js';
 import { requestedBranch, branchFilter, defaultBranchId, getBranchAliases } from './branch.js';
 import { getMenuBranchRows, applyBranchMenu } from './menuBranch.js';
 import { claimSlipReceipts } from './kioskPayment.js';
+import { TAKEAWAY_OPEN_SQL } from './write.js';
 import {
   mapOrder, mapTableOrder, mapMenu, mapCategory, mapPromotion, mapUser, mapBranch, mapPrinter,
   mapDiscount, mapLiquor, mapWaste, mapApproval, mapOutstanding, mapShift, mapPayment,
@@ -300,7 +301,8 @@ export async function handleGet(action, params) {
 
       const [orders, payments, shifts, waste] = await Promise.all([
         // BranchId ให้หน้าใบกำกับภาษีของแต่ละสาขาเห็นเฉพาะบิลของร้านตัวเอง
-        query(`SELECT ${ORDER_COLS}, [BranchId] FROM dbo.Orders ${range('TsLocal')} ORDER BY RowId ASC`, bounds)
+        // บิล QR กลับบ้านที่พนักงานยังไม่กดชำระเรียบร้อย = ยังไม่นับยอดขาย (write.js TAKEAWAY_OPEN_SQL)
+        query(`SELECT ${ORDER_COLS}, [BranchId] FROM dbo.Orders o WHERE (${range('TsLocal').replace(/^WHERE /, '') || '1 = 1'}) AND NOT ${TAKEAWAY_OPEN_SQL('o')} ORDER BY RowId ASC`, bounds)
           .then(r => r.recordset.map(row => ({ ...mapOrder(row), BranchId: row.BranchId ? String(row.BranchId) : '' }))),
         // payments ส่งทั้งหมดไม่กรองวัน — หน้าบ้านจับคู่ด้วยเลขบิล (เหมือนของเดิม)
         lastRows('PaymentSummary', PAYMENT_COLS, mapPayment),
@@ -366,7 +368,7 @@ export async function getBomRows() {
 export async function generateSalesReport() {
   const [payRes, orderRes] = await Promise.all([
     query(`SELECT orderNumber, paymentMethod, grandTotal, splitDetail FROM dbo.PaymentSummary ORDER BY RowId ASC`),
-    query(`SELECT ItemDetail, Price, [Status] FROM dbo.Orders ORDER BY RowId ASC`)
+    query(`SELECT ItemDetail, Price, [Status] FROM dbo.Orders o WHERE NOT ${TAKEAWAY_OPEN_SQL('o')} ORDER BY RowId ASC`)
   ]);
 
   let totalSales = 0;

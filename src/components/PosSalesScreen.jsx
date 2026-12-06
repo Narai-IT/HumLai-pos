@@ -10,7 +10,7 @@ import QrScanner from './QrScanner';
 import { crmEnabled, lookupMember, crmCall, newCouponRef } from '../utils/crm';
 import { isQrCode, useScannerWedge } from '../utils/qrScan';
 import FoodCard from './FoodCard';
-import { SALE_TYPES, sameTable, readTablesConfig, priceTypeForTable, saleTypesForTable } from '../utils/salePricing';
+import { SALE_TYPES, sameTable, readTablesConfig, priceTypeForTable, saleTypesForTable, isQrTakeawayTable, shortBillNo } from '../utils/salePricing';
 import { categoryVisibleFor, menuVisibleFor } from '../utils/categoryVisibility';
 import './PosSalesScreen.css';
 import { menuCategoryLookup, discountAmount as calcDiscount } from '../utils/discount';
@@ -36,7 +36,7 @@ const PosSalesScreen = ({
   settings = {},
   isAdmin, isCashier, branch, branchId = "", currentUser,
   onLogout, onRefresh, isRefreshing,
-  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onOpenPrep, onOpenStockCount, onDecreaseQuantity
+  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onDecreaseQuantity
 }) => {
   const t = (th, en) => (lang === 'th' ? th : en);
 
@@ -47,22 +47,27 @@ const PosSalesScreen = ({
     if (saved.length > 0) setConfiguredTables(saved);
   }, []);
 
+  // ช่องบิลที่ลูกค้าสแกน QR สั่งกลับบ้านและจ่ายแล้ว (ชื่อช่อง = เลขบิล) — ขึ้นเองหน้าโซนห่อกลับบ้าน เรียงตามเลขบิล
+  // หายเมื่อพนักงานกด "ชำระเรียบร้อย · พิมพ์บิล" ตอนลูกค้ามารับ (ยอดนับตอนนั้น)
+  const qrTakeawayTiles = useMemo(() => [...new Set(tableOrders
+    .map(o => String(o.TableNumber || '').trim()).filter(isQrTakeawayTable))].sort(), [tableOrders]);
+
   const zones = useMemo(() => {
     if (configuredTables.length > 0) {
       return {
         DineIn:   configuredTables.filter(x => x.zone === 'DineIn' || !x.zone).map(x => x.name),
-        Takehome: configuredTables.filter(x => x.zone === 'Takehome').map(x => x.name),
+        Takehome: [...qrTakeawayTiles, ...configuredTables.filter(x => x.zone === 'Takehome').map(x => x.name)],
         Delivery: configuredTables.filter(x => x.zone === 'Delivery').map(x => x.name),
         VIP:      configuredTables.filter(x => x.zone === 'VIP').map(x => x.name)
       };
     }
     return {
       DineIn:   Array.from({ length: 16 }, (_, i) => String(i + 1)),
-      Takehome: ['Takehome 1', 'Takehome 2', 'Takehome 3', 'Takehome 4', 'Takehome 5'],
+      Takehome: [...qrTakeawayTiles, 'Takehome 1', 'Takehome 2', 'Takehome 3', 'Takehome 4', 'Takehome 5'],
       Delivery: ['LineMan', 'Grab', 'Shopee'],
       VIP:      []
     };
-  }, [configuredTables]);
+  }, [configuredTables, qrTakeawayTiles]);
 
   const [zone, setZone] = useState('DineIn');
   const tablesInZone = zones[zone] || [];
@@ -246,6 +251,18 @@ const PosSalesScreen = ({
   // โต๊ะนี้เหลือแต่ของที่ลูกค้าจ่ายมาเองแล้ว — ไม่มีอะไรต้องส่งครัวหรือเก็บเงินอีก
   const settledOnly = !!tableNumber && paidItems.length > 0
     && sentItems.length === 0 && cart.length === 0 && !!onCloseTable;
+  // ช่อง QR กลับบ้าน: ลูกค้ามารับแล้ว → พนักงานกดชำระเรียบร้อย = บันทึกยอด + พิมพ์บิล (ไม่เปิดลิ้นชัก) + ปิดช่อง
+  const takeawayTile = isQrTakeawayTable(tableNumber);
+  const [takeawayBusy, setTakeawayBusy] = useState(false);
+  const handleCompleteTakeaway = async () => {
+    if (!onCompleteTakeaway || takeawayBusy) return;
+    if (!window.confirm(t(
+      `ลูกค้าบิล ${shortBillNo(tableNumber)} มารับอาหารแล้ว?\n\nกดตกลง = บันทึกยอดขาย พิมพ์บิล แล้วปิดช่องนี้ (ลูกค้าจ่ายแล้ว ไม่ต้องรับเงินซ้ำ)`,
+      `Customer ${shortBillNo(tableNumber)} picked up?\nOK = record the sale, print the bill and close this tile.`
+    ))) return;
+    setTakeawayBusy(true);
+    try { await onCompleteTakeaway(tableNumber); } finally { setTakeawayBusy(false); }
+  };
   const sentTotal = sentItems.reduce(
     (s, o) => s + (Number(o.ItemPrice) || 0) * (Number(o.Quantity) || 1), 0
   );
@@ -655,7 +672,7 @@ const PosSalesScreen = ({
         <div className="pos2-brand">
           <img src="/logo.png" alt="logo" className="pos2-logo" />
           <span className="pos2-shop">{t('ข้าวมันไก่หำไหล', 'Hum Lai Chicken Rice')}</span>
-          {tableNumber && <span className="pos2-table-badge">{t('โต๊ะ', 'Table')} {tableNumber}</span>}
+          {tableNumber && <span className="pos2-table-badge">{takeawayTile ? `🛍️ ${t('กลับบ้าน', 'Take-away')} ${shortBillNo(tableNumber)}` : `${t('โต๊ะ', 'Table')} ${tableNumber}`}</span>}
         </div>
 
         <div className="pos2-top-right">
@@ -780,12 +797,15 @@ const PosSalesScreen = ({
                 return (
                   <button
                     key={name}
-                    className={`pos2-table ${st.status} ${current ? 'current' : ''}`}
+                    data-testid={isQrTakeawayTable(name) ? 'pos-takeaway-tile' : undefined}
+                    title={isQrTakeawayTable(name) ? `${name} · ${t('ลูกค้าสแกน QR กลับบ้าน จ่ายแล้ว รอมารับ', 'Take-away QR · paid, waiting for pickup')}` : undefined}
+                    className={`pos2-table ${st.status} ${isQrTakeawayTable(name) ? 'qrtake' : ''} ${current ? 'current' : ''}`}
                     onClick={() => handleTableClick(name)}
                   >
+                    {isQrTakeawayTable(name) && <span className="pos2-table-qrtag">QR</span>}
                     <b>
-                      <span className="pos2-table-no">{name}</span>
-                      {st.count > 0 && (
+                      <span className="pos2-table-no">{isQrTakeawayTable(name) ? shortBillNo(name) : name}</span>
+                      {st.count > 0 && !isQrTakeawayTable(name) && (
                         <span className="pos2-table-count" title={t('จำนวนออเดอร์', 'Orders')}>
                           {st.count}
                         </span>
@@ -795,7 +815,7 @@ const PosSalesScreen = ({
                       {st.status === 'free'
                         ? t('ว่าง', 'Free')
                         : st.status === 'prepaid'
-                          ? `💳 ${t('จ่ายแล้ว', 'Paid')}`
+                          ? (isQrTakeawayTable(name) ? `💳 ${t('จ่ายแล้ว · รอรับ', 'Paid · pickup')}` : `💳 ${t('จ่ายแล้ว', 'Paid')}`)
                           : `${st.mins} ${t('นาที', 'min')}`}
                     </small>
                   </button>
@@ -850,9 +870,9 @@ const PosSalesScreen = ({
         <aside className="pos2-cart">
           {/* เลขโต๊ะของบิลที่กำลังคีย์อยู่ — กันคีย์ผิดโต๊ะเวลาสายตาอยู่ที่แผงขวา */}
           <div className={`pos2-cart-table ${tableNumber ? '' : 'empty'}`}>
-            <span className="pos2-cart-table-label">🪑 {t('โต๊ะ', 'Table')}</span>
-            <span className="pos2-cart-table-no">
-              {tableNumber || t('ยังไม่ได้เลือก', 'not selected')}
+            <span className="pos2-cart-table-label">{takeawayTile ? `🛍️ ${t('กลับบ้าน (QR)', 'Take-away QR')}` : `🪑 ${t('โต๊ะ', 'Table')}`}</span>
+            <span className="pos2-cart-table-no" title={takeawayTile ? tableNumber : undefined}>
+              {takeawayTile ? `${t('บิล', 'Bill')} ${shortBillNo(tableNumber)}` : (tableNumber || t('ยังไม่ได้เลือก', 'not selected'))}
             </span>
           </div>
           <div className="pos2-cart-head">
@@ -1148,7 +1168,11 @@ const PosSalesScreen = ({
               </div>
             )}
             <div className="pos2-actions">
-              {settledOnly ? (
+              {takeawayTile && paidItems.length > 0 && sentItems.length === 0 && cart.length === 0 && onCompleteTakeaway ? (
+                <button className="pos2-close-table" data-testid="pos-takeaway-complete" onClick={handleCompleteTakeaway} disabled={takeawayBusy}>
+                  ✅ {takeawayBusy ? t('กำลังบันทึก…', 'Saving…') : t(`ชำระเรียบร้อย · พิมพ์บิล ${shortBillNo(tableNumber)}`, `Paid · print bill ${shortBillNo(tableNumber)}`)}
+                </button>
+              ) : settledOnly ? (
                 <button className="pos2-close-table" onClick={handleCloseSettled}>
                   ✅ {t('เรียบร้อย — พิมพ์ใบเสร็จ แล้วคืนโต๊ะ', 'Done — print receipt & free table')}
                 </button>

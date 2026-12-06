@@ -9,7 +9,7 @@ import { deductStock, recordStockIn, saveBOM, upsertIngredient, deleteIngredient
 import { getPool, query, explainConnectError } from './db.js';
 import { nextIds } from './ids.js';
 import { login, authorize, clearEnforceCache } from './auth.js';
-import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment } from './kioskPayment.js';
+import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment, completeTakeawayOrder } from './kioskPayment.js';
 import { memberOnlyProblem } from './memberOnly.js';
 import { hrCall, getHrLink, saveHrLink, hrLinkStatus } from './hrBridge.js';
 import { kioskVerifySlip, getSlipImage, getSlipChecks, getSlipStatus, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen, releaseSlipKitchen } from './slipVerify.js';
@@ -50,6 +50,8 @@ const POST_ACTIONS = {
   kioskPaymentRequest,
   kioskPaymentCancel,
   respondKioskPayment,
+  // QR กลับบ้าน: ลูกค้ามารับ → พนักงานกดชำระเรียบร้อย (บันทึกยอด + ปิดช่องเลขบิล)
+  completeTakeawayOrder,
   // ตรวจสลิปอัตโนมัติ (EasySlip · slipVerify.js): ลูกค้าแนบสลิป · หน้าขายจองพิมพ์ใบครัว · หลังบ้านตั้งค่าคีย์
   kioskVerifySlip,
   claimSlipKitchen,

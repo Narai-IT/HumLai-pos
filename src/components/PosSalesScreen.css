@@ -143,6 +143,10 @@
 .pos2-table.late { border-color: #f59e0b; background: #fffbeb; }
 /* โต๊ะที่ลูกค้าสั่งเองจาก QR และโอนเงินมาแล้ว — ไม่ต้องเก็บเงินซ้ำ */
 .pos2-table.prepaid { border-color: #6366f1; background: #eef2ff; }
+/* ช่องบิล QR สั่งกลับบ้าน (จ่ายแล้ว รอลูกค้ามารับ) */
+.pos2-table.qrtake { border-color: #a78bfa; background: #f5f3ff; position: relative; }
+.pos2-table.qrtake .pos2-table-no { font-size: 1.15em; }
+.pos2-table-qrtag { position: absolute; top: 4px; right: 6px; font-size: 0.62rem; font-weight: 800; background: #7c3aed; color: #fff; border-radius: 999px; padding: 0 6px; line-height: 1.5; }
 .pos2-table.current { border-color: var(--pos2-primary); box-shadow: 0 0 0 2px var(--pos2-primary-soft); }
 /* จำนวนออเดอร์ของโต๊ะ — วางต่อจากเลขโต๊ะบนบรรทัดเดียวกัน */
 .pos2-table-count {

@@ -1159,7 +1159,8 @@ function App() {
 
   // ใบเสร็จของรายการที่ลูกค้าสแกน QR จ่ายเองแล้ว — แยกใบตามเลขบิล (ในหมายเหตุ "💳 ชำระแล้ว SELF-#008")
   // จ่ายด้วยการโอน จึงไม่เปิดลิ้นชักเก็บเงิน (noDrawer)
-  const printSettledReceipts = async (tbl) => {
+  // opts (QR กลับบ้าน) = { name: หัวใบเสร็จ, method: วิธีชำระ }
+  const printSettledReceipts = async (tbl, opts = {}) => {
     const receiptPrinter = getPrinterByType('receipt');
     if (!receiptPrinter || !receiptPrinter.ip) return { success: false, error: 'ยังไม่ได้ตั้งเครื่องพิมพ์ใบเสร็จ' };
     const rows = tableOrders.filter(o => String(o.TableNumber) === tbl && o.Status === 'paid');
@@ -1180,7 +1181,7 @@ function App() {
         orderNumber: billNo,
         noDrawer: true,
         paid: true,
-        customerDetails: { name: `โต๊ะ ${tbl}` },
+        customerDetails: { name: opts.name || `โต๊ะ ${tbl}` },
         items: items.map(o => {
           const qty = Number(o.Quantity) || 1;
           const opt = String(o.Options || '').split('|')[0].replace(/💳.*$/, '').trim();
@@ -1191,8 +1192,8 @@ function App() {
             subItems: opt ? opt.split(', ').filter(Boolean) : []
           };
         }),
-        summary: [{ label: 'ชำระโดย', value: 'เงินโอน (QR)', group: 'pay' }],
-        total: money2(total)
+        summary: [{ label: 'ชำระโดย', value: opts.method || 'เงินโอน (QR)', group: 'pay' }],
+        total: money2(opts.total != null ? opts.total : total)
       };
       const res = await sendPrintJob({ ip: receiptPrinter.ip, printerType: 'receipt', orderData }).catch(e => ({ success: false, error: e.message }));
       if (!res || !res.success) failed = (res && res.error) || 'พิมพ์ไม่สำเร็จ';
@@ -1220,6 +1221,33 @@ function App() {
       setSaveAlert({ type: 'error', msg: `⚠️ คืนโต๊ะ ${tbl} ในระบบไม่สำเร็จ: ${e.message} — กดคืนโต๊ะอีกครั้ง` });
     }
     setTimeout(() => fetchOrdersFromSheet(), 1500);
+  };
+
+  // ── QR สั่งกลับบ้าน: ลูกค้ามารับ → พนักงานกด "ชำระเรียบร้อย · พิมพ์บิล" ──
+  // บันทึกยอดที่เซิร์ฟเวอร์ก่อน (ตอนนี้ถึงนับยอดขาย) สำเร็จแล้วค่อยพิมพ์บิล (ไม่เปิดลิ้นชัก) และปิดช่อง
+  // บันทึกไม่สำเร็จ = ช่องยังอยู่ กดใหม่ได้ (เซิร์ฟเวอร์กันบันทึกซ้ำ)
+  const handleCompleteTakeaway = async (orderNo) => {
+    const tbl = String(orderNo || '');
+    const shortNo = (/-(#\d+)$/.exec(tbl) || [])[1] || tbl;
+    let json = null;
+    try {
+      json = await postApi({ action: 'completeTakeawayOrder', orderNumber: tbl, by: currentUser?.username || '' });
+    } catch (e) { json = { success: false, error: e.message }; }
+    if (!json || !json.success) {
+      setSaveAlert({ type: 'error', msg: `⚠️ บันทึกบิล ${shortNo} ไม่สำเร็จ: ${(json && json.error) || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'} — กดใหม่อีกครั้ง` });
+      return false;
+    }
+    if (!json.cancelled) {
+      printSettledReceipts(tbl, { name: `กลับบ้าน ${shortNo}`, method: json.method || 'เงินโอน (QR)', total: json.total }).then(res => {
+        if (!res.success) setSaveAlert({ type: 'error', msg: `⚠️ บันทึกบิล ${shortNo} แล้ว แต่พิมพ์บิลไม่สำเร็จ: ${res.error} — เช็กเครื่องพิมพ์ใบเสร็จ` });
+      });
+    }
+    setTableOrders(prev => prev.filter(o => String(o.TableNumber) !== tbl));
+    setTableNumber('');
+    setSaveAlert({ type: 'success', msg: json.cancelled ? `บิล ${shortNo} ถูกยกเลิกไปแล้ว — ปิดช่องให้แล้ว` : `✅ บิล ${shortNo} ชำระเรียบร้อย · บันทึกยอดแล้ว` });
+    setTimeout(() => setSaveAlert(cur => (cur && cur.type === 'success' ? null : cur)), 4000);
+    setTimeout(() => fetchOrdersFromSheet(), 1500);
+    return true;
   };
 
   // พิมพ์ใบครัวของรายการที่ส่งไปแล้ว
@@ -1667,7 +1695,7 @@ function App() {
 
   // ── ลูกค้าแจ้งโอน (หน้าคีออส) → รอพนักงานหน้าขายกดยืนยัน ──
   // ส่งออเดอร์ทั้งก้อนไปเก็บไว้ก่อน บิลจริงออกตอนพนักงานกด "ได้รับเงินแล้ว" (respondKioskPayment)
-  const handleKioskPaymentRequest = async (targetTableNo, cartItems, total, paySessionId, diningLabel, memberId, coupon, verifyToken, stage) => {
+  const handleKioskPaymentRequest = async (targetTableNo, cartItems, total, paySessionId, diningLabel, memberId, coupon, verifyToken, stage, opts) => {
     const cartForServer = cartItems.map(item => {
       let unitPrice = Number(item.food.price) || 0;
       if (item.allPopups && item.allPopups.length > 0) {
@@ -1694,7 +1722,9 @@ function App() {
       // ล็อกอินสมาชิก (รหัส 6 หลักในบัตร LINE) — เซิร์ฟเวอร์ใช้ตรวจเมนูเฉพาะสมาชิก
       verifyToken: verifyToken || undefined,
       // 'qr' = ลูกค้าแค่เปิดหน้า QR (หน้าขายขึ้นการ์ด "เปิด QR แล้ว รอโอน") · ไม่ส่ง = กด "ฉันโอนเงินแล้ว"
-      stage: stage || undefined
+      stage: stage || undefined,
+      // QR สั่งกลับบ้าน (/kiosk?mode=takeaway) — ได้เลขบิลตอนจ่าย นับยอดตอนพนักงานกดชำระเรียบร้อย
+      takeawayQr: opts && opts.takeawayQr ? true : undefined
     };
     // เปิดหน้า QR: ยิงครั้งเดียวพอ (เปลี่ยนตะกร้า/กลับมาหน้า QR ก็ยิงใหม่อยู่แล้ว)
     const attempts = stage === 'qr' ? 1 : 3;
@@ -1977,6 +2007,7 @@ function App() {
               isKitchenFailed={isKitchenFailed}
               onPrintPreBill={handlePrintPreBill}
               onCloseTable={handleCloseSettledTable}
+              onCompleteTakeaway={handleCompleteTakeaway}
               discounts={posDiscounts}
               resolvePrice={resolvePrice}
               hasPriceForCustomerType={hasPriceForCustomerType}

@@ -213,8 +213,28 @@ async function findKioskOrderBySession(runner, sessionId) {
   return '';
 }
 
+// ลูกค้าใช้คูปองสมาชิกในหน้าสั่งเอง → บันทึกเป็นส่วนลดของบิล (รายงานส่วนลด) — เรียกหลังมีแถว PaymentSummary แล้ว
+// ชื่อคูปองที่ลูกค้าใช้ + ยอดแยกทีละใบ (หน้าลูกค้ารุ่นเก่าไม่ส่งรายละเอียดมา → ชื่อรวมแบบเดิม)
+async function saveKioskDiscount(runner, orderNo, data) {
+  const kioskCoupons = couponDetailOf(data.couponDetail, data.couponDiscount);
+  await saveBillDiscount(runner, orderNo, {
+    name: kioskCoupons.length ? `คูปอง ${kioskCoupons.map(c => c.title).join(' + ')} (สั่งเอง)` : 'คูปองสมาชิก (สั่งเอง)',
+    amount: data.couponDiscount, kind: 'coupon', detail: kioskCoupons
+  });
+}
+
+// ── QR สั่งกลับบ้าน (ลิงก์ /kiosk?mode=takeaway) ──
+// จ่ายสำเร็จ = ได้เลขบิล + ส่งครัวทันที แต่ "ยังไม่นับยอดขาย" จนพนักงานกด ชำระเรียบร้อย ตอนลูกค้ามารับ (completeTakeawayOrder)
+//   Orders ติดป้าย Address = TAKEAWAY_QR_ADDR · ยังไม่มีแถว PaymentSummary → รายงานยอดขายตัดบิลนี้ออก (TAKEAWAY_OPEN_SQL)
+//   ช่องที่หน้าพนักงาน = แถว TableOrders สถานะ paid ที่ TableNumber = เลขบิลเต็ม (ไม่ซ้ำข้ามวัน) → หน้าขายโชว์ #052 ในโซนห่อกลับบ้าน
+export const TAKEAWAY_QR_ADDR = 'QR กลับบ้าน';
+// เงื่อนไข SQL: แถว Orders (alias o) ของบิล QR กลับบ้านที่พนักงานยังไม่กดชำระเรียบร้อย
+export const TAKEAWAY_OPEN_SQL = (o = 'o') => `(ISNULL(${o}.Address, '') = N'${TAKEAWAY_QR_ADDR}' AND NOT EXISTS (SELECT 1 FROM dbo.PaymentSummary tq WHERE tq.orderNumber = ${o}.OrderNumber))`;
+const shortBill = (no) => { const m = /-#(\d+)$/.exec(String(no || '')); return m ? '#' + m[1] : String(no || ''); };
+
 export async function handleKioskPaidOrder(data) {
-  const table   = String(data.tableNumber || '');
+  const takeaway = !!data.takeawayQr;
+  const table   = takeaway ? '' : String(data.tableNumber || '');
   const items   = data.items || [];
   const total   = Number(data.total) || 0;
   const method  = data.paymentMethod || 'เงินโอน (QR)';
@@ -234,8 +254,8 @@ export async function handleKioskPaidOrder(data) {
     if (dup) return { success: true, orderNumber: dup, duplicate: true };
 
     const orderNo = await nextOrderNumber(runner, prefix);
-    const name    = table ? `โต๊ะ ${table} (สั่งเอง)` : 'สั่งเอง';
-    const addr    = table ? `โต๊ะ ${table}` : 'สั่งเอง';
+    const name    = takeaway ? `กลับบ้าน ${shortBill(orderNo)} (QR)` : table ? `โต๊ะ ${table} (สั่งเอง)` : 'สั่งเอง';
+    const addr    = takeaway ? TAKEAWAY_QR_ADDR : table ? `โต๊ะ ${table}` : 'สั่งเอง';
     const tsLocal = toThaiClock(time);
 
     // 1) บิลในตาราง Orders — สถานะ Pending เพื่อให้จอครัวเห็นทันที
@@ -243,7 +263,7 @@ export async function handleKioskPaidOrder(data) {
     for (const item of items) {
       const qty    = Number(item.quantity) || 1;
       const unit   = Number(item.food && item.food.price) || 0;
-      const dining = (item.dining && item.dining.name) ? item.dining.name : 'ทานที่ร้าน';
+      const dining = takeaway ? 'ห่อกลับบ้าน' : (item.dining && item.dining.name) ? item.dining.name : 'ทานที่ร้าน';
       orderRows.push([time, orderNo, name, addr, (item.food && item.food.name) || '', dining, unit * qty, total, 'Pending', time, null, by, qty, tsLocal, branchId]);
       const opt = itemOptionText(item);
       if (opt) orderRows.push([time, orderNo, name, addr, '↳ ' + opt, dining, 0, total, 'Pending', time, null, by, null, tsLocal, branchId]);
@@ -251,22 +271,20 @@ export async function handleKioskPaidOrder(data) {
     await insertRows('Orders', ORDER_INSERT_COLS, orderRows, runner);
 
     // 2) ยอดชำระ — ผูกกับกะที่เปิดอยู่ ให้สรุปกะและรายงานนับยอดจากคีออสด้วย
-    const shiftId = await openShiftId(runner);
-    await insertRows('PaymentSummary', PAYMENT_COLS, [[time, orderNo, table, method, total, by, shiftId, null, branchId]], runner);
-    // ลูกค้าใช้คูปองสมาชิกในหน้าสั่งเอง → บันทึกเป็นส่วนลดของบิล (รายงานส่วนลด)
-    // ชื่อคูปองที่ลูกค้าใช้ + ยอดแยกทีละใบ (หน้าลูกค้ารุ่นเก่าไม่ส่งรายละเอียดมา → ชื่อรวมแบบเดิม)
-    const kioskCoupons = couponDetailOf(data.couponDetail, data.couponDiscount);
-    await saveBillDiscount(runner, orderNo, {
-      name: kioskCoupons.length ? `คูปอง ${kioskCoupons.map(c => c.title).join(' + ')} (สั่งเอง)` : 'คูปองสมาชิก (สั่งเอง)',
-      amount: data.couponDiscount, kind: 'coupon', detail: kioskCoupons
-    });
+    //    QR กลับบ้าน: ยังไม่บันทึก — บันทึกตอนพนักงานกดชำระเรียบร้อย (completeTakeawayOrder)
+    if (!takeaway) {
+      const shiftId = await openShiftId(runner);
+      await insertRows('PaymentSummary', PAYMENT_COLS, [[time, orderNo, table, method, total, by, shiftId, null, branchId]], runner);
+      await saveKioskDiscount(runner, orderNo, data);
+    }
 
     // 3) รายการรายโต๊ะ สถานะ paid — โต๊ะยังโชว์ว่ามีลูกค้า แต่ระบบไม่เก็บเงินซ้ำ
     //    สลิปผ่านการตรวจอัตโนมัติ (skipTable) = จบในตัว ไม่ขึ้นที่โต๊ะหน้าพนักงาน — Print Server พิมพ์ใบเสร็จ + ใบครัวเอง
-    const tableRows = data.skipTable ? [] : items.map(item => {
+    //    QR กลับบ้าน = ขึ้นช่องเลขบิลเสมอ (รอพนักงานกดชำระเรียบร้อย)
+    const tableRows = data.skipTable && !takeaway ? [] : items.map(item => {
       const opt = itemOptionText(item);
       const paidNote = '💳 ชำระแล้ว ' + orderNo;
-      return [table, session, (item.food && item.food.name) || '', (item.food && item.food.nameEn) || '',
+      return [takeaway ? orderNo : table, session, (item.food && item.food.name) || '', (item.food && item.food.nameEn) || '',
         Number(item.food && item.food.price) || 0, Number(item.quantity) || 1,
         opt ? `${opt} | ${paidNote}` : paidNote, time, 'paid', by, branchId];
     });
@@ -283,8 +301,8 @@ export async function handleKioskPaidOrder(data) {
   }, { isolation: 'READ_COMMITTED' });
   if (result.success && !result.duplicate) {
     sendBillNow(branchId, result.orderNumber).then(() => flushCrmQueue()).catch(() => {});
-    await logActivity({ kind: 'pay', branchId, tableNo: table, orderNumber: result.orderNumber, sessionId: session, amount: total,
-      detail: method + ' · ลูกค้าสั่งและจ่ายเอง' + (data.memberId ? ' · สมาชิก ' + data.memberId : ''), staff: { name: 'ลูกค้าสั่งเอง' },
+    await logActivity({ kind: takeaway ? 'order' : 'pay', branchId, tableNo: takeaway ? shortBill(result.orderNumber) : table, orderNumber: result.orderNumber, sessionId: session, amount: total,
+      detail: method + (takeaway ? ' · QR กลับบ้าน (รอพนักงานกดชำระเรียบร้อย)' : ' · ลูกค้าสั่งและจ่ายเอง') + (data.memberId ? ' · สมาชิก ' + data.memberId : ''), staff: { name: 'ลูกค้าสั่งเอง' },
       items: items.map(item => ({ name: (item.food && item.food.name) || '', qty: Number(item.quantity) || 1, price: (Number(item.food && item.food.price) || 0) * (Number(item.quantity) || 1) })) });
   }
 
@@ -301,6 +319,31 @@ export async function handleKioskPaidOrder(data) {
     }
   }
   return result;
+}
+
+// ── QR กลับบ้าน: พนักงานกด "ชำระเรียบร้อย" ตอนลูกค้ามารับ → บันทึกยอด (PaymentSummary) + ปิดช่องเลขบิล ──
+// ทำครั้งเดียวต่อบิล (กดซ้ำ/สองเครื่องพร้อมกัน = ได้ผลเดิม ไม่บันทึกยอดซ้ำ) · เวลา/กะ = ตอนกด (ยอดนับตอนนี้)
+export async function saveTakeawayPayment({ orderNumber, branchId, total, method, staff, payload }) {
+  const orderNo = toText(orderNumber);
+  return withTransaction(async (runner) => {
+    await lockKey(runner, 'takeaway:' + orderNo);
+    const orders = (await runner(`SELECT [Status], TotalAmount, Address, BranchId FROM dbo.Orders WHERE OrderNumber = @n`, { n: orderNo })).recordset;
+    if (!orders.length) return { success: false, error: 'ไม่พบบิล ' + orderNo };
+    if (!orders.some(o => String(o.Address || '') === TAKEAWAY_QR_ADDR)) return { success: false, error: 'บิลนี้ไม่ใช่บิล QR กลับบ้าน' };
+    const clearTile = () => runner(`DELETE FROM dbo.TableOrders WHERE TableNumber = @n`, { n: orderNo });
+    // บิลถูกยกเลิกไปแล้ว (หน้ายกเลิกบิล) → ไม่บันทึกยอด แค่ปิดช่อง
+    if (orders.every(o => String(o.Status || '').toLowerCase() === 'cancelled')) { await clearTile(); return { success: true, cancelled: true, orderNumber: orderNo }; }
+    const paid = (await runner(`SELECT TOP (1) [timestamp], paymentMethod, grandTotal FROM dbo.PaymentSummary WHERE orderNumber = @n`, { n: orderNo })).recordset[0];
+    if (paid) { await clearTile(); return { success: true, already: true, orderNumber: orderNo, method: String(paid.paymentMethod || ''), total: Number(paid.grandTotal) || 0 }; }
+    const amount = Number.isFinite(Number(total)) ? Number(total) : (Number(orders[0].TotalAmount) || 0);
+    const bid = branchId || String(orders[0].BranchId || '');
+    const time = thaiTimeISO();
+    const shiftId = await openShiftId(runner);
+    await insertRows('PaymentSummary', PAYMENT_COLS, [[time, orderNo, `กลับบ้าน ${shortBill(orderNo)}`, method || 'เงินโอน (QR)', amount, toText(staff) || 'Self-Order', shiftId, null, bid]], runner);
+    await saveKioskDiscount(runner, orderNo, payload || {});
+    await clearTile();
+    return { success: true, orderNumber: orderNo, method: method || 'เงินโอน (QR)', total: amount, at: time, branchId: bid };
+  }, { isolation: 'READ_COMMITTED' });
 }
 
 // ── รายการอาหารรายโต๊ะ ──
@@ -334,7 +377,8 @@ export async function clearAllTableOrders(data = {}) {
   // ล้างทุกแถวรวมรายการที่ลูกค้าจ่ายมาแล้วจากคีออส — ของพวกนั้นถูกบันทึกเป็นบิลตั้งแต่ตอนจ่ายแล้ว
   // ระบุสาขามา = ล้างเฉพาะโต๊ะของสาขานั้น ไม่ไปล้างโต๊ะของสาขาอื่น
   const branchId = requestedBranch(data);
-  await query(`DELETE FROM dbo.TableOrders WHERE 1 = 1${branchFilter(branchId)}`, { branchId });
+  // ยกเว้นช่อง QR กลับบ้านที่ยังรอลูกค้ามารับ (TableNumber = เลขบิล) — ยอดยังไม่ถูกบันทึก ต้องรอพนักงานกดชำระเรียบร้อย
+  await query(`DELETE FROM dbo.TableOrders WHERE NOT (ISNULL([Status], '') = 'paid' AND ISNULL(TableNumber, '') LIKE N'%-[0-9][0-9][0-9][0-9][0-9][0-9]-#%')${branchFilter(branchId)}`, { branchId });
   return { success: true };
 }
 

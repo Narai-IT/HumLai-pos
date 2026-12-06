@@ -24,7 +24,11 @@ const clock = (iso) => {
   try { return new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }) + ' น.'; }
   catch { return ''; }
 };
+// QR สั่งกลับบ้าน: ไม่มีโต๊ะ — จ่ายแล้วได้เลขบิล (#052) ไว้เรียกลูกค้า
+const shortBill = (no) => { const m = /-(#\d+)$/.exec(String(no || '')); return m ? m[1] : ''; };
+const takeawayName = (p) => `กลับบ้าน${shortBill(p.orderNumber) ? ' ' + shortBill(p.orderNumber) : ''}`;
 const tableLabel = (p) => {
+  if (p.takeaway) return '🛍️ ' + takeawayName(p);
   const t = String(p.tableNo || '').trim();
   if (!t || t === p.dining || /^(takehome|ทานที่ร้าน|ห่อกลับบ้าน)$/i.test(t)) return p.dining || 'สั่งเอง';
   return /^\d+$/.test(t) ? `โต๊ะ ${t}` : t;
@@ -44,11 +48,12 @@ const printKitchen = async (payment, allMenu) => {
     if (st && st.active) return { success: true, auto: true };
   }
   const table = String(payment.tableNo || '');
+  const who = payment.takeaway ? `${takeawayName(payment)} (QR)` : `โต๊ะ ${table}`;
   return printKitchenOrder({
     id: payment.orderNumber,
     orderNumber: payment.orderNumber,
     dining: payment.dining || '',
-    customerDetails: { name: `โต๊ะ ${table}`, address: `โต๊ะ ${table}` },
+    customerDetails: { name: who, address: who },
     items: (payment.items || []).map(it => ({
       isFlattened: true,
       name: it.qty > 1 ? `${it.name} (x${it.qty})` : it.name,
@@ -137,7 +142,8 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
         if (json && json.printServer) { runAutoPrintNow().catch(() => {}); return; }
         if (!json || !json.claimed) return;
         // ใบเสร็จที่แคชเชียร์ก่อน → ปล่อยใบครัว (เซิร์ฟเวอร์พักไว้รอ) → ใบครัว
-        const rc = await printSlipReceipt(p);
+        // QR กลับบ้าน = ใบครัวอย่างเดียว (ใบเสร็จพิมพ์ตอนพนักงานกดชำระเรียบร้อยที่ช่องเลขบิล)
+        const rc = p.takeaway ? { success: true } : await printSlipReceipt(p);
         await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
           body: JSON.stringify({ action: 'releaseSlipKitchen', id: p.id }) }).catch(() => null);
         const pr = await printKitchen(p, allMenuRef.current);
@@ -173,7 +179,9 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     const cash = approve && method === 'cash';
     // ลูกค้าแนบสลิปโอนมาแล้ว → รับเงินสดซ้ำ = ลูกค้าจ่ายสองทาง
     if (cash && (slipOf(p) || bankWaitOf(p)) && !window.confirm(`⚠️ ${tableLabel(p)} แนบสลิปโอนเงินมาแล้ว${bankWaitOf(p) ? ' (ธนาคารกำลังยืนยัน ระบบตรวจซ้ำอยู่)' : ''}\n\nรับเงินสดด้วยเฉพาะกรณีลูกค้ายังไม่ได้โอนจริง — ถ้าโอนแล้วให้กด "ยกเลิก" แล้วรอระบบตรวจ / ดูสลิป\nกดตกลง = รับเงินสดต่อ`)) return;
-    if (cash && !window.confirm(`💵 รับเงินสด ฿${money(p.total)} จาก ${tableLabel(p)} แล้ว?\n\nระบบออกบิลเป็น "เงินสด" เปิดลิ้นชัก พิมพ์ใบเสร็จ และส่งครัว`)) return;
+    if (cash && !window.confirm(p.takeaway
+      ? `💵 รับเงินสด ฿${money(p.total)} จาก ${tableLabel(p)} แล้ว?\n\nระบบออกเลขบิล (เงินสด) และส่งครัว · ใบเสร็จพิมพ์ตอนลูกค้ามารับ (กดชำระเรียบร้อยที่ช่องเลขบิล)`
+      : `💵 รับเงินสด ฿${money(p.total)} จาก ${tableLabel(p)} แล้ว?\n\nระบบออกบิลเป็น "เงินสด" เปิดลิ้นชัก พิมพ์ใบเสร็จ และส่งครัว`)) return;
     // ราคาที่ลูกค้าส่งมาไม่ตรงเมนู — เซิร์ฟเวอร์คิดตามราคาเมนูแล้ว ต้องได้รับเงินครบตามยอดนั้นจริงก่อนยืนยัน
     // โต๊ะเดียวกันยอดเท่ากันมีบิลออกไปแล้วหลังลูกค้าเปิด QR → อาจเป็นการ์ดค้าง กดได้รับเงิน = บิลซ้ำ
     if (approve && p.maybePaid && !window.confirm(`⚠️ ${tableLabel(p)} ยอด ฿${money(p.total)} อาจชำระไปแล้ว — มีบิล ${p.maybePaid.orderNumber} (${clock(p.maybePaid.at)}) ยอดเท่ากัน\n\nถ้าเป็นรายการเดียวกัน ให้กด "ยกเลิก" แล้วกด "ยังไม่ได้รับเงิน" เพื่อปิดการ์ดนี้\nกดตกลง = ออกบิลใหม่อีกใบ (เฉพาะกรณีลูกค้าสั่งอีกรอบและโอนเงินมาอีกครั้งจริง)`)) return;
@@ -203,7 +211,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
           setNotice(`✅ ${tableLabel(p)} ยืนยันแล้ว · บิล ${paid.orderNumber || '-'} · กำลังพิมพ์ใบครัว`);
           onApproved && onApproved(paid);
           if (!json.already) {
-            if (cash) printSlipReceipt(paid, true).catch(() => {});   // ใบเสร็จเงินสด + เปิดลิ้นชัก
+            if (cash && !paid.takeaway) printSlipReceipt(paid, true).catch(() => {});   // ใบเสร็จเงินสด + เปิดลิ้นชัก (QR กลับบ้าน: พิมพ์ตอนลูกค้ามารับ)
             const pr = await printKitchen(paid, allMenu);
             setNotice(pr && pr.success
               ? `✅ ${tableLabel(p)} ยืนยันแล้ว · บิล ${paid.orderNumber || '-'} · ส่งใบครัวแล้ว`

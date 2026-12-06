@@ -12,7 +12,8 @@
 import { query } from './db.js';
 import { thaiTimeISO } from './time.js';
 import { branchForWrite } from './branch.js';
-import { handleKioskPaidOrder, itemOptionText, couponDetailOf, kioskOrderOfSession } from './write.js';
+import { handleKioskPaidOrder, itemOptionText, couponDetailOf, kioskOrderOfSession, saveTakeawayPayment } from './write.js';
+import { logActivity, staffOf } from './activity.js';
 import { memberOnlyProblem } from './memberOnly.js';
 import { holdMemberMenu, checkMemberMenu, releaseMemberMenu } from './memberMenu.js';
 import { priceKioskOrder } from './kioskPricing.js';
@@ -53,7 +54,9 @@ const mapRow = (r) => {
     priceCheck: payload.priceCheck || null,
     // ผลตรวจสลิปล่าสุด (EasySlip) — { result: passed|failed|error, reason, checkId, amount, at }
     slip: parse(r.slipJson) || null,
-    kitchenBy: r.kitchenBy || ''
+    kitchenBy: r.kitchenBy || '',
+    // ลูกค้าสแกน QR สั่งกลับบ้าน (ไม่ผูกโต๊ะ) — จ่ายแล้วขึ้นช่องเลขบิล รอพนักงานกดชำระเรียบร้อย
+    ...(payload.takeawayQr ? { takeaway: true, paidMethod: payload.paidMethod || '' } : {})
   };
 };
 
@@ -78,7 +81,7 @@ export async function kioskPaymentRequest(data) {
   // ราคาและยอดรวมคิดใหม่จากเมนูของสาขา ไม่ใช้ตัวเลขจากมือถือ (kioskPricing.js)
   // ยอด 0 ผ่านได้เมื่อราคาตามเมนูรวมได้ 0 จริง (เมนูราคา 0 / ป๊อปอัพฟรี / ของแถม / คูปองครอบคลุม) — ราคาที่ปลอมมาจะติดธงให้พนักงานเห็น
   const priced = await priceKioskOrder(sentItems, branchId, {
-    takeaway: String(data.dining || '') === 'ห่อกลับบ้าน',
+    takeaway: data.takeawayQr === true || String(data.dining || '') === 'ห่อกลับบ้าน',
     couponIds: data.couponIds, couponDiscount: data.couponDiscount, memberId: data.memberId, claimedTotal
   });
   if (!priced.success) return priced;
@@ -87,8 +90,11 @@ export async function kioskPaymentRequest(data) {
   // เมนูเฉพาะสมาชิก: ต้องล็อกอินสมาชิก (ตรวจกับระบบสมาชิกอีกชั้น)
   const mo = await memberOnlyProblem(items, { memberId: data.memberId, verifyToken: data.verifyToken }, branchId);
   if (mo) return mo;
+  const takeawayQr = data.takeawayQr === true;
   const payload = JSON.stringify({
-    branchId, tableNumber: text(data.tableNumber, 50), items, total, timestamp: data.timestamp || thaiTimeISO(),
+    branchId, tableNumber: takeawayQr ? '' : text(data.tableNumber, 50), items, total, timestamp: data.timestamp || thaiTimeISO(),
+    // QR สั่งกลับบ้าน: ได้เลขบิลตอนจ่าย ยอดนับตอนพนักงานกดชำระเรียบร้อย (write.js TAKEAWAY_QR_ADDR)
+    ...(takeawayQr ? { takeawayQr: true } : {}),
     // เลขสมาชิกที่ลูกค้าใส่ก่อนสั่ง (ค้นจากระบบสมาชิกแล้ว) — ได้แต้มตอนพนักงานยืนยันยอดโอน
     memberId: /^MB-\d{7}$/.test(String(data.memberId || '')) ? String(data.memberId) : null,
     // คูปองที่ลูกค้าใช้ในหน้าตะกร้า (จองไว้ในระบบสมาชิกแล้ว) — ตัดคูปองตอนพนักงานยืนยันยอดโอน
@@ -103,7 +109,7 @@ export async function kioskPaymentRequest(data) {
   });
   const now = thaiTimeISO();
   const row = {
-    id, branchId, tableNo: text(data.tableNumber, 50), dining: text(data.dining, 50), payloadJson: payload, total, at: now
+    id, branchId, tableNo: takeawayQr ? '' : text(data.tableNumber, 50), dining: takeawayQr ? 'ห่อกลับบ้าน' : text(data.dining, 50), payloadJson: payload, total, at: now
   };
 
   const existing = await findById(id);
@@ -313,11 +319,34 @@ async function approveKioskPaymentNow(id, by, paymentMethod, opts) {
     await query(`UPDATE dbo.KioskPayments SET [status] = 'pending', respondedAt = NULL, respondedBy = NULL WHERE id = @id`, { id });
     return { success: false, error: (result && result.error) || 'บันทึกบิลไม่สำเร็จ' };
   }
-  await query(`UPDATE dbo.KioskPayments SET [status] = 'approved', orderNumber = @no WHERE id = @id`, { id, no: result.orderNumber || '' });
+  // QR กลับบ้าน: จำวิธีชำระไว้ใช้ตอนพนักงานกดชำระเรียบร้อย (บันทึกยอดตอนนั้น)
+  const savedPayload = payload.takeawayQr ? { ...payload, paidMethod: paymentMethod } : null;
+  await query(`UPDATE dbo.KioskPayments SET [status] = 'approved', orderNumber = @no${savedPayload ? ', payloadJson = @pj' : ''} WHERE id = @id`,
+    { id, no: result.orderNumber || '', ...(savedPayload ? { pj: JSON.stringify(savedPayload) } : {}) });
   // ชำระเงินสำเร็จ = นับสิทธิ์เมนูสมาชิก (รับเงินแล้ว จึงจดตามจริง ไม่ปฏิเสธ) · จดไม่สำเร็จไม่ทำให้การออกบิลล้ม
   await holdMemberMenu({ memberId: payload.memberId, items: payload.items, channel: 'kiosk', branchId: row.branchId || payload.branchId,
     ref: id, status: 'used', orderNumber: result.orderNumber || null, enforce: false }).catch(err => console.error('[memberMenu] kiosk', err));
-  return { success: true, status: 'approved', payment: { ...mapRow(row), status: 'approved', orderNumber: result.orderNumber || '' } };
+  return { success: true, status: 'approved', payment: { ...mapRow(savedPayload ? { ...row, payloadJson: JSON.stringify(savedPayload) } : row), status: 'approved', orderNumber: result.orderNumber || '' } };
+}
+
+// ── หน้าขาย: QR กลับบ้าน — ลูกค้ามารับ พนักงานกด "ชำระเรียบร้อย · พิมพ์บิล" ──
+// บันทึกยอดขาย (ตอนนี้ถึงนับยอด) + ปิดช่องเลขบิล → คืนข้อมูลบิลให้หน้าขายพิมพ์ใบเสร็จ (ไม่เปิดลิ้นชัก)
+export async function completeTakeawayOrder(data, user) {
+  const orderNumber = text(data.orderNumber, 60);
+  if (!orderNumber) return { success: false, error: 'ไม่ได้ระบุเลขบิล' };
+  const res = await query(`SELECT TOP (1) ${COLS} FROM dbo.KioskPayments WHERE orderNumber = @n AND [status] = 'approved'`, { n: orderNumber }).catch(() => ({ recordset: [] }));
+  const row = res.recordset[0] || null;
+  const payload = parse(row && row.payloadJson) || {};
+  const method = payload.paidMethod || (row && row.respondedBy === AUTO_BY ? 'เงินโอน (ตรวจสลิปอัตโนมัติ)' : 'เงินโอน (QR)');
+  const staff = text(data.by, 120) || (user && (user.name || user.username)) || '';
+  const done = await saveTakeawayPayment({ orderNumber, branchId: row ? row.branchId : '', total: row ? Number(row.total) : undefined, method, staff, payload });
+  if (!done.success) return done;
+  if (!done.already && !done.cancelled) {
+    await logActivity({ kind: 'pay', branchId: done.branchId, tableNo: 'กลับบ้าน (QR)', orderNumber, sessionId: row ? row.id : '', amount: done.total,
+      detail: method + ' · QR กลับบ้าน ลูกค้ามารับแล้ว', staff: await staffOf(user, staff),
+      items: displayItems(payload.items).map(i => ({ name: i.name, qty: i.qty, price: i.amount })) }).catch(() => {});
+  }
+  return { ...done, payment: row ? { ...mapRow(row), method: done.method } : null };
 }
 
 // ── Print Server: บิลที่สลิปผ่านอัตโนมัติ (10 นาทีล่าสุด) ที่ยังไม่มีใครพิมพ์ใบเสร็จ ──
@@ -333,6 +362,7 @@ export async function claimSlipReceipts(branchIds, by) {
       `UPDATE dbo.KioskPayments SET kitchenBy = @by, holdUntil = NULL
          OUTPUT ${COLS.split(', ').map(c => 'inserted.' + c).join(', ')}
         WHERE [status] = 'approved' AND respondedBy = @auto AND kitchenBy IS NULL AND respondedAt >= @autoCutoff
+          AND ISNULL(payloadJson, '') NOT LIKE '%"takeawayQr":true%'   -- QR กลับบ้าน: ใบเสร็จพิมพ์ตอนพนักงานกดชำระเรียบร้อย (ใบครัวมาจากคิวตามปกติ)
           AND branchId IN (${ids.map((_, i) => '@b' + i).join(', ')})`, params);
     return res.recordset.map(mapRow).sort((a, b) => String(a.respondedAt).localeCompare(String(b.respondedAt)));
   } catch (err) {

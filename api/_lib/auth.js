@@ -152,6 +152,8 @@ const ALWAYS_LOGIN = new Set(['voidBill', 'editBill', 'getActivityLog', 'getVoid
   'getWasteOptions',
   // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
   'getSlipImage', 'getSlipChecks', 'getSlipStatus', 'claimSlipKitchen', 'releaseSlipKitchen',
+  // QR กลับบ้าน: บันทึกยอดขายตอนลูกค้ามารับ — คนนอกห้ามยิงปิดบิลเอง
+  'completeTakeawayOrder',
   // พนักงาน/ตารางงาน/สแกนหน้าในฐาน HR ออฟฟิศ — ต้องรู้ว่าใครทำ (สิทธิ์รายคำสั่งตรวจใน hrBridge.js)
   'hrCall', 'hrLinkStatus']);
 

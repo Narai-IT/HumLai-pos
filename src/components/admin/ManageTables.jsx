@@ -81,6 +81,53 @@ async function printQrStickers(list, branchId, branchName = '') {
   win.document.close();
 }
 
+// ── QR สั่งกลับบ้าน (ใบเดียวใช้ได้ทุกคน วางที่เคาน์เตอร์) ──
+// ลูกค้าสแกน → เมนูราคากลับบ้าน ไม่ต้องเลือกโต๊ะ → จ่ายแล้วได้เลขบิล + ส่งครัว
+// หน้าพนักงานขึ้นช่องเลขบิลในโซนห่อกลับบ้าน ยอดนับตอนพนักงานกด "ชำระเรียบร้อย" ตอนลูกค้ามารับ
+const takeawayLinkFor = (branchId) =>
+  `${window.location.protocol}//${window.location.host}/kiosk?mode=takeaway${branchId ? `&b=${encodeURIComponent(branchId)}` : ''}`;
+
+async function printTakeawayPoster(branchId, branchName = '') {
+  const win = window.open('', '_blank');
+  if (!win) { window.alert('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปของเว็บนี้แล้วกดใหม่'); return; }
+  win.document.write('<meta charset="utf-8"><p style="font-family:sans-serif">กำลังสร้าง QR...</p>');
+  const qr = await QRCode.toDataURL(takeawayLinkFor(branchId), { width: 800, margin: 2, errorCorrectionLevel: 'H' });
+  const host = window.location.host;
+  const logo = `${window.location.origin}/logo.png`;
+  win.document.open();
+  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>QR สั่งกลับบ้าน ${esc(branchName)}</title>
+<style>
+  @page { size: A5; margin: 8mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Tahoma, sans-serif; color: #0f172a; }
+  .p { border: 3px solid #ea580c; border-radius: 6mm; padding: 6mm; text-align: center; height: 190mm; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2mm; }
+  .logo { height: 14mm; max-width: 60mm; object-fit: contain; }
+  .shop { font-weight: 900; font-size: 15pt; color: #b91c1c; }
+  .big { font-weight: 900; font-size: 30pt; color: #ea580c; line-height: 1.1; }
+  .sub { font-weight: 700; font-size: 12pt; color: #475569; }
+  .qr { width: 78mm; height: 78mm; }
+  .steps { text-align: left; font-size: 12pt; line-height: 1.7; background: #fff7ed; border-radius: 4mm; padding: 2mm 5mm; font-weight: 600; }
+  .host { font-size: 8pt; color: #94a3b8; }
+  .tip { font-size: 10pt; color: #475569; padding: 3mm 0; }
+  @media print { .tip { display: none; } }
+</style></head><body>
+<div class="tip">ป้าย QR สั่งกลับบ้าน · กระดาษ A5 (พิมพ์ A4 ได้) · QR ชี้ไปที่ <b>${esc(host)}</b></div>
+<div class="p">
+  <img class="logo" src="${logo}" alt="">
+  <div class="shop">ข้าวมันไก่หำไหล${branchName ? ' · ' + esc(branchName) : ''}</div>
+  <div class="big">🛍️ สั่งกลับบ้าน</div>
+  <div class="sub">สแกนสั่ง + จ่ายได้เลย ไม่ต้องรอคิว</div>
+  <img class="qr" src="${qr}" alt="">
+  <div class="steps">1) สแกน เลือกเมนู<br>2) โอนเงิน แนบสลิป<br>3) จำ <b>เลขที่บิล</b> รอเรียกรับที่เคาน์เตอร์</div>
+  <div class="host">${esc(host)}</div>
+</div>
+<script>
+  const imgs = Array.from(document.images);
+  Promise.all(imgs.map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => setTimeout(() => window.print(), 200));
+</script></body></html>`);
+  win.document.close();
+}
+
 // branchId = สาขาที่กำลังจัดผังโต๊ะ (สาขาของผู้ใช้ที่ล็อกอิน หรือสาขาหลัก)
 const ManageTables = ({ branchId = '', branches = [] }) => {
   const { lang } = useOutletContext();
@@ -279,6 +326,29 @@ const ManageTables = ({ branchId = '', branches = [] }) => {
             : `⚠️ You are on the old address (${window.location.host}) — printed QR codes will point to Vercel. Open the admin from the new address to print new QR codes.`}
         </div>
       )}
+
+      {/* QR สั่งกลับบ้าน — ใบเดียวต่อสาขา ไม่ผูกโต๊ะ */}
+      <div data-testid="takeaway-qr-card" style={{ background: '#fff7ed', border: '2px solid #fdba74', borderRadius: 16, padding: '1rem 1.1rem', marginBottom: '1.25rem', display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+          <div style={{ fontWeight: 900, fontSize: '1.05rem', color: '#9a3412' }}>🛍️ {lang === 'th' ? 'QR สั่งกลับบ้าน (วางที่เคาน์เตอร์)' : 'Take-away QR (counter)'}</div>
+          <div style={{ fontSize: '0.85rem', color: '#7c2d12', marginTop: 4, lineHeight: 1.6 }}>
+            {lang === 'th'
+              ? <>ลูกค้าสแกน → สั่ง (ราคากลับบ้าน) + แนบสลิป → ได้<b>เลขที่บิล</b> และส่งใบครัวทันที · หน้าพนักงานขึ้นช่อง <b>#เลขบิล</b> ในโซนห่อกลับบ้าน · ยอดนับเมื่อพนักงานกด <b>"ชำระเรียบร้อย"</b> ตอนลูกค้ามารับ</>
+              : <>Customers order at take-away prices and pay; the bill number appears as a tile in the Takehome zone. Sales count when staff press "Paid · print bill".</>}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#9a3412', marginTop: 4, wordBreak: 'break-all', fontFamily: 'monospace' }}>{takeawayLinkFor(branchId)}</div>
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button onClick={() => printTakeawayPoster(branchId, branchName)} className="admin-btn primary" data-testid="takeaway-qr-print"
+            style={{ padding: '0.6rem 1rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, borderRadius: 10 }}>
+            <Printer size={16} /> {lang === 'th' ? 'พิมพ์ป้าย QR' : 'Print poster'}
+          </button>
+          <button onClick={() => window.open(takeawayLinkFor(branchId), '_blank')} className="admin-btn secondary"
+            style={{ padding: '0.6rem 1rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, borderRadius: 10 }}>
+            <QrCode size={16} /> {lang === 'th' ? 'เปิดลองสั่ง' : 'Open'}
+          </button>
+        </div>
+      </div>
 
       {/* Grid of Tables */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.25rem' }}>
