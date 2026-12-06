@@ -16,7 +16,8 @@ const post = async (body) => {
   if (!json || json.success !== true) throw new Error((json && json.error) || 'เซิร์ฟเวอร์ไม่ตอบ');
   return json;
 };
-const STATUS = { held: ['รอยืนยันโอน', '#fef3c7', '#92400e'], used: ['ชำระแล้ว', '#dcfce7', '#166534'], released: ['คืนสิทธิ์แล้ว', '#f1f5f9', '#64748b'] };
+// held = แบบเก่า (กันสิทธิ์ตอนเปิดหน้า QR) — ตอนนี้นับเฉพาะที่ชำระแล้ว แถว held ที่ค้างอยู่ไม่นับ
+const STATUS = { held: ['ไม่นับ (ยังไม่ชำระ)', '#f1f5f9', '#64748b'], used: ['ชำระแล้ว', '#dcfce7', '#166534'], released: ['คืนสิทธิ์แล้ว', '#f1f5f9', '#64748b'] };
 
 const ManageMemberMenu = () => {
   const [data, setData] = useState(null);
@@ -39,7 +40,7 @@ const ManageMemberMenu = () => {
 
   const summary = useMemo(() => {
     const out = {};
-    ((data && data.rows) || []).filter(r => r.Status !== 'released').forEach(r => {
+    ((data && data.rows) || []).filter(r => r.Status === 'used').forEach(r => {
       const o = out[r.MenuId] || (out[r.MenuId] = { qty: 0, members: new Set() });
       o.qty += Number(r.Qty) || 0; o.members.add(r.MemberId);
     });
@@ -104,7 +105,7 @@ const ManageMemberMenu = () => {
           <label>สมาชิก 1 คน สั่งเมนูสมาชิก <b>รวมทุกเมนู</b> ได้ไม่เกิน{' '}
             <input type="number" min={0} value={s.totalLimit || ''} placeholder="—" onChange={e => set({ totalLimit: parseInt(e.target.value, 10) > 0 ? parseInt(e.target.value, 10) : null })} style={num} disabled={!s.limitEnabled} /> ชิ้นต่อวัน
           </label>
-          <div style={hint}>นับเป็นชิ้น รวมทุกสาขา · เว้นว่าง = ไม่จำกัดรวม (ใช้แค่จำนวนของแต่ละเมนูด้านล่าง) · ออเดอร์ที่ลูกค้าแจ้งโอนแล้วนับทันที ถ้าพนักงานปฏิเสธ ยกเลิกบิล หรือคืนเงิน จะคืนสิทธิ์ให้</div>
+          <div style={hint}>นับเป็นชิ้น รวมทุกสาขา · เว้นว่าง = ไม่จำกัดรวม (ใช้แค่จำนวนของแต่ละเมนูด้านล่าง) · นับเมื่อชำระเงินสำเร็จแล้ว (พนักงานยืนยันยอด/สลิปผ่าน/บันทึกบิลที่หน้าขาย) · ตอนลูกค้าเปิดหน้า QR แค่ตรวจว่าสิทธิ์ยังพอ ไม่กันไว้ · ยกเลิกบิลหรือ Void จะคืนสิทธิ์ให้</div>
           <div style={{ marginTop: '0.6rem' }}>ใช้กับ: {check('applyKiosk', 'หน้าลูกค้าสั่งเอง')}{check('applyStaff', 'หน้าขายพนักงาน')}</div>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '0.8rem' }}>
             <thead><tr><th style={th}>เมนูสมาชิก</th><th style={th}>ราคา</th><th style={th}>จำกัดต่อคนต่อวัน</th><th style={th}>วันนี้สั่งไปแล้ว</th></tr></thead>
@@ -143,7 +144,7 @@ const ManageMemberMenu = () => {
               {data.rows.map((r, i) => {
                 const st = STATUS[r.Status] || [r.Status, '#f1f5f9', '#334155'];
                 return (
-                  <tr key={i} style={{ opacity: r.Status === 'released' ? 0.55 : 1 }}>
+                  <tr key={i} style={{ opacity: r.Status === 'used' ? 1 : 0.55 }}>
                     <td style={td}>{String(r.at || '').slice(11, 16)}</td>
                     <td style={td}>{r.MemberId}</td>
                     <td style={td}>{r.MenuName}</td>

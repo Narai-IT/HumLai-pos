@@ -14,7 +14,7 @@ import { thaiTimeISO } from './time.js';
 import { branchForWrite } from './branch.js';
 import { handleKioskPaidOrder, itemOptionText, couponDetailOf } from './write.js';
 import { memberOnlyProblem } from './memberOnly.js';
-import { holdMemberMenu, markMemberMenuUsed, releaseMemberMenu } from './memberMenu.js';
+import { holdMemberMenu, checkMemberMenu, releaseMemberMenu } from './memberMenu.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { slipEnabledFor } from './slipVerify.js';
 
@@ -111,8 +111,8 @@ export async function kioskPaymentRequest(data) {
   if (existing && existing.status === 'approving') return { success: true, status: 'pending' };
   // กดแจ้งโอนไปแล้ว — เปิดหน้า QR ซ้ำ (รีเฟรช) ไม่ลดสถานะกลับเป็นแค่เปิด QR
   if (atQr && existing && existing.status === 'pending') return { success: true, status: 'pending' };
-  // เมนูสมาชิก: นับกันโควตาไว้ตั้งแต่แจ้งโอน (ส่งซ้ำ/แก้ตะกร้า = แทนที่รายการเดิมของคำขอนี้) · เกินโควตา = ปฏิเสธ
-  const quota = await holdMemberMenu({ memberId: data.memberId, items, channel: 'kiosk', branchId, ref: id, status: 'held' });
+  // เมนูสมาชิก: ตรวจว่าสิทธิ์วันนี้ยังพอ (เกิน = ปฏิเสธก่อนโอน) · ยังไม่นับ — นับตอนชำระเงินสำเร็จ (approveKioskPayment)
+  const quota = await checkMemberMenu({ memberId: data.memberId, items, channel: 'kiosk', ref: id });
   if (!quota.success) return quota;
   if (existing) {
     await query(
@@ -227,7 +227,9 @@ export async function approveKioskPayment(id, by, paymentMethod, opts = {}) {
     return { success: false, error: (result && result.error) || 'บันทึกบิลไม่สำเร็จ' };
   }
   await query(`UPDATE dbo.KioskPayments SET [status] = 'approved', orderNumber = @no WHERE id = @id`, { id, no: result.orderNumber || '' });
-  await markMemberMenuUsed(id, result.orderNumber || '');
+  // ชำระเงินสำเร็จ = นับสิทธิ์เมนูสมาชิก (รับเงินแล้ว จึงจดตามจริง ไม่ปฏิเสธ) · จดไม่สำเร็จไม่ทำให้การออกบิลล้ม
+  await holdMemberMenu({ memberId: payload.memberId, items: payload.items, channel: 'kiosk', branchId: row.branchId || payload.branchId,
+    ref: id, status: 'used', orderNumber: result.orderNumber || null, enforce: false }).catch(err => console.error('[memberMenu] kiosk', err));
   return { success: true, status: 'approved', payment: { ...mapRow(row), status: 'approved', orderNumber: result.orderNumber || '' } };
 }
 
