@@ -335,21 +335,28 @@ const shrinkSlip = (file) => new Promise((resolve, reject) => {
   img.src = url;
 });
 
+// เลขบิลแบบสั้นสำหรับเรียกรับ: UHC-261206-#052 → #052
+const shortBillNo = (no) => { const m = /-(#\d+)$/.exec(String(no || '')); return m ? m[1] : String(no || ''); };
+
 const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, onVerifySlip, lang: initialLang = 'th', tables = [], branchId = '', shopName = '' }) => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   // QR โต๊ะมีเลขโต๊ะในลิงก์ (ส่งไปหลังบ้านให้พนักงานรู้โต๊ะ แต่ไม่แสดงให้ลูกค้าเห็น)
-  const tableParam = searchParams.get('table') || searchParams.get('t') || '';
+  // QR สั่งกลับบ้าน (ป้ายที่เคาน์เตอร์ · /kiosk?b=<สาขา>&mode=takeaway) — ไม่ผูกโต๊ะ ราคากลับบ้านเสมอ
+  // จ่ายสำเร็จ = ได้เลขบิลไว้รอเรียกรับ · หน้าพนักงานขึ้นช่องเลขบิลในโซนห่อกลับบ้าน
+  const takeawayMode = /^(takeaway|takehome)$/i.test(searchParams.get('mode') || '');
+  const tableParam = takeawayMode ? '' : (searchParams.get('table') || searchParams.get('t') || '');
   // ตะกร้าที่เลือกค้างไว้ในแท็บนี้ — มือถือมักโหลดหน้าใหม่เองตอนสลับไปแอปธนาคารแล้วกลับมา
   // ถ้าไม่เก็บไว้ ลูกค้าโอนเงินแล้วกลับมาเจอตะกร้าว่าง กด "ฉันโอนเงินแล้ว" ไม่ได้
   // แยกตามสาขาจากลิงก์ (?b=) — มือถือเครื่องเดียวสแกนหลายสาขา ตะกร้าไม่ปนกัน
-  const [draftBranch] = useState(() => searchParams.get('b') || branchId || '');
+  // ตะกร้าของ QR กลับบ้านเก็บแยกจาก QR โต๊ะ (ราคาไม่เหมือนกัน)
+  const [draftBranch] = useState(() => (searchParams.get('b') || branchId || '') + (takeawayMode ? '#takeaway' : ''));
   const [draftRaw] = useState(() => readKioskDraft(draftBranch));
   const draft = draftRaw && !draftRaw.expired ? draftRaw : null;
-  const [tableNo, setTableNo] = useState(tableParam || (draftRaw && draftRaw.tableNo) || '');
+  const [tableNo, setTableNo] = useState(takeawayMode ? '' : (tableParam || (draftRaw && draftRaw.tableNo) || ''));
 
   // ทานที่ร้าน / ห่อกลับบ้าน — เลือกที่จอแรก ราคาทุกเมนูแสดงตามนี้
-  const [orderType, setOrderType] = useState((draftRaw && draftRaw.orderType) || '');
+  const [orderType, setOrderType] = useState(takeawayMode ? 'takeaway' : ((draftRaw && draftRaw.orderType) || ''));
 
   // ── ระบบสมาชิก: ใส่เลขสมาชิก/เบอร์โทรก่อนสั่ง เพื่อสะสมแต้ม (ไม่บังคับ) ──
   // จำไว้ในแท็บนี้ รีเฟรชหน้าแล้วไม่ต้องกรอกใหม่
@@ -495,6 +502,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   }, [rawMenu, orderType]);
 
   const changeOrderType = () => {
+    if (takeawayMode) return;   // QR กลับบ้าน = ราคากลับบ้านเสมอ
     if (cart.length > 0 && !window.confirm(lang === 'th'
       ? 'เปลี่ยนเป็นทานที่ร้าน/ห่อกลับบ้าน ราคาจะเปลี่ยน — ล้างรายการในตะกร้าแล้วเลือกใหม่?'
       : 'Changing will clear your cart. Continue?')) return;
@@ -1174,7 +1182,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       ? onRequestPayment(tableNo, cart, payTotal, paySessionRef.current, dining, member ? member.id : null,
           kApplied.length && member ? { ids: kApplied.map(c => String(c.id)), ref: kioskRef.current, discount: couponOff,
             list: kApplied.map(c => ({ id: String(c.id), code: c.code || '', title: c.title || '', discount: Number(c.discount) || 0 })) } : null,
-          verifyToken || '', stage)
+          verifyToken || '', stage, takeawayMode ? { takeawayQr: true } : null)
       : Promise.resolve({ success: false, error: 'ระบบยังไม่พร้อม' });
   };
   // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก → บอกลูกค้า · คืน true ถ้าจัดการแล้ว
@@ -2401,6 +2409,19 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
                   <div style={{ fontSize: '0.8rem', fontWeight: 600, opacity: 0.9 }}>{th ? 'ร้านได้รับเงินแล้ว กำลังเตรียมอาหารให้' : 'We are preparing your food.'}</div>
                 </div>
                 <div style={{ padding: '0.9rem 1rem 1rem', fontSize: '0.88rem', color: '#0f172a' }}>
+                  {takeawayMode && orderNumber && (
+                    <div data-testid="kiosk-takeaway-billno" style={{ marginBottom: '0.8rem' }}>
+                      <div style={{ background: '#0f172a', color: '#fff', borderRadius: 16, padding: '0.7rem', textAlign: 'center' }}>
+                        <div style={{ color: '#94a3b8', fontWeight: 700, fontSize: '0.78rem' }}>{th ? 'เลขที่บิลของคุณ' : 'Your order number'}</div>
+                        <div style={{ fontSize: '2.6rem', fontWeight: 900, letterSpacing: '0.04em', lineHeight: 1.15 }}>{shortBillNo(orderNumber)}</div>
+                        <div style={{ color: '#94a3b8', fontWeight: 700, fontSize: '0.74rem' }}>{orderNumber}</div>
+                      </div>
+                      <div style={{ marginTop: '0.55rem', background: '#fff7ed', border: '1.5px solid #fdba74', borderRadius: 12, padding: '0.55rem 0.7rem', color: '#9a3412', fontWeight: 700, fontSize: '0.82rem', lineHeight: 1.55 }}>
+                        {th ? <>🛍️ รอเรียกเลข <b>{shortBillNo(orderNumber)}</b> แล้วรับอาหารที่เคาน์เตอร์<br />แสดงหน้านี้ให้พนักงานตอนรับ</>
+                          : <>🛍️ Wait for number <b>{shortBillNo(orderNumber)}</b> and pick up at the counter.<br />Show this screen to our staff.</>}
+                      </div>
+                    </div>
+                  )}
                   <div style={{ textAlign: 'center', marginBottom: '0.6rem' }}>
                     {shopName && <div style={{ fontWeight: 900, fontSize: '1rem' }}>{shopName}</div>}
                     <div style={{ fontWeight: 800, color: '#475569', letterSpacing: '0.04em' }}>{th ? 'ใบเสร็จรับเงิน' : 'RECEIPT'}</div>
@@ -2709,14 +2730,20 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
                 color: '#c2410c', fontWeight: '800', fontSize: 'clamp(0.72rem, 3vw, 0.85rem)',
                 padding: '0.35rem 0.6rem', borderRadius: '20px', whiteSpace: 'nowrap'
               }}>
-                {orderType === 'takeaway'
+                {takeawayMode
+                  ? `🛍️ ${th ? 'สั่งกลับบ้าน' : 'Take away'}`
+                  : orderType === 'takeaway'
                   ? `🛍️ ${th ? 'ห่อกลับบ้าน' : 'Take away'}`
                   : `🍽️ ${th ? 'ทานที่ร้าน' : 'Dine in'}`}
               </div>
-              <button onClick={changeOrderType} title={th ? 'เปลี่ยนทานที่ร้าน/ห่อกลับบ้าน' : 'Change'}
+              {takeawayMode ? (
+                <span data-testid="kiosk-takeaway-note" style={{ color: '#64748b', fontWeight: 700, fontSize: 'clamp(0.66rem, 2.8vw, 0.76rem)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {th ? 'ราคากลับบ้าน · รับที่เคาน์เตอร์' : 'Pick up at counter'}
+                </span>
+              ) : <button onClick={changeOrderType} title={th ? 'เปลี่ยนทานที่ร้าน/ห่อกลับบ้าน' : 'Change'}
                 style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '20px', padding: '0.35rem 0.55rem', color: '#0f172a', fontWeight: '700', fontSize: 'clamp(0.66rem, 2.8vw, 0.76rem)', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0, fontFamily: 'inherit' }}>
                 {orderType === 'takeaway' ? (th ? 'ราคา Takehome' : 'Takehome') : (th ? 'ราคาปกติ' : 'Regular')} ⇄
-              </button>
+              </button>}
             </div>
             <button
               onClick={() => setLang(th ? 'en' : 'th')}
