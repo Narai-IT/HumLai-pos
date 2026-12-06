@@ -1214,7 +1214,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     let alive = true;
     const t = setTimeout(async () => {
       newPaySession();
-      saveKioskDraft({ orderType, tableNo, cart, screen, paySession: paySessionRef.current });
+      saveKioskDraft(draftBranch, { orderType, tableNo, cart, screen, paySession: paySessionRef.current });
       const res = await sendPayRequest('qr');
       if (!alive) return;
       if (res && res.success) {
