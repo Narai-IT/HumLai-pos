@@ -163,6 +163,37 @@ export async function checkMemberMenu({ memberId, items, channel, ref = '' }) {
     throw err;
   }
 }
+// แก้ไขบิลลบ/ลดเมนูสมาชิก → คืนสิทธิ์ตามจำนวนที่ลด (removed = [{ name, qty, opts[] }] จากรายการที่ลดในบิล)
+//   ชื่อในบิล = ชื่อเมนู (แถวหลัก) · ตัวเลือกอยู่แถว "↳ ก, ข" (เมนูสมาชิกที่เป็นตัวเลือกนับตามจำนวนของแถวหลัก เหมือนตอนนับ)
+export async function reduceMemberMenu(orderNumber, removed) {
+  if (!orderNumber || !Array.isArray(removed) || !removed.length) return { success: true, changed: 0 };
+  try {
+    const menus = await memberOnlyMenus();
+    const idOf = new Map(menus.map(m => [m.name, m.id]));
+    const less = new Map();
+    const add = (name, q) => { const id = idOf.get(String(name || '').trim()); if (id && q > 0) less.set(id, (less.get(id) || 0) + q); };
+    for (const r of removed) {
+      const q = Number(r && r.qty) || 0;
+      add(r && r.name, q);
+      for (const o of (r && r.opts) || []) String(o || '').replace(/^↳\s*/, '').split(', ').forEach(n => add(n, q));
+    }
+    if (!less.size) return { success: true, changed: 0 };
+    const rows = (await query(`SELECT RowId, MenuId, Qty FROM dbo.MemberMenuUsage WHERE OrderNumber = @n AND [Status] = 'used' ORDER BY RowId DESC`, { n: String(orderNumber) })).recordset;
+    let changed = 0;
+    for (const r of rows) {
+      const take = Math.min(less.get(String(r.MenuId)) || 0, Number(r.Qty) || 0);
+      if (!take) continue;
+      less.set(String(r.MenuId), less.get(String(r.MenuId)) - take);
+      if (take >= Number(r.Qty)) await query(`UPDATE dbo.MemberMenuUsage SET [Status] = 'released' WHERE RowId = @id`, { id: r.RowId });
+      else await query(`UPDATE dbo.MemberMenuUsage SET Qty = Qty - @q WHERE RowId = @id`, { id: r.RowId, q: take });
+      changed += take;
+    }
+    return { success: true, changed };
+  } catch (err) {
+    console.error('[memberMenu] reduce', err && err.message);
+    return { success: false };
+  }
+}
 export async function releaseMemberMenu(refOrNumber) {
   if (!refOrNumber) return;
   try { await query(`UPDATE dbo.MemberMenuUsage SET [Status] = 'released' WHERE (OrderRef = @r OR OrderNumber = @r) AND [Status] IN ('held','used')`, { r: String(refOrNumber) }); }

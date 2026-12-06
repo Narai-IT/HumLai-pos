@@ -12,6 +12,7 @@ import { thaiTimeISO } from './time.js';
 import { ensureVoidTable, todayYmd, text, num, isCancelled, crmLabel, staffName, editBlockReason } from './billVoid.js';
 import { sendEditNow } from './crm.js';
 import { logActivity } from './activity.js';
+import { reduceMemberMenu } from './memberMenu.js';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const REASON_MAX = 300;
@@ -140,7 +141,7 @@ export async function editBill(data) {
 
     return {
       success: true, orderNumber, editNo, oldTotal, newTotal, subtotal, crmStatus, crmNote,
-      _before: lines.map(l => ({ name: l.name, qty: l.qty, unit: l.qty ? l.price / l.qty : 0 })), _branch: billBranch, _table: pay.tableNo || '',
+      _before: lines.map(l => ({ name: l.name, qty: l.qty, unit: l.qty ? l.price / l.qty : 0, opts: l.opts.map(o => String(o.ItemDetail || '')) })), _branch: billBranch, _table: pay.tableNo || '',
       discount: discName ? { name: discName, amount: discAmount } : null, serviceCharge: sc, vat,
       paymentMethod: pay.paymentMethod || '',
       items: after.filter(l => l.newQty > 0).map(l => ({ name: l.name, qty: l.newQty, price: l.newPrice, options: l.opts.map(o => String(o.ItemDetail || '').replace(/^↳\s*/, '')) }))
@@ -153,8 +154,11 @@ export async function editBill(data) {
     // รายการที่ลบ/ลดจำนวน (ก่อน → หลัง) สำหรับบันทึกการทำงาน
     for (const ln of (Array.isArray(data.lines) ? data.lines : [])) {
       const was = result._before && result._before[Number(ln.line)];
-      if (was && Number(ln.qty) < was.qty) removed.push({ name: was.name, qty: was.qty - Number(ln.qty), price: round2(was.unit * (was.qty - Number(ln.qty))) });
+      if (was && Number(ln.qty) < was.qty) removed.push({ name: was.name, qty: was.qty - Number(ln.qty), price: round2(was.unit * (was.qty - Number(ln.qty))), opts: was.opts });
     }
+    // เมนูสมาชิกที่ลบ/ลดออก → คืนสิทธิ์ต่อวันตามจำนวนที่ลด
+    await reduceMemberMenu(orderNumber, removed);
+    removed.forEach(r => { delete r.opts; });
     await logActivity({ kind: 'edit_bill', branchId: result._branch, tableNo: result._table, orderNumber, amount: result.newTotal, reason, items: removed,
       detail: 'ครั้งที่ ' + result.editNo + ' · ฿' + result.oldTotal.toFixed(2) + ' → ฿' + result.newTotal.toFixed(2) + (result.discount ? ' · ส่วนลด ' + result.discount.name + ' ' + result.discount.amount.toFixed(2) : ''),
       staff: { name: by, uid: String(user.uid) } });

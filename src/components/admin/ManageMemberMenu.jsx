@@ -105,7 +105,7 @@ const ManageMemberMenu = () => {
           <label>สมาชิก 1 คน สั่งเมนูสมาชิก <b>รวมทุกเมนู</b> ได้ไม่เกิน{' '}
             <input type="number" min={0} value={s.totalLimit || ''} placeholder="—" onChange={e => set({ totalLimit: parseInt(e.target.value, 10) > 0 ? parseInt(e.target.value, 10) : null })} style={num} disabled={!s.limitEnabled} /> ชิ้นต่อวัน
           </label>
-          <div style={hint}>นับเป็นชิ้น รวมทุกสาขา · เว้นว่าง = ไม่จำกัดรวม (ใช้แค่จำนวนของแต่ละเมนูด้านล่าง) · นับเมื่อชำระเงินสำเร็จแล้ว (พนักงานยืนยันยอด/สลิปผ่าน/บันทึกบิลที่หน้าขาย) · ตอนลูกค้าเปิดหน้า QR แค่ตรวจว่าสิทธิ์ยังพอ ไม่กันไว้ · ยกเลิกบิลหรือ Void จะคืนสิทธิ์ให้</div>
+          <div style={hint}>นับเป็นชิ้น รวมทุกสาขา · เว้นว่าง = ไม่จำกัดรวม (ใช้แค่จำนวนของแต่ละเมนูด้านล่าง) · นับเมื่อชำระเงินสำเร็จแล้ว (พนักงานยืนยันยอด/สลิปผ่าน/บันทึกบิลที่หน้าขาย) · ตอนลูกค้าเปิดหน้า QR แค่ตรวจว่าสิทธิ์ยังพอ ไม่กันไว้ · ยกเลิกบิลหรือ Void จะคืนสิทธิ์ให้ · แก้ไขบิลลบ/ลดเมนูสมาชิก คืนสิทธิ์ตามจำนวนที่ลด</div>
           <div style={{ marginTop: '0.6rem' }}>ใช้กับ: {check('applyKiosk', 'หน้าลูกค้าสั่งเอง')}{check('applyStaff', 'หน้าขายพนักงาน')}</div>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '0.8rem' }}>
             <thead><tr><th style={th}>เมนูสมาชิก</th><th style={th}>ราคา</th><th style={th}>จำกัดต่อคนต่อวัน</th><th style={th}>วันนี้สั่งไปแล้ว</th></tr></thead>
