@@ -339,7 +339,7 @@ export async function completeTakeawayOrder(data, user) {
   const payload = parse(row && row.payloadJson) || {};
   const method = payload.paidMethod || (row && row.respondedBy === AUTO_BY ? 'เงินโอน (ตรวจสลิปอัตโนมัติ)' : 'เงินโอน (QR)');
   const staff = text(data.by, 120) || (user && (user.name || user.username)) || '';
-  const done = await saveTakeawayPayment({ orderNumber, branchId: row ? row.branchId : '', total: row ? Number(row.total) : undefined, method, staff, payload });
+  const done = await saveTakeawayPayment({ orderNumber, branchId: row ? row.branchId : '', total: row ? Number(row.total) : undefined, method, staff, payload, sessionId: row ? row.id : '' });
   if (!done.success) return done;
   if (!done.already && !done.cancelled) {
     await logActivity({ kind: 'pay', branchId: done.branchId, tableNo: 'กลับบ้าน (QR)', orderNumber, sessionId: row ? row.id : '', amount: done.total,

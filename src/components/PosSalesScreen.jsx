@@ -685,7 +685,8 @@ const PosSalesScreen = ({
 
         <div className="pos2-top-right">
           {/* หน้ารายละเอียดบิล เหลือไว้สำหรับงานที่ทำในแผงขวาไม่ได้ — ย้ายโต๊ะ / รวมโต๊ะ / แยกบิล */}
-          <button className="pos2-btn" onClick={onOpenBill} disabled={!tableNumber}>
+          <button className="pos2-btn" onClick={onOpenBill} disabled={!tableNumber || takeawayTile}
+            title={takeawayTile ? t('ช่องบิล QR กลับบ้าน ย้าย/รวมโต๊ะไม่ได้ — ลูกค้ามารับแล้วกด "ชำระเรียบร้อย"', 'Take-away QR tile cannot be moved') : undefined}>
             <Receipt size={15} /> {t('ย้าย/รวมโต๊ะ', 'Move/Merge')}
           </button>
           <button className="pos2-btn" onClick={() => setShowQueue(true)}

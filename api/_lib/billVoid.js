@@ -14,6 +14,7 @@ import { releaseMemberMenu } from './memberMenu.js';
 import { thaiTimeISO, dayStart, dayEnd } from './time.js';
 import { sendVoidNow } from './crm.js';
 import { logActivity } from './activity.js';
+import { TAKEAWAY_QR_ADDR } from './write.js';
 
 const REASON_MIN = 3;
 const REASON_MAX = 300;
@@ -120,7 +121,7 @@ export async function getVoidableBills(params = {}) {
   const where = `o.OrderNumber IS NOT NULL AND o.TsLocal >= @from AND o.TsLocal <= @to${branchId ? ' AND o.BranchId = @branchId' : ''}`;
 
   const [orders, pays, invoices, voids, crm, edits] = await Promise.all([
-    query(`SELECT o.RowId, o.OrderNumber, o.[Timestamp], o.CustomerName, o.ItemDetail, o.Price, o.Quantity, o.TotalAmount, o.[Status], o.BranchId
+    query(`SELECT o.RowId, o.OrderNumber, o.[Timestamp], o.CustomerName, o.ItemDetail, o.Price, o.Quantity, o.TotalAmount, o.[Status], o.BranchId, o.Address
              FROM dbo.Orders o WHERE ${where} ORDER BY o.RowId ASC`, bounds),
     query(`SELECT p.orderNumber, p.paymentMethod, p.tableNo, p.staff, p.grandTotal, p.splitDetail, p.DiscountName, p.DiscountAmount, p.DiscountKind FROM dbo.PaymentSummary p
              WHERE p.orderNumber IN (SELECT DISTINCT o.OrderNumber FROM dbo.Orders o WHERE ${where})`, bounds)
@@ -152,6 +153,11 @@ export async function getVoidableBills(params = {}) {
         staff: p ? p.staff || '' : '', status: r.Status || '', paid: !!p, cancelled: true, items: [],
         discount: p && num(p.DiscountAmount) > 0 ? { name: p.DiscountName || 'ส่วนลด', amount: num(p.DiscountAmount), kind: p.DiscountKind || 'store' } : null,
         editBlocked: editBlockReason(p) };
+      // QR กลับบ้านที่ลูกค้ายังไม่มารับ: จ่ายแล้วจริง (ยอดยังไม่นับ) → ยกเลิกได้ (เช่น ลูกค้าไม่มารับ คืนเงินแล้ว) · แก้ไขต้องกดชำระเรียบร้อยก่อน
+      if (!p && String(r.Address || '') === TAKEAWAY_QR_ADDR) {
+        Object.assign(b, { paid: true, tableNo: 'กลับบ้าน (QR)', paymentMethod: 'QR กลับบ้าน · ยังไม่กดชำระเรียบร้อย',
+          editBlocked: 'บิล QR กลับบ้านที่ลูกค้ายังไม่มารับ — กด "ชำระเรียบร้อย" ที่หน้าขายก่อนจึงแก้ไขได้' });
+      }
       bills.set(no, b);
     }
     if (!isCancelled(r.Status)) b.cancelled = false;
@@ -198,7 +204,7 @@ export async function voidBill(data) {
 
   const result = await withTransaction(async (runner) => {
     await lockKey(runner, `void:${orderNumber}`);
-    const rows = (await runner(`SELECT [Status], TsLocal, TotalAmount, BranchId FROM dbo.Orders WHERE OrderNumber = @n`, { n: orderNumber })).recordset;
+    const rows = (await runner(`SELECT [Status], TsLocal, TotalAmount, BranchId, Address FROM dbo.Orders WHERE OrderNumber = @n`, { n: orderNumber })).recordset;
     if (!rows.length) return { success: false, error: `ไม่พบบิล ${orderNumber}` };
     const billBranch = String(rows[0].BranchId || '');
     if (branchScope && billBranch && billBranch !== branchScope) return { success: false, error: 'บิลนี้เป็นของสาขาอื่น' };
@@ -208,7 +214,9 @@ export async function voidBill(data) {
     const billDay = ts ? new Date(ts).toISOString().slice(0, 10) : '';
     if (billDay !== day) return { success: false, error: 'ยกเลิกได้เฉพาะบิลของวันนี้' };
     const pay = (await runner(`SELECT TOP (1) grandTotal, tableNo FROM dbo.PaymentSummary WHERE orderNumber = @n`, { n: orderNumber })).recordset[0];
-    const paid = !!pay || rows.some(r => String(r.Status || '').toLowerCase() === 'completed');
+    // QR กลับบ้านที่ยังไม่ได้กดชำระเรียบร้อย: ลูกค้าจ่ายแล้วจริง (ยอดยังไม่นับ) → ยกเลิกได้ และปิดช่องเลขบิลที่หน้าขายด้วย
+    const takeawayOpen = !pay && rows.some(r => String(r.Address || '') === TAKEAWAY_QR_ADDR);
+    const paid = !!pay || takeawayOpen || rows.some(r => String(r.Status || '').toLowerCase() === 'completed');
     if (!paid) return { success: false, error: 'บิลนี้ยังไม่ได้ชำระ ให้ยกเลิกรายการที่หน้าโต๊ะแทน' };
     let invoice = null;
     try {
@@ -217,6 +225,7 @@ export async function voidBill(data) {
     if (invoice) return { success: false, error: `บิลนี้ออกใบกำกับภาษี ${invoice.invoiceNo} แล้ว ต้องยกเลิกใบกำกับภาษีก่อน` };
 
     await runner(`UPDATE dbo.Orders SET [Status] = 'cancelled' WHERE OrderNumber = @n`, { n: orderNumber });
+    if (takeawayOpen) await runner(`DELETE FROM dbo.TableOrders WHERE TableNumber = @n`, { n: orderNumber });
 
     // CRM: บิลยังไม่ถึง → ไม่ต้องส่ง · ถึงแล้ว → เข้าคิวคืนเงิน
     let crmStatus = 'none';

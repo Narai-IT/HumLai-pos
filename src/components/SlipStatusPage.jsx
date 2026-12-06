@@ -19,6 +19,8 @@ const baht = (n) => (Number(n) || 0).toLocaleString('th-TH', { minimumFractionDi
 const hhmm = (s) => { const m = String(s || '').match(/T(\d{2}:\d{2})/); return m ? m[1] : ''; };
 const clock = (ms) => { try { return new Date(ms).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }); } catch { return ''; } };
 const shortNo = (no) => { const s = String(no || ''); const i = s.lastIndexOf('-'); return i >= 0 ? s.slice(i + 1) : s; };
+// QR สั่งกลับบ้านไม่มีโต๊ะ — ขึ้นเป็น "กลับบ้าน" แทน "โต๊ะ -"
+const placeOf = (s) => (s.tableNo ? `โต๊ะ ${s.tableNo}` : /กลับบ้าน/.test(String(s.dining || '')) ? '🛍️ กลับบ้าน' : 'โต๊ะ -');
 const thaiDay = (ymd) => {
   try { return new Date(ymd + 'T12:00:00+07:00').toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' }); }
   catch { return ymd; }
@@ -59,7 +61,7 @@ export default function SlipStatusPage({ onClose, branchId = '', branchName = ''
   }, [view, onClose]);
 
   const openSlip = async (s) => {
-    const title = `โต๊ะ ${s.tableNo || '-'} · ฿${baht(s.expected)}`;
+    const title = `${placeOf(s)} · ฿${baht(s.expected)}`;
     setView({ title, url: '', error: '' });
     try {
       const res = await fetch(`${API_URL}?action=getSlipImage&id=${encodeURIComponent(s.id)}`);
@@ -132,7 +134,7 @@ export default function SlipStatusPage({ onClose, branchId = '', branchName = ''
               <div key={s.id} data-testid="slip-status-row"
                 style={{ display: 'grid', gridTemplateColumns: '52px 74px minmax(0,1fr) 128px 86px auto', gap: 10, alignItems: 'center', border: '1px solid #e2e8f0', borderRadius: 12, padding: '0.55rem 0.75rem' }}>
                 <div><div style={{ fontWeight: 800 }}>{hhmm(s.at)}</div><div style={{ color: '#64748b', fontSize: '0.72rem' }}>แนบสลิป</div></div>
-                <div><div style={{ fontWeight: 800 }}>โต๊ะ {s.tableNo || '-'}</div><div style={{ color: '#64748b', fontSize: '0.72rem' }}>{s.dining}</div></div>
+                <div><div style={{ fontWeight: 800 }}>{placeOf(s)}</div><div style={{ color: '#64748b', fontSize: '0.72rem' }}>{s.dining}</div></div>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                     <span style={{ padding: '0.1rem 0.55rem', borderRadius: 999, fontSize: '0.75rem', fontWeight: 800, color: k.c, background: k.bg, whiteSpace: 'nowrap' }}>
