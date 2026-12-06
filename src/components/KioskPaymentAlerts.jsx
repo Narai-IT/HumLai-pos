@@ -59,7 +59,8 @@ const printKitchen = async (payment, allMenu) => {
 
 // ใบเสร็จที่แคชเชียร์ของบิลที่สลิปผ่านอัตโนมัติ — จ่ายด้วยการโอน ไม่เปิดลิ้นชัก (noDrawer)
 const money2 = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const printSlipReceipt = async (payment) => {
+// cash = ลูกค้าจ่ายเงินสดที่เคาน์เตอร์ → เปิดลิ้นชัก และพิมพ์ว่าชำระโดยเงินสด
+const printSlipReceipt = async (payment, cash = false) => {
   const printer = getPrinterByType('receipt');
   if (!printer || !printer.ip) return { success: false, error: 'ยังไม่ได้ตั้งเครื่องพิมพ์ใบเสร็จ' };
   const table = String(payment.tableNo || '');
@@ -67,7 +68,7 @@ const printSlipReceipt = async (payment) => {
     id: payment.orderNumber,
     orderNumber: payment.orderNumber,
     dining: payment.dining || '',
-    noDrawer: true,
+    noDrawer: !cash,
     paid: true,
     customerDetails: { name: table ? `โต๊ะ ${table}` : (payment.dining || '') },
     items: (payment.items || []).map(it => ({
@@ -76,7 +77,7 @@ const printSlipReceipt = async (payment) => {
       amount: Number(it.amount) || 0,
       subItems: it.options ? String(it.options).split(', ').filter(Boolean) : []
     })),
-    summary: [{ label: 'ชำระโดย', value: 'เงินโอน (ตรวจสลิปอัตโนมัติ)', group: 'pay' }],
+    summary: [{ label: 'ชำระโดย', value: cash ? 'เงินสด' : 'เงินโอน (ตรวจสลิปอัตโนมัติ)', group: 'pay' }],
     total: money2(payment.total)
   };
   return sendPrintJob({ ip: printer.ip, printerType: 'receipt', orderData }).catch(e => ({ success: false, error: e.message }));
@@ -89,6 +90,8 @@ const AWAITING_SHOW_MIN = 3;
 const stillOrdering = (p) => isAwaiting(p) && (Date.now() - new Date(p.requestedAt).getTime()) < AWAITING_SHOW_MIN * 60000;
 // ลูกค้าแนบสลิปแล้วแต่ตรวจอัตโนมัติไม่ผ่าน (failed) / ตรวจไม่ได้ (error) — api/_lib/slipVerify.js
 const slipOf = (p) => (p && p.slip && (p.slip.result === 'failed' || p.slip.result === 'error') ? p.slip : null);
+// สลิปที่ธนาคารยังไม่ยืนยัน (เช่น กรุงไทย) — ระบบตรวจซ้ำเองทุก 1-2 นาที ไม่เกิน 10 นาที
+const bankWaitOf = (p) => (p && p.slip && p.slip.result === 'waiting' ? p.slip : null);
 const hasPriceProblem = (p) => !!(p && p.priceCheck && Array.isArray(p.priceCheck.problems) && p.priceCheck.problems.length);
 
 export default function KioskPaymentAlerts({ branchId = '', userName = '', allMenu = [], onApproved }) {
@@ -165,8 +168,10 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     return () => clearInterval(t);
   }, [load]);
 
-  const respond = async (p, approve) => {
+  const respond = async (p, approve, method = '') => {
     if (busy[p.id]) return;
+    const cash = approve && method === 'cash';
+    if (cash && !window.confirm(`💵 รับเงินสด ฿${money(p.total)} จาก ${tableLabel(p)} แล้ว?\n\nระบบออกบิลเป็น "เงินสด" เปิดลิ้นชัก พิมพ์ใบเสร็จ และส่งครัว`)) return;
     // ราคาที่ลูกค้าส่งมาไม่ตรงเมนู — เซิร์ฟเวอร์คิดตามราคาเมนูแล้ว ต้องได้รับเงินครบตามยอดนั้นจริงก่อนยืนยัน
     // โต๊ะเดียวกันยอดเท่ากันมีบิลออกไปแล้วหลังลูกค้าเปิด QR → อาจเป็นการ์ดค้าง กดได้รับเงิน = บิลซ้ำ
     if (approve && p.maybePaid && !window.confirm(`⚠️ ${tableLabel(p)} ยอด ฿${money(p.total)} อาจชำระไปแล้ว — มีบิล ${p.maybePaid.orderNumber} (${clock(p.maybePaid.at)}) ยอดเท่ากัน\n\nถ้าเป็นรายการเดียวกัน ให้กด "ยกเลิก" แล้วกด "ยังไม่ได้รับเงิน" เพื่อปิดการ์ดนี้\nกดตกลง = ออกบิลใหม่อีกใบ (เฉพาะกรณีลูกค้าสั่งอีกรอบและโอนเงินมาอีกครั้งจริง)`)) return;
@@ -174,12 +179,12 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
     if (!approve && !window.confirm(isAwaiting(p)
       ? `ยกเลิกรายการของ ${tableLabel(p)} ยอด ฿${money(p.total)}? (ลูกค้าอาจกำลังโอนอยู่)\nหน้าลูกค้าจะกลับไปที่ตะกร้า ลูกค้ากดชำระใหม่ได้ (การ์ดใหม่จะขึ้นอีกใบ)`
       : `ยืนยันว่ายังไม่ได้รับเงินจาก ${tableLabel(p)} ยอด ฿${money(p.total)}?\nหน้าลูกค้าจะกลับไปที่ตะกร้า ลูกค้ากดชำระใหม่ได้ (การ์ดใหม่จะขึ้นอีกใบ)`)) return;
-    setBusy(b => ({ ...b, [p.id]: approve ? 'approve' : 'reject' }));
+    setBusy(b => ({ ...b, [p.id]: cash ? 'cash' : approve ? 'approve' : 'reject' }));
     setNotice('');
     try {
       const res = await fetch(API_URL, {
         method: 'POST', headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ action: 'respondKioskPayment', id: p.id, approve, by: userName })
+        body: JSON.stringify({ action: 'respondKioskPayment', id: p.id, approve, by: userName, ...(cash ? { method: 'cash' } : {}) })
       });
       const json = await res.json().catch(() => null);
       if (!json || !json.success) {
@@ -194,6 +199,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
           setNotice(`✅ ${tableLabel(p)} ยืนยันแล้ว · บิล ${paid.orderNumber || '-'} · กำลังพิมพ์ใบครัว`);
           onApproved && onApproved(paid);
           if (!json.already) {
+            if (cash) printSlipReceipt(paid, true).catch(() => {});   // ใบเสร็จเงินสด + เปิดลิ้นชัก
             const pr = await printKitchen(paid, allMenu);
             setNotice(pr && pr.success
               ? `✅ ${tableLabel(p)} ยืนยันแล้ว · บิล ${paid.orderNumber || '-'} · ส่งใบครัวแล้ว`
@@ -232,6 +238,8 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
   const stateOf = (p) => {
     const sl = slipOf(p);
     if (hasPriceProblem(p)) return { text: 'ราคาไม่ตรงเมนู', color: '#b91c1c', bg: '#fef2f2' };
+    const bw = bankWaitOf(p);
+    if (bw) return { text: `รอธนาคารยืนยันสลิป · ระบบตรวจซ้ำเอง${bw.recheck ? ` (${bw.recheck.n || 0}/${bw.recheck.max || 6})` : ''}`, color: '#2563eb', bg: '#eff6ff' };
     if (sl) return sl.result === 'failed'
       ? { text: 'สลิปไม่ผ่าน · ตรวจเอง', color: '#b91c1c', bg: '#fef2f2' }
       : { text: 'แนบสลิปแล้ว · ตรวจเอง', color: '#b45309', bg: '#fffbeb' };
@@ -284,6 +292,12 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
                     {isOpen && (
                       <div style={{ padding: '0.4rem 0.7rem 0.65rem', background: '#f8fafc', fontSize: '0.8rem' }}>
                         <div style={{ color: '#64748b', fontSize: '0.74rem' }}>{p.dining || ''}{p.dining ? ' · ' : ''}{isAwaiting(p) ? 'เปิดหน้า QR' : 'แจ้งโอน'} {clock(p.requestedAt)}</div>
+                        {bankWaitOf(p) && (
+                          <div data-testid="kiosk-pay-bank-wait" style={{ marginTop: 4, background: '#eff6ff', border: '1.5px solid #93c5fd', borderRadius: 8, padding: '0.35rem 0.5rem', color: '#1d4ed8', fontWeight: 700, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                            <span style={{ flex: 1 }}>🏦 ลูกค้าแนบสลิปแล้ว ธนาคารยังไม่ยืนยันรายการ (กรุงไทยอาจใช้ 5-7 นาที) — ระบบตรวจซ้ำเองไม่เกิน 10 นาที ผ่านแล้วออกบิล/ส่งครัวเอง · เห็นเงินเข้าแอปธนาคารแล้วกดยืนยันได้เลย</span>
+                            {p.slip.checkId && <button onClick={() => openSlip(p)} style={{ flexShrink: 0, background: '#fff', border: '1.5px solid currentColor', color: 'inherit', borderRadius: 6, padding: '0.1rem 0.45rem', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer', fontFamily: 'inherit' }}>ดูสลิป</button>}
+                          </div>
+                        )}
                         {p.maybePaid && (
                           <div style={{ marginTop: 4, background: '#fffbeb', border: '1.5px solid #f59e0b', borderRadius: 8, padding: '0.35rem 0.5rem', color: '#92400e', fontWeight: 700 }}>
                             ⚠️ โต๊ะนี้มีบิล {p.maybePaid.orderNumber} ยอดเท่ากันออกไปแล้ว ({clock(p.maybePaid.at)}) — น่าจะเป็นการ์ดค้าง ถ้าใช่ให้กด "ยังไม่ได้รับเงิน" เพื่อปิด อย่ากดได้รับเงิน (จะได้บิลซ้ำ)
@@ -314,11 +328,15 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
                             style={{ flex: 1, borderRadius: 8, padding: '0.45rem', fontWeight: 800, fontSize: '0.8rem', border: '1.5px solid #fecaca', background: '#fff', color: '#dc2626', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
                             {b === 'reject' ? 'กำลังส่ง...' : 'ยังไม่ได้รับเงิน'}
                           </button>
-                          <button disabled={!!b} onClick={() => respond(p, true)}
-                            style={{ flex: 1.5, borderRadius: 8, padding: '0.45rem', fontWeight: 800, fontSize: '0.8rem', border: 'none', background: '#16a34a', color: '#fff', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
-                            {b === 'approve' ? 'กำลังยืนยัน...' : 'ได้รับเงินแล้ว · ส่งครัว'}
+                          <button disabled={!!b} onClick={() => respond(p, true, 'cash')} data-testid="kiosk-pay-cash"
+                            style={{ flex: 1, borderRadius: 8, padding: '0.45rem', fontWeight: 800, fontSize: '0.8rem', border: '1.5px solid #86efac', background: '#f0fdf4', color: '#15803d', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
+                            {b === 'cash' ? 'กำลังยืนยัน...' : '💵 รับเงินสด'}
                           </button>
                         </div>
+                        <button disabled={!!b} onClick={() => respond(p, true)} data-testid="kiosk-pay-approve"
+                          style={{ width: '100%', marginTop: 6, borderRadius: 8, padding: '0.5rem', fontWeight: 800, fontSize: '0.84rem', border: 'none', background: '#16a34a', color: '#fff', cursor: b ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
+                          {b === 'approve' ? 'กำลังยืนยัน...' : 'ได้รับเงินโอนแล้ว · ส่งครัว'}
+                        </button>
                       </div>
                     )}
                   </div>
