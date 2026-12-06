@@ -12,7 +12,7 @@
 import { query } from './db.js';
 import { thaiTimeISO } from './time.js';
 import { branchForWrite } from './branch.js';
-import { handleKioskPaidOrder, itemOptionText, couponDetailOf } from './write.js';
+import { handleKioskPaidOrder, itemOptionText, couponDetailOf, kioskOrderOfSession } from './write.js';
 import { memberOnlyProblem } from './memberOnly.js';
 import { holdMemberMenu, checkMemberMenu, releaseMemberMenu } from './memberMenu.js';
 import { priceKioskOrder } from './kioskPricing.js';
@@ -142,8 +142,12 @@ export async function kioskPaymentCancel(data) {
 
 // หน้าลูกค้า: ถามสถานะ
 export async function getKioskPayment(params) {
-  const row = await findById(text(params.id, 60)).catch(() => null);
+  let row = await findById(text(params.id, 60)).catch(() => null);
   if (!row) return { success: false, error: 'ไม่พบรายการ' };
+  // ค้าง "กำลังออกบิล" นานผิดปกติ → กู้ก่อนตอบลูกค้า (ไม่ให้หน้าลูกค้ารอไปเรื่อย ๆ)
+  if (row.status === 'approving' && !approvingNow.has(row.id)) {
+    if (await recoverStuckApprovals(true).catch(() => 0)) row = (await findById(row.id).catch(() => null)) || row;
+  }
   if (row.status === 'pending') resumeSlipRechecks().catch(() => {});   // ไม่มีหน้าขายเปิดอยู่ก็ยังตรวจซ้ำสลิปที่รอธนาคารต่อได้
   const status = row.status === 'approving' ? 'pending' : row.status;
   const slip = parse(row.slipJson);
@@ -172,6 +176,8 @@ export async function getPendingKioskPayments(params) {
       { by: AUTO_BY, autoCutoff, branchId }).catch(() => ({ recordset: [] }));
     const payments = res.recordset.map(mapRow);
     resumeSlipRechecks().catch(() => {});   // สลิปที่รอธนาคารยืนยัน — ปลุกคิวตรวจซ้ำ (เช่นหลังรีสตาร์ทเครื่อง API)
+    // รายการค้าง "กำลังออกบิล" (API ดับกลางทาง) → กู้ แล้วดึงรายการใหม่ให้การ์ดขึ้นในรอบนี้เลย
+    if (await recoverStuckApprovals().catch(() => 0)) return getPendingKioskPayments(params);
     await markMaybePaid(payments, branchId);
     return { success: true, payments, autoApproved: auto.recordset.map(mapRow) };
   } catch {
@@ -224,8 +230,59 @@ export async function respondKioskPayment(data) {
   return approveKioskPayment(id, by, data.method === 'cash' ? 'เงินสด' : 'เงินโอน (QR พนักงานยืนยัน)');
 }
 
+// ── กู้รายการที่ค้าง "กำลังออกบิล" (approving) — เครื่อง API ดับ/รีสตาร์ทกลางการออกบิล ──
+// ปกติออกบิลเสร็จในไม่กี่วินาที · ค้างเกิน STUCK_SEC และเครื่องนี้ไม่ได้ออกบิลรายการนั้นอยู่ = งานหายไปกลางทาง
+//   มีบิลแล้ว (บันทึกเสร็จก่อนดับ) → ปิดเป็น "ชำระแล้ว" พร้อมเลขบิลเดิม (ไม่ออกซ้ำ)
+//   ยังไม่มีบิล (ธุรกรรมถูกยกเลิกทั้งก้อน) → กลับเป็น "รอยืนยัน" การ์ดขึ้นที่หน้าขายอีกครั้ง พนักงานกดใหม่ได้
+const STUCK_SEC = 90;
+const approvingNow = new Set();   // รายการที่เครื่องนี้กำลังออกบิลอยู่จริง (ช้าแต่ยังไม่ตาย ห้ามแตะ)
+let lastRecover = 0;
+export async function recoverStuckApprovals(force = false) {
+  if (!force && Date.now() - lastRecover < 30000) return 0;
+  lastRecover = Date.now();
+  const cutoff = thaiTimeISO(new Date(Date.now() - STUCK_SEC * 1000));
+  let rows = [];
+  try {
+    rows = (await query(`SELECT TOP (20) ${COLS} FROM dbo.KioskPayments
+                          WHERE [status] = 'approving' AND (respondedAt IS NULL OR respondedAt < @cutoff)`, { cutoff })).recordset;
+  } catch { return 0; }
+  let fixed = 0;
+  for (const row of rows) {
+    if (approvingNow.has(row.id)) continue;
+    try {
+      const no = await kioskOrderOfSession(row.id);
+      if (no) {
+        const res = await query(`UPDATE dbo.KioskPayments SET [status] = 'approved', orderNumber = @no WHERE id = @id AND [status] = 'approving'`, { id: row.id, no });
+        if (!res.rowsAffected[0]) continue;
+        const payload = parse(row.payloadJson) || {};
+        await holdMemberMenu({ memberId: payload.memberId, items: payload.items, channel: 'kiosk', branchId: row.branchId || payload.branchId,
+          ref: row.id, status: 'used', orderNumber: no, enforce: false }).catch(() => {});
+        console.error('[kioskPayment] recovered stuck approval → approved', row.id, no);
+      } else {
+        const res = await query(`UPDATE dbo.KioskPayments SET [status] = 'pending', respondedAt = NULL, respondedBy = NULL
+                                  WHERE id = @id AND [status] = 'approving'`, { id: row.id });
+        if (!res.rowsAffected[0]) continue;
+        // สลิปผ่านอัตโนมัติแล้วแต่ออกบิลไม่ทัน → แจ้งบนการ์ดให้พนักงานยืนยัน (ดูสลิปได้)
+        if (row.respondedBy === AUTO_BY) {
+          const ref = (await query(`SELECT TOP (1) CheckId FROM dbo.SlipRefs WHERE PaymentId = @id`, { id: row.id }).catch(() => ({ recordset: [] }))).recordset[0];
+          const slip = { result: 'error', reason: 'สลิปถูกต้อง แต่ระบบขัดข้องระหว่างออกบิล — พนักงานกด "ได้รับเงินโอนแล้ว"', checkId: ref ? ref.CheckId : null, checks: null, at: thaiTimeISO() };
+          await query(`UPDATE dbo.KioskPayments SET slipJson = @j WHERE id = @id`, { id: row.id, j: JSON.stringify(slip) }).catch(() => {});
+        }
+        console.error('[kioskPayment] recovered stuck approval → pending', row.id);
+      }
+      fixed++;
+    } catch (err) { console.error('[kioskPayment] recover', row.id, err && err.message); }
+  }
+  return fixed;
+}
+
 // ออกบิลของคำขอชำระนี้ (พนักงานกดได้รับเงินแล้ว หรือสลิปผ่านการตรวจอัตโนมัติ)
 export async function approveKioskPayment(id, by, paymentMethod, opts = {}) {
+  approvingNow.add(id);
+  try { return await approveKioskPaymentNow(id, by, paymentMethod, opts); }
+  finally { approvingNow.delete(id); }
+}
+async function approveKioskPaymentNow(id, by, paymentMethod, opts) {
   const at = thaiTimeISO();
   // จองรายการก่อน (pending/awaiting → approving) กันสองเครื่องออกบิลซ้อนกัน
   // awaiting = ลูกค้ายังไม่กดแจ้งโอน แต่พนักงานเห็นเงินเข้าแล้ว ยืนยันได้เลย

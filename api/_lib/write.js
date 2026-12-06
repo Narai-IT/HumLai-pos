@@ -196,6 +196,9 @@ async function openShiftId(runner) {
   return res.recordset.length ? String(res.recordset[0].id) : '';
 }
 
+// เลขบิลของรายการชำระผ่าน QR นี้ (ถ้าบันทึกบิลไปแล้ว) — ใช้กู้รายการที่ค้าง "กำลังออกบิล"
+export const kioskOrderOfSession = (sessionId) => findKioskOrderBySession(query, sessionId);
+
 // ออเดอร์คีออสของ sessionId นี้ที่บันทึกไปแล้ว (ถ้ามี) — คืนเลขบิลเดิมเพื่อกันบิลซ้ำตอนยิงซ้ำ
 async function findKioskOrderBySession(runner, sessionId) {
   if (!sessionId) return '';
