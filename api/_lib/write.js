@@ -199,9 +199,17 @@ async function openShiftId(runner) {
 // เลขบิลของรายการชำระผ่าน QR นี้ (ถ้าบันทึกบิลไปแล้ว) — ใช้กู้รายการที่ค้าง "กำลังออกบิล"
 export const kioskOrderOfSession = (sessionId) => findKioskOrderBySession(query, sessionId);
 
+// อ้างอิงรายการชำระผ่าน QR ในบิล (PaymentSummary.ClientRef) — ใช้กันบิลซ้ำแม้ไม่มีแถวในโต๊ะ
+// (สลิปผ่านอัตโนมัติไม่ลงโต๊ะ · QR กลับบ้านที่ปิดช่องแล้ว) เช่นตอนกู้รายการค้าง "กำลังออกบิล" หลังเครื่อง API ดับ
+const kioskRef = (sessionId) => ('kiosk:' + String(sessionId || '')).slice(0, 60);
+
 // ออเดอร์คีออสของ sessionId นี้ที่บันทึกไปแล้ว (ถ้ามี) — คืนเลขบิลเดิมเพื่อกันบิลซ้ำตอนยิงซ้ำ
 async function findKioskOrderBySession(runner, sessionId) {
   if (!sessionId) return '';
+  if (await hasClientRef()) {
+    const byRef = await runner(`SELECT TOP (1) orderNumber FROM dbo.PaymentSummary WHERE ClientRef = @ref`, { ref: kioskRef(sessionId) });
+    if (byRef.recordset[0] && byRef.recordset[0].orderNumber) return String(byRef.recordset[0].orderNumber);
+  }
   const res = await runner(
     `SELECT TOP (50) [Options] FROM dbo.TableOrders WHERE SessionId = @sid ORDER BY RowId DESC`,
     { sid: String(sessionId) }
@@ -230,6 +238,10 @@ async function saveKioskDiscount(runner, orderNo, data) {
 export const TAKEAWAY_QR_ADDR = 'QR กลับบ้าน';
 // เงื่อนไข SQL: แถว Orders (alias o) ของบิล QR กลับบ้านที่พนักงานยังไม่กดชำระเรียบร้อย
 export const TAKEAWAY_OPEN_SQL = (o = 'o') => `(ISNULL(${o}.Address, '') = N'${TAKEAWAY_QR_ADDR}' AND NOT EXISTS (SELECT 1 FROM dbo.PaymentSummary tq WHERE tq.orderNumber = ${o}.OrderNumber))`;
+// ช่องของบิล QR กลับบ้าน (TableNumber = เลขบิลเต็ม เช่น UHC-261206-#052) — ห้ามปิด/ย้ายด้วยคำสั่งโต๊ะปกติ
+// ไม่งั้นรายการที่ลูกค้าจ่ายแล้วหายไปโดยยอดไม่ถูกบันทึก (ต้องปิดด้วย completeTakeawayOrder)
+export const isTakeawayTile = (name) => /^.+-\d{6}-#\d+$/.test(String(name || '').trim());
+const TAKEAWAY_TILE_MSG = 'ช่องบิล QR กลับบ้าน — ปิดได้ด้วยปุ่ม "ชำระเรียบร้อย · พิมพ์บิล" ที่หน้าขายเท่านั้น (ย้าย/รวมโต๊ะไม่ได้)';
 const shortBill = (no) => { const m = /-#(\d+)$/.exec(String(no || '')); return m ? '#' + m[1] : String(no || ''); };
 
 export async function handleKioskPaidOrder(data) {
@@ -274,7 +286,9 @@ export async function handleKioskPaidOrder(data) {
     //    QR กลับบ้าน: ยังไม่บันทึก — บันทึกตอนพนักงานกดชำระเรียบร้อย (completeTakeawayOrder)
     if (!takeaway) {
       const shiftId = await openShiftId(runner);
-      await insertRows('PaymentSummary', PAYMENT_COLS, [[time, orderNo, table, method, total, by, shiftId, null, branchId]], runner);
+      const payRow = [time, orderNo, table, method, total, by, shiftId, null, branchId];
+      if (await hasClientRef()) await insertRows('PaymentSummary', [...PAYMENT_COLS, 'ClientRef'], [[...payRow, kioskRef(session)]], runner);
+      else await insertRows('PaymentSummary', PAYMENT_COLS, [payRow], runner);
       await saveKioskDiscount(runner, orderNo, data);
     }
 
@@ -323,7 +337,7 @@ export async function handleKioskPaidOrder(data) {
 
 // ── QR กลับบ้าน: พนักงานกด "ชำระเรียบร้อย" ตอนลูกค้ามารับ → บันทึกยอด (PaymentSummary) + ปิดช่องเลขบิล ──
 // ทำครั้งเดียวต่อบิล (กดซ้ำ/สองเครื่องพร้อมกัน = ได้ผลเดิม ไม่บันทึกยอดซ้ำ) · เวลา/กะ = ตอนกด (ยอดนับตอนนี้)
-export async function saveTakeawayPayment({ orderNumber, branchId, total, method, staff, payload }) {
+export async function saveTakeawayPayment({ orderNumber, branchId, total, method, staff, payload, sessionId }) {
   const orderNo = toText(orderNumber);
   return withTransaction(async (runner) => {
     await lockKey(runner, 'takeaway:' + orderNo);
@@ -339,7 +353,9 @@ export async function saveTakeawayPayment({ orderNumber, branchId, total, method
     const bid = branchId || String(orders[0].BranchId || '');
     const time = thaiTimeISO();
     const shiftId = await openShiftId(runner);
-    await insertRows('PaymentSummary', PAYMENT_COLS, [[time, orderNo, `กลับบ้าน ${shortBill(orderNo)}`, method || 'เงินโอน (QR)', amount, toText(staff) || 'Self-Order', shiftId, null, bid]], runner);
+    const payRow = [time, orderNo, `กลับบ้าน ${shortBill(orderNo)}`, method || 'เงินโอน (QR)', amount, toText(staff) || 'Self-Order', shiftId, null, bid];
+    if (sessionId && await hasClientRef()) await insertRows('PaymentSummary', [...PAYMENT_COLS, 'ClientRef'], [[...payRow, kioskRef(sessionId)]], runner);
+    else await insertRows('PaymentSummary', PAYMENT_COLS, [payRow], runner);
     await saveKioskDiscount(runner, orderNo, payload || {});
     await clearTile();
     return { success: true, orderNumber: orderNo, method: method || 'เงินโอน (QR)', total: amount, at: time, branchId: bid };
@@ -385,7 +401,8 @@ export async function clearAllTableOrders(data = {}) {
 export async function clearTableOrders(data) {
   const tableNumber = String(data.tableNumber || '');
   // includePaid = ปิดโต๊ะจบจริง ๆ → ล้างรายการที่จ่ายแล้วด้วย
-  const includePaid = data.includePaid === true;
+  // ช่อง QR กลับบ้าน: รายการที่ลูกค้าจ่ายแล้วยังไม่ถูกนับยอด — ล้างด้วยคำสั่งนี้ไม่ได้ (เช่น พนักงานคีย์เพิ่มแล้วชำระเงินปกติ)
+  const includePaid = data.includePaid === true && !isTakeawayTile(tableNumber);
   // โต๊ะ 1 ของแต่ละสาขาคือคนละโต๊ะ — ต้องล้างเฉพาะของสาขาที่ขอ
   const branchId = requestedBranch(data);
   // ปิดบิล: หน้าเว็บส่ง sessionIds ของรายการที่อยู่ในบิลมา → ลบเฉพาะรายการพวกนั้น
@@ -419,6 +436,7 @@ export async function deleteTableOrderItem(data, user) {
   const row = (await query(
     `SELECT TOP (1) RowId, ItemName, ItemPrice, Quantity, [Timestamp], RecordedBy FROM dbo.TableOrders
       WHERE TableNumber = @t AND SessionId = @s AND ISNULL(ItemName, '') = @n${branchFilter(requestedBranch(data))}
+        ${isTakeawayTile(params.t) ? `AND ISNULL([Status], '') <> 'paid'` : ''}
       ORDER BY RowId DESC`, params)).recordset[0];
   if (!row) return { success: false };
   const res = await query(`DELETE FROM dbo.TableOrders WHERE RowId = @id`, { id: row.RowId });
@@ -433,6 +451,7 @@ export async function deleteTableOrderItem(data, user) {
 }
 
 export async function moveTable(data) {
+  if (isTakeawayTile(data.fromTable) || isTakeawayTile(data.toTable)) return { success: false, error: TAKEAWAY_TILE_MSG };
   // ย้ายทั้งโต๊ะ = ลูกค้าย้ายที่นั่งจริง จึงยกรายการที่จ่ายมาแล้วจากคีออสไปด้วย
   const res = await query(
     `UPDATE dbo.TableOrders SET TableNumber = @to WHERE TableNumber = @from${branchFilter(requestedBranch(data))}`,
@@ -456,6 +475,7 @@ export async function moveTable(data) {
 export async function moveTableItems(data) {
   const fromTable = String(data.fromTable || '');
   const toTable   = String(data.toTable   || '');
+  if (isTakeawayTile(toTable)) return { success: false, error: TAKEAWAY_TILE_MSG };
   const need = {};
   (data.keys || []).forEach(k => {
     const sig = `${k.sessionId || ''}|${k.itemName || ''}|${k.options || ''}|${Number(k.price) || 0}`;

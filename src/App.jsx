@@ -53,7 +53,7 @@ const WasteRecord = lazy(() => import('./components/WasteRecord'));
 const StaffStockCount = lazy(() => import('./components/StaffStockCount'));
 const CustomerKiosk = lazy(() => import('./components/CustomerKiosk'));
 import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig, isSetMenu } from './utils/popupConfig';
-import { priceForSaleType, readTablesConfig } from './utils/salePricing';
+import { priceForSaleType, readTablesConfig, isQrTakeawayTable } from './utils/salePricing';
 import { categoryVisibleFor } from './utils/categoryVisibility';
 import './index.css';
 import { sendPrintJob, setReceiptHeader, setPrintBranch, getReceiptHeader } from './utils/printServer';
@@ -1205,6 +1205,8 @@ function App() {
   // พิมพ์ใบเสร็จให้ลูกค้า แล้วล้างรายการของโต๊ะให้กลับมาว่างสำหรับลูกค้าคนถัดไป
   const handleCloseSettledTable = async (targetTable) => {
     const tbl = String(targetTable || tableNumber);
+    // ช่อง QR กลับบ้าน: ยอดยังไม่ถูกบันทึก — ต้องผ่าน "ชำระเรียบร้อย" (บันทึกยอด + ใบเสร็จ) ห้ามแค่ล้างโต๊ะ
+    if (isQrTakeawayTable(tbl)) { if (await handleCompleteTakeaway(tbl)) navigate('/index'); return; }
     // พิมพ์ใบเสร็จก่อนล้างโต๊ะ (ข้อมูลรายการอยู่ในโต๊ะนี้) — พิมพ์ไม่ออกก็ยังคืนโต๊ะได้ แต่แจ้งให้รู้
     printSettledReceipts(tbl).then(res => {
       if (!res.success) setSaveAlert({ type: 'error', msg: `⚠️ คืนโต๊ะ ${tbl} แล้ว แต่พิมพ์ใบเสร็จไม่สำเร็จ: ${res.error}` });
