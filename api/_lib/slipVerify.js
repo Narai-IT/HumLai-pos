@@ -113,7 +113,9 @@ const SYSTEM_ERRORS = {
   TIMEOUT: 'EasySlip ไม่ตอบ (เกิน 20 วินาที)',
   NETWORK: 'เครื่อง API ต่อ EasySlip ไม่ได้'
 };
-const systemReason = (r) => SYSTEM_ERRORS[r.code] || `EasySlip ตอบกลับผิดพลาด (${r.code || r.status || '-'})`;
+// รหัสที่ไม่รู้จัก (เช่น VALIDATION_ERROR) → ใส่ข้อความจาก EasySlip ด้วย พนักงาน/ผู้ดูแลเห็นที่การ์ดเลยว่าช่องไหนไม่ผ่าน
+const systemReason = (r) => SYSTEM_ERRORS[r.code]
+  || `EasySlip ตอบกลับผิดพลาด (${r.code || r.status || '-'}${r.message && r.message !== r.code ? ': ' + String(r.message).slice(0, 160) : ''})`;
 
 // ผู้รับตามที่ธนาคารส่งมา (เก็บใน SlipChecks.Receiver ไว้ดูว่าเงินเข้าไหน — เช่น K SHOP จ่ายเป็นบิลให้บริษัท
 // เลขร้านค้าไปอยู่ในช่องอ้างอิง ไม่ใช่เลขบัญชีผู้รับ) · ✔ = บัญชีที่ EasySlip จับคู่ได้
@@ -247,10 +249,15 @@ export async function kioskVerifySlip(data) {
                   WHERE id = @id AND [status] IN ('awaiting', 'rejected')`, { id });
 
     const base = { PaymentId: id, BranchId: row.branchId || null, TableNo: row.tableNo || null, Expected: total, ImageType: m[1].replace('jpg', 'jpeg'), ImageBytes: bytes };
-    const r = await easySlip('POST', '/verify/bank', key, {
+    let r = await easySlip('POST', '/verify/bank', key, {
       base64: String(data.image), matchAmount: total, matchAccount: true, checkDuplicate: true,
       remark: text(`${row.branchId || ''} โต๊ะ ${row.tableNo || '-'}`, 255)
     });
+    // EasySlip ไม่รับรูปแบบคำขอ → ลองอีกครั้งแบบเรียบที่สุด (base64 ล้วน ไม่มีหัว data: · ไม่มีหมายเหตุ)
+    if (!r.ok && r.code === 'VALIDATION_ERROR') {
+      console.error('[easyslip] VALIDATION_ERROR (try 1)', r.status, r.message);
+      r = await easySlip('POST', '/verify/bank', key, { base64: m[2].replace(/\s+/g, ''), matchAmount: total, matchAccount: true, checkDuplicate: true });
+    }
 
     // ── ตรวจไม่ได้ ──
     if (!r.ok) {

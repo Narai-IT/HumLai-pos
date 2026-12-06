@@ -169,9 +169,36 @@ export async function getPendingKioskPayments(params) {
         WHERE [status] = 'approved' AND respondedBy = @by AND respondedAt >= @autoCutoff ${branchId ? 'AND branchId = @branchId' : ''}
         ORDER BY respondedAt DESC`,
       { by: AUTO_BY, autoCutoff, branchId }).catch(() => ({ recordset: [] }));
-    return { success: true, payments: res.recordset.map(mapRow), autoApproved: auto.recordset.map(mapRow) };
+    const payments = res.recordset.map(mapRow);
+    await markMaybePaid(payments, branchId);
+    return { success: true, payments, autoApproved: auto.recordset.map(mapRow) };
   } catch {
     return { success: true, payments: [] }; // ยังไม่ได้รัน sql:init
+  }
+}
+
+// การ์ดที่อาจชำระไปแล้วทางอื่น — โต๊ะเดียวกัน ยอดเท่ากัน มีบิลออกหลังลูกค้าเปิดหน้า QR
+// (เช่น มือถือโหลดหน้าใหม่ตอนกลับจากแอปธนาคารแล้วได้รายการชำระใหม่ แนบสลิปผ่านในรายการใหม่ · หรือพนักงานคีย์บิลที่หน้าขายเอง)
+// → การ์ดขึ้นเตือน "อาจชำระแล้ว บิล …" และหน้าขายถามก่อนกดได้รับเงิน กันออกบิลซ้ำ
+const normTable = (t) => String(t || '').replace(/^\s*โต๊ะ\s*/, '').trim().toLowerCase();
+async function markMaybePaid(payments, branchId) {
+  if (!payments.length) return;
+  const since = payments.map(p => p.requestedAt).filter(Boolean).sort()[0];
+  if (!since) return;
+  let bills = [];
+  try {
+    bills = (await query(
+      `SELECT TOP (200) orderNumber, tableNo, grandTotal, [timestamp] AS at FROM dbo.PaymentSummary
+        WHERE [timestamp] >= @since ${branchId ? 'AND BranchId = @branchId' : ''} ORDER BY RowId DESC`,
+      { since: thaiTimeISO(new Date(new Date(since).getTime() - 2 * 60 * 1000)), branchId })).recordset;
+  } catch { return; }
+  for (const p of payments) {
+    const t = normTable(p.tableNo);
+    if (!t) continue;
+    const startMs = new Date(p.requestedAt).getTime() - 2 * 60 * 1000;   // บิลที่ออกก่อนเปิด QR ไม่นับ (อีกออเดอร์)
+    const hit = bills.find(b => b.orderNumber && normTable(b.tableNo) === t
+      && Math.abs((Number(b.grandTotal) || 0) - p.total) < 0.01 && new Date(b.at).getTime() >= startMs);
+    if (hit) p.maybePaid = { orderNumber: String(hit.orderNumber), at: String(hit.at || '') };
   }
 }
 

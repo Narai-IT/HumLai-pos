@@ -168,6 +168,8 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
   const respond = async (p, approve) => {
     if (busy[p.id]) return;
     // ราคาที่ลูกค้าส่งมาไม่ตรงเมนู — เซิร์ฟเวอร์คิดตามราคาเมนูแล้ว ต้องได้รับเงินครบตามยอดนั้นจริงก่อนยืนยัน
+    // โต๊ะเดียวกันยอดเท่ากันมีบิลออกไปแล้วหลังลูกค้าเปิด QR → อาจเป็นการ์ดค้าง กดได้รับเงิน = บิลซ้ำ
+    if (approve && p.maybePaid && !window.confirm(`⚠️ ${tableLabel(p)} ยอด ฿${money(p.total)} อาจชำระไปแล้ว — มีบิล ${p.maybePaid.orderNumber} (${clock(p.maybePaid.at)}) ยอดเท่ากัน\n\nถ้าเป็นรายการเดียวกัน ให้กด "ยกเลิก" แล้วกด "ยังไม่ได้รับเงิน" เพื่อปิดการ์ดนี้\nกดตกลง = ออกบิลใหม่อีกใบ (เฉพาะกรณีลูกค้าสั่งอีกรอบและโอนเงินมาอีกครั้งจริง)`)) return;
     if (approve && hasPriceProblem(p) && !window.confirm(`⚠️ ราคาที่ลูกค้าส่งมาไม่ตรงกับเมนู\n${p.priceCheck.problems.join('\n')}\n\nกดตกลง = ออกบิลตามราคาเมนู ฿${money(p.total)}\nตรวจในแอปธนาคารว่าได้รับเงินครบ ฿${money(p.total)} แล้วจริงหรือไม่?`)) return;
     if (!approve && !window.confirm(isAwaiting(p)
       ? `ยกเลิกรายการของ ${tableLabel(p)} ยอด ฿${money(p.total)}? (ลูกค้าอาจกำลังโอนอยู่)\nหน้าลูกค้าจะกลับไปที่ตะกร้า ลูกค้ากดชำระใหม่ได้ (การ์ดใหม่จะขึ้นอีกใบ)`
@@ -273,6 +275,7 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
                       <span style={{ width: 8, height: 8, borderRadius: 99, background: st.color, flexShrink: 0 }} />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <b style={{ fontSize: '0.86rem' }}>{tableLabel(p)}</b>
+                        {p.maybePaid && <span data-testid="kiosk-pay-maybe-paid" style={{ display: 'block', fontSize: '0.74rem', color: '#b45309', fontWeight: 800 }}>⚠️ อาจชำระแล้ว · บิล {p.maybePaid.orderNumber}</span>}
                         <span style={{ display: 'block', fontSize: '0.74rem', color: st.color, fontWeight: 700 }}>{st.text} · {minutesAgo(p.requestedAt)}</span>
                       </span>
                       <b style={{ fontSize: '0.84rem' }}>฿{money(p.total)}</b>
@@ -281,6 +284,11 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
                     {isOpen && (
                       <div style={{ padding: '0.4rem 0.7rem 0.65rem', background: '#f8fafc', fontSize: '0.8rem' }}>
                         <div style={{ color: '#64748b', fontSize: '0.74rem' }}>{p.dining || ''}{p.dining ? ' · ' : ''}{isAwaiting(p) ? 'เปิดหน้า QR' : 'แจ้งโอน'} {clock(p.requestedAt)}</div>
+                        {p.maybePaid && (
+                          <div style={{ marginTop: 4, background: '#fffbeb', border: '1.5px solid #f59e0b', borderRadius: 8, padding: '0.35rem 0.5rem', color: '#92400e', fontWeight: 700 }}>
+                            ⚠️ โต๊ะนี้มีบิล {p.maybePaid.orderNumber} ยอดเท่ากันออกไปแล้ว ({clock(p.maybePaid.at)}) — น่าจะเป็นการ์ดค้าง ถ้าใช่ให้กด "ยังไม่ได้รับเงิน" เพื่อปิด อย่ากดได้รับเงิน (จะได้บิลซ้ำ)
+                          </div>
+                        )}
                         {(sl || flagged) && (
                           <div style={{ marginTop: 4, background: st.bg, border: `1.5px solid ${st.color}`, borderRadius: 8, padding: '0.35rem 0.5rem', color: st.color, fontWeight: 700, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
                             <span style={{ flex: 1 }}>
