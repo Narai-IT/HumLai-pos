@@ -210,6 +210,157 @@ function overLimit(k, max, windowMs) {
   return false;
 }
 
+// บันทึกผลตรวจ: ครั้งแรก = แถวใหม่ใน SlipChecks · ตรวจซ้ำอัตโนมัติ (รอธนาคาร) = อัปเดตแถวเดิม ไม่นับเป็นการแนบใหม่
+async function recordCheck(checkId, base, fields) {
+  if (!checkId) return insertCheck({ ...base, ...fields });
+  await query(`UPDATE dbo.SlipChecks SET Amount = @Amount, TransRef = @TransRef, SlipDate = @SlipDate, SenderName = @SenderName, SenderBank = @SenderBank,
+                 Receiver = @Receiver, Result = @Result, Reason = @Reason WHERE Id = @id`,
+  { Amount: null, TransRef: null, SlipDate: null, SenderName: null, SenderBank: null, Receiver: null, Reason: null, ...fields, id: checkId });
+  return checkId;
+}
+
+// ── สลิปที่ธนาคารยังไม่ยืนยัน (SLIP_PENDING เช่น กรุงไทยใช้ 5-7 นาที) → เครื่อง API ตรวจซ้ำเองเบื้องหลัง ──
+// นาทีที่ 1, 2, 4, 6, 8, 10 หลังแนบ (รวม 6 ครั้ง) · ลูกค้าไม่ต้องแนบใหม่ · ผ่านเมื่อไหร่ออกบิล/ส่งครัวเองทันที
+// ทำทีละบิล ไม่บล็อกงานอื่น · ระหว่างรอพนักงานกด "ได้รับเงินแล้ว" ได้ตลอด (ระบบหยุดตรวจเอง)
+// เครื่อง API รีสตาร์ท → หน้าขายถามรายการรอตรวจ (getPendingKioskPayments) จะปลุกคิวตรวจซ้ำขึ้นมาใหม่จากข้อมูลในฐานข้อมูล
+const RECHECK_AT_SEC = [60, 120, 240, 360, 480, 600];
+const BANK_WAIT_REASON = 'รอธนาคารยืนยันรายการ — ระบบตรวจซ้ำให้อัตโนมัติ';
+const recheckTimers = new Map();   // paymentId → timeout
+function scheduleRecheck(id, atMs) {
+  if (recheckTimers.has(id)) clearTimeout(recheckTimers.get(id));
+  const t = setTimeout(() => { recheckTimers.delete(id); recheckSlip(id).catch(err => console.error('[easyslip] recheck', err && err.message)); },
+    Math.max(1000, atMs - Date.now()));
+  if (t.unref) t.unref();
+  recheckTimers.set(id, t);
+}
+let lastResume = 0;
+// ปลุกคิวตรวจซ้ำที่ค้างในฐานข้อมูล (เช่นหลังรีสตาร์ท) — เรียกจากรอบดึงรายการของหน้าขาย ไม่เกินนาทีละครั้ง
+export async function resumeSlipRechecks() {
+  if (Date.now() - lastResume < 60000) return;
+  lastResume = Date.now();
+  try {
+    const rows = (await query(`SELECT TOP (50) id, slipJson FROM dbo.KioskPayments WHERE [status] = 'pending' AND slipJson LIKE '%"result":"waiting"%'`)).recordset;
+    for (const r of rows) {
+      if (recheckTimers.has(r.id) || inFlight.has(r.id)) continue;
+      const sl = parse(r.slipJson) || {};
+      scheduleRecheck(r.id, Number(sl.recheck && sl.recheck.next) || Date.now());
+    }
+  } catch { /* ยังไม่มีตาราง */ }
+}
+async function recheckSlip(id) {
+  if (inFlight.has(id)) { scheduleRecheck(id, Date.now() + 15000); return; }
+  const row = await findById(id);
+  if (!row || row.status !== 'pending') return;            // พนักงานยืนยัน/ปฏิเสธไปแล้ว
+  const sl = parse(row.slipJson) || {};
+  if (sl.result !== 'waiting' || !sl.checkId || !sl.recheck) return;
+  const cfg = await readConfig();
+  const { key } = keyOf(cfg);
+  if (!key || branchCfg(cfg, row.branchId).enabled !== true) return;
+  const img = (await query(`SELECT ImageType, ImageBytes FROM dbo.SlipChecks WHERE Id = @id`, { id: sl.checkId })).recordset[0];
+  if (!img || !img.ImageBytes) return;
+  const total = Number(row.total) || 0;
+  const b64 = Buffer.from(img.ImageBytes).toString('base64');
+  inFlight.add(id);
+  try {
+    const r = await easySlip('POST', '/verify/bank', key, {
+      base64: `data:${img.ImageType || 'image/jpeg'};base64,${b64}`, matchAmount: total, matchAccount: true, checkDuplicate: true,
+      remark: text(`${row.branchId || ''} โต๊ะ ${row.tableNo || '-'} (ตรวจซ้ำ)`, 255)
+    });
+    const base = { PaymentId: id, BranchId: row.branchId || null, TableNo: row.tableNo || null, Expected: total };
+    await settle({ id, row, r, base, cfg, total, checkId: sl.checkId, recheck: { ...sl.recheck, n: (Number(sl.recheck.n) || 0) + 1 } });
+  } finally {
+    inFlight.delete(id);
+  }
+}
+
+// ผลจาก EasySlip → ตัดสิน/ออกบิล (ใช้ทั้งตอนลูกค้าแนบ และตอนระบบตรวจซ้ำเอง)
+async function settle({ id, row, r, base, cfg, total, checkId, recheck }) {
+  // ── ธนาคารยังไม่ยืนยันรายการ → ตรวจซ้ำเองตามรอบ ──
+  if (!r.ok && r.code === 'SLIP_PENDING') {
+    const started = Number(recheck && recheck.startedAt) || Date.now();
+    const n = Number(recheck && recheck.n) || 0;
+    if (n < RECHECK_AT_SEC.length) {
+      const next = started + RECHECK_AT_SEC[n] * 1000;
+      const reason = n ? `${BANK_WAIT_REASON} (ตรวจแล้ว ${n}/${RECHECK_AT_SEC.length} ครั้ง)` : BANK_WAIT_REASON;
+      const cid = await recordCheck(checkId, base, { Result: 'waiting', Reason: text(reason, 300) });
+      await setSlip(id, { result: 'waiting', reason, checkId: cid, checks: null, recheck: { startedAt: started, n, max: RECHECK_AT_SEC.length, next } });
+      scheduleRecheck(id, next);
+      return { success: true, status: 'pending', slip: { result: 'waiting', reason, checks: null } };
+    }
+    // ครบ 10 นาทีแล้วธนาคารยังไม่ยืนยัน → ให้พนักงานตรวจเอง
+    const reason = 'ธนาคารยังไม่ยืนยันรายการหลังรอ 10 นาที — พนักงานตรวจยอดในแอปธนาคาร';
+    const cid = await recordCheck(checkId, base, { Result: 'error', Reason: reason });
+    await setSlip(id, { result: 'error', reason, checkId: cid, checks: null });
+    return { success: true, status: 'pending', slip: { result: 'error', reason: 'ธนาคารยังไม่ยืนยันรายการ พนักงานจะตรวจยอดให้', checks: null } };
+  }
+
+  // ── ตรวจไม่ได้ ──
+  if (!r.ok) {
+    const slipProblem = SLIP_ERRORS[r.code];
+    const result = slipProblem ? 'failed' : 'error';
+    const reason = slipProblem || systemReason(r);
+    const cid = await recordCheck(checkId, base, { Result: result, Reason: text(reason, 300) });
+    if (!slipProblem) console.error('[easyslip]', r.status, r.code, r.message);
+    const slip = { result, reason, checkId: cid, checks: slipProblem ? { real: false } : null };
+    await setSlip(id, slip);
+    return { success: true, status: 'pending', slip: { result, reason: slipProblem ? reason : 'ตรวจสลิปอัตโนมัติไม่ได้ตอนนี้ พนักงานจะตรวจยอดให้', checks: slip.checks } };
+  }
+
+  // ── ได้ผลจาก EasySlip → ตรวจ 4 ข้อ ──
+  const j = judge(r.data, { total, acct: digits(branchCfg(cfg, row.branchId).acct), maxAgeMin: maxAgeOf(cfg) });
+  const info = { Amount: j.amount, TransRef: j.transRef, SlipDate: j.slipDate, SenderName: j.senderName || null, SenderBank: j.senderBank || null, Receiver: j.receiver || null };
+  // สลิปซ้ำ: เคยผ่านไปแล้ว (บิลไหนก็ได้ทุกสาขา) หรือ EasySlip บอกว่าเคยตรวจแล้ว — ยกเว้นเป็นสลิปเดิมของบิลนี้เอง (แนบซ้ำ/ตรวจซ้ำ)
+  if (j.transRef) {
+    const used = (await query(`SELECT PaymentId FROM dbo.SlipRefs WHERE TransRef = @t`, { t: j.transRef })).recordset[0];
+    const ours = !!recheck || (await query(`SELECT TOP (1) 1 AS x FROM dbo.SlipChecks WHERE TransRef = @t AND PaymentId = @id`, { t: j.transRef, id })).recordset.length > 0;
+    if ((used && used.PaymentId !== id) || (j.isDuplicate && !ours)) {
+      j.checks.fresh = false;
+      j.reasons.unshift('สลิปนี้ถูกใช้ชำระไปแล้ว');
+    }
+  } else {
+    j.checks.real = false;
+    j.reasons.unshift('อ่านเลขอ้างอิงจากสลิปไม่ได้');
+  }
+
+  if (j.reasons.length) {
+    const reason = j.reasons.join(' · ');
+    const cid = await recordCheck(checkId, base, { ...info, Result: 'failed', Reason: text(reason, 300) });
+    const slip = { result: 'failed', reason, checkId: cid, amount: j.amount, checks: j.checks };
+    await setSlip(id, slip);
+    return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: j.checks } };
+  }
+
+  // ── ผ่าน → จองเลขอ้างอิงสลิปก่อน (SlipRefs · primary key) แล้วออกบิล ──
+  const cid = await recordCheck(checkId, base, { ...info, Result: 'passed', Reason: null });
+  try {
+    await query(`IF NOT EXISTS (SELECT 1 FROM dbo.SlipRefs WHERE TransRef = @t AND PaymentId = @id)
+                   INSERT INTO dbo.SlipRefs (TransRef, PaymentId, CheckId) VALUES (@t, @id, @c)`, { t: j.transRef, id, c: cid });
+  } catch (err) {
+    // อีกบิลใช้สลิปเดียวกันผ่านไปพร้อม ๆ กัน (ชน primary key)
+    if (!/PRIMARY KEY|duplicate key/i.test(String(err.message || err))) throw err;
+    const reason = 'สลิปนี้ถูกใช้ชำระไปแล้ว';
+    await query(`UPDATE dbo.SlipChecks SET Result = 'failed', Reason = @r WHERE Id = @c`, { c: cid, r: reason });
+    await setSlip(id, { result: 'failed', reason, checkId: cid, checks: { ...j.checks, fresh: false } });
+    return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: { ...j.checks, fresh: false } } };
+  }
+  // พักใบครัวไว้ก่อนออกบิล — เครื่อง POS พิมพ์ใบเสร็จที่แคชเชียร์ก่อนแล้วปล่อย (releaseSlipKitchen) · ไม่มีเครื่องไหนเปิด = ปล่อยเองเมื่อครบเวลา
+  await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id`, { id }).catch(() => {});
+  const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)', { skipTable: true });
+  if (!done.success) {
+    // ออกบิลไม่สำเร็จ → ปล่อยเลขอ้างอิงคืน (แนบสลิปเดิมใหม่ได้) และให้พนักงานกดยืนยันเอง
+    const reason = `สลิปถูกต้อง แต่ออกบิลไม่สำเร็จ: ${done.error || '-'}`;
+    await query(`UPDATE dbo.SlipChecks SET Result = 'error', Reason = @r WHERE Id = @c`, { c: cid, r: text(reason, 300) });
+    await query(`DELETE FROM dbo.SlipRefs WHERE TransRef = @t AND PaymentId = @id`, { t: j.transRef, id });
+    await setSlip(id, { result: 'error', reason, checkId: cid, amount: j.amount, checks: j.checks });
+    return { success: true, status: 'pending', slip: { result: 'error', reason: 'สลิปถูกต้อง พนักงานกำลังยืนยันรายการให้', checks: j.checks } };
+  }
+  const orderNumber = (done.payment && done.payment.orderNumber) || '';
+  await query(`UPDATE dbo.SlipChecks SET OrderNumber = @o WHERE Id = @c`, { c: cid, o: orderNumber });
+  // บิลถูกพนักงานยืนยันไปก่อนแล้ว (already) ก็ถือว่าผ่าน — สลิปผูกกับบิลนี้แล้ว
+  await setSlip(id, { result: 'passed', reason: '', checkId: cid, amount: j.amount, checks: j.checks });
+  return { success: true, status: 'approved', orderNumber, slip: { result: 'passed', reason: '', checks: j.checks } };
+}
+
 // ── หน้าลูกค้า: แนบสลิป ──
 // data: { sessionId, image: 'data:image/jpeg;base64,...' }
 // ตอบ: { success, status: approved|pending, orderNumber?, slip: { result, reason, checks } }
@@ -258,72 +409,7 @@ export async function kioskVerifySlip(data) {
       console.error('[easyslip] VALIDATION_ERROR (try 1)', r.status, r.message);
       r = await easySlip('POST', '/verify/bank', key, { base64: m[2].replace(/\s+/g, ''), matchAmount: total, matchAccount: true, checkDuplicate: true });
     }
-
-    // ── ตรวจไม่ได้ ──
-    if (!r.ok) {
-      const slipProblem = SLIP_ERRORS[r.code];
-      const result = slipProblem ? 'failed' : 'error';
-      const reason = slipProblem || systemReason(r);
-      const checkId = await insertCheck({ ...base, Result: result, Reason: text(reason, 300) });
-      if (!slipProblem) console.error('[easyslip]', r.status, r.code, r.message);
-      const slip = { result, reason, checkId, checks: slipProblem ? { real: false } : null };
-      await setSlip(id, slip);
-      return { success: true, status: 'pending', slip: { result, reason: slipProblem ? reason : 'ตรวจสลิปอัตโนมัติไม่ได้ตอนนี้ พนักงานจะตรวจยอดให้', checks: slip.checks } };
-    }
-
-    // ── ได้ผลจาก EasySlip → ตรวจ 4 ข้อ ──
-    const j = judge(r.data, { total, acct: digits(branchCfg(cfg, row.branchId).acct), maxAgeMin: maxAgeOf(cfg) });
-    const info = { Amount: j.amount, TransRef: j.transRef, SlipDate: j.slipDate, SenderName: j.senderName || null, SenderBank: j.senderBank || null, Receiver: j.receiver || null };
-    // สลิปซ้ำ: เคยผ่านไปแล้ว (บิลไหนก็ได้ทุกสาขา) หรือ EasySlip บอกว่าเคยตรวจแล้ว — ยกเว้นเป็นสลิปเดิมของบิลนี้เอง (แนบซ้ำ)
-    if (j.transRef) {
-      const used = (await query(`SELECT PaymentId FROM dbo.SlipRefs WHERE TransRef = @t`, { t: j.transRef })).recordset[0];
-      const ours = (await query(`SELECT TOP (1) 1 AS x FROM dbo.SlipChecks WHERE TransRef = @t AND PaymentId = @id`, { t: j.transRef, id })).recordset.length > 0;
-      if ((used && used.PaymentId !== id) || (j.isDuplicate && !ours)) {
-        j.checks.fresh = false;
-        j.reasons.unshift('สลิปนี้ถูกใช้ชำระไปแล้ว');
-      }
-    } else {
-      j.checks.real = false;
-      j.reasons.unshift('อ่านเลขอ้างอิงจากสลิปไม่ได้');
-    }
-
-    if (j.reasons.length) {
-      const reason = j.reasons.join(' · ');
-      const checkId = await insertCheck({ ...base, ...info, Result: 'failed', Reason: text(reason, 300) });
-      const slip = { result: 'failed', reason, checkId, amount: j.amount, checks: j.checks };
-      await setSlip(id, slip);
-      return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: j.checks } };
-    }
-
-    // ── ผ่าน → จองเลขอ้างอิงสลิปก่อน (SlipRefs · primary key) แล้วออกบิล ──
-    const checkId = await insertCheck({ ...base, ...info, Result: 'passed', Reason: null });
-    try {
-      await query(`IF NOT EXISTS (SELECT 1 FROM dbo.SlipRefs WHERE TransRef = @t AND PaymentId = @id)
-                     INSERT INTO dbo.SlipRefs (TransRef, PaymentId, CheckId) VALUES (@t, @id, @c)`, { t: j.transRef, id, c: checkId });
-    } catch (err) {
-      // อีกบิลใช้สลิปเดียวกันผ่านไปพร้อม ๆ กัน (ชน primary key)
-      if (!/PRIMARY KEY|duplicate key/i.test(String(err.message || err))) throw err;
-      const reason = 'สลิปนี้ถูกใช้ชำระไปแล้ว';
-      await query(`UPDATE dbo.SlipChecks SET Result = 'failed', Reason = @r WHERE Id = @c`, { c: checkId, r: reason });
-      await setSlip(id, { result: 'failed', reason, checkId, checks: { ...j.checks, fresh: false } });
-      return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: { ...j.checks, fresh: false } } };
-    }
-    // พักใบครัวไว้ก่อนออกบิล — เครื่อง POS พิมพ์ใบเสร็จที่แคชเชียร์ก่อนแล้วปล่อย (releaseSlipKitchen) · ไม่มีเครื่องไหนเปิด = ปล่อยเองเมื่อครบเวลา
-    await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id`, { id }).catch(() => {});
-    const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)', { skipTable: true });
-    if (!done.success) {
-      // ออกบิลไม่สำเร็จ → ปล่อยเลขอ้างอิงคืน (แนบสลิปเดิมใหม่ได้) และให้พนักงานกดยืนยันเอง
-      const reason = `สลิปถูกต้อง แต่ออกบิลไม่สำเร็จ: ${done.error || '-'}`;
-      await query(`UPDATE dbo.SlipChecks SET Result = 'error', Reason = @r WHERE Id = @c`, { c: checkId, r: text(reason, 300) });
-      await query(`DELETE FROM dbo.SlipRefs WHERE TransRef = @t AND PaymentId = @id`, { t: j.transRef, id });
-      await setSlip(id, { result: 'error', reason, checkId, amount: j.amount, checks: j.checks });
-      return { success: true, status: 'pending', slip: { result: 'error', reason: 'สลิปถูกต้อง พนักงานกำลังยืนยันรายการให้', checks: j.checks } };
-    }
-    const orderNumber = (done.payment && done.payment.orderNumber) || '';
-    await query(`UPDATE dbo.SlipChecks SET OrderNumber = @o WHERE Id = @c`, { c: checkId, o: orderNumber });
-    // บิลถูกพนักงานยืนยันไปก่อนแล้ว (already) ก็ถือว่าผ่าน — สลิปผูกกับบิลนี้แล้ว
-    await setSlip(id, { result: 'passed', reason: '', checkId, amount: j.amount, checks: j.checks });
-    return { success: true, status: 'approved', orderNumber, slip: { result: 'passed', reason: '', checks: j.checks } };
+    return await settle({ id, row, r, base, cfg, total, checkId: null, recheck: null });
   } finally {
     inFlight.delete(id);
   }

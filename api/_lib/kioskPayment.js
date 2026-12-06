@@ -16,7 +16,7 @@ import { handleKioskPaidOrder, itemOptionText, couponDetailOf } from './write.js
 import { memberOnlyProblem } from './memberOnly.js';
 import { holdMemberMenu, checkMemberMenu, releaseMemberMenu } from './memberMenu.js';
 import { priceKioskOrder } from './kioskPricing.js';
-import { slipEnabledFor } from './slipVerify.js';
+import { slipEnabledFor, resumeSlipRechecks } from './slipVerify.js';
 
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
 const COLS = 'id, branchId, tableNo, dining, payloadJson, total, [status], requestedAt, respondedAt, respondedBy, orderNumber, slipJson, kitchenBy';
@@ -170,6 +170,7 @@ export async function getPendingKioskPayments(params) {
         ORDER BY respondedAt DESC`,
       { by: AUTO_BY, autoCutoff, branchId }).catch(() => ({ recordset: [] }));
     const payments = res.recordset.map(mapRow);
+    resumeSlipRechecks().catch(() => {});   // สลิปที่รอธนาคารยืนยัน — ปลุกคิวตรวจซ้ำ (เช่นหลังรีสตาร์ทเครื่อง API)
     await markMaybePaid(payments, branchId);
     return { success: true, payments, autoApproved: auto.recordset.map(mapRow) };
   } catch {
@@ -218,7 +219,8 @@ export async function respondKioskPayment(data) {
     return { success: true, status: 'rejected' };
   }
 
-  return approveKioskPayment(id, by, 'เงินโอน (QR พนักงานยืนยัน)');
+  // ลูกค้าสั่งผ่าน QR แต่มาจ่ายเงินสดที่เคาน์เตอร์ → บิลเป็นเงินสด (รายงาน/ปิดกะนับเป็นเงินสด)
+  return approveKioskPayment(id, by, data.method === 'cash' ? 'เงินสด' : 'เงินโอน (QR พนักงานยืนยัน)');
 }
 
 // ออกบิลของคำขอชำระนี้ (พนักงานกดได้รับเงินแล้ว หรือสลิปผ่านการตรวจอัตโนมัติ)

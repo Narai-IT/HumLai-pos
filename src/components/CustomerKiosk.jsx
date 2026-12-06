@@ -1297,7 +1297,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     }
     if (res && res.success) {
       const r = res.slip || {};
-      setSlip({ phase: r.result === 'error' ? 'error' : 'failed', preview: image, reason: r.reason || '', checks: r.checks || null });
+      // ธนาคารยังไม่ยืนยันรายการ (เช่น กรุงไทย) → ระบบตรวจซ้ำเองเบื้องหลัง ลูกค้ารอเฉย ๆ ไม่ต้องแนบใหม่
+      setSlip({ phase: r.result === 'waiting' ? 'bank' : r.result === 'error' ? 'error' : 'failed', preview: image, reason: r.reason || '', checks: r.checks || null });
       return;
     }
     if (res && res.disabled) setSlipOn(false);
@@ -1347,6 +1348,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   // ระหว่างรอ — ถามสถานะทุก 3 วินาที (เก็บฟังก์ชันไว้ใน ref: หน้าหลัก render ใหม่บ่อย ไม่ให้ตัวจับเวลาเริ่มใหม่ทุกครั้ง)
   const checkPaymentRef = React.useRef(onCheckPayment);
   checkPaymentRef.current = onCheckPayment;
+  const langRef = useRef(lang);
+  langRef.current = lang;
   // อยู่หน้า QR (แจ้งร้านแล้ว แต่ยังไม่กดแจ้งโอน) ก็ถาม — พนักงานเห็นเงินเข้าแล้วกดยืนยันก่อนได้
   const watchQr = screen === 'pay' && !payStage && qrLive;
   useEffect(() => {
@@ -1357,7 +1360,14 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       const st = await checkPaymentRef.current(paySessionRef.current);
       if (!alive || !st) return;
       if (typeof st.slipEnabled === 'boolean') setSlipOn(st.slipEnabled);
+      // ระบบตรวจซ้ำสลิปที่รอธนาคาร → ครบเวลาแล้วยังไม่ผ่าน/ไม่ผ่าน = อัปเดตหน้าต่างผลตรวจ
+      if (st.slip && st.slip.result !== 'waiting' && st.slip.result !== 'passed') {
+        setSlip(prev => (prev && prev.phase === 'bank'
+          ? { ...prev, phase: st.slip.result === 'error' ? 'error' : 'failed', reason: st.slip.result === 'error' ? (langRef.current === 'th' ? 'ธนาคารยังไม่ยืนยันรายการ พนักงานจะตรวจยอดให้' : 'The bank has not confirmed yet — our staff will check it.') : (st.slip.reason || ''), checks: st.slip.checks || null }
+          : prev));
+      }
       if (st.status === 'approved') {
+        setSlip(null);
         markPaid(st.orderNumber);
       } else if (st.status === 'rejected') {
         backToCartRef.current();
@@ -2287,6 +2297,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const renderSlipSheet = () => {
     const checking = slip.phase === 'checking';
     const failed = slip.phase === 'failed';
+    const bank = slip.phase === 'bank';
     const c = slip.checks;
     const items = [
       ['real', th ? 'สลิปจริง อ่านได้' : 'Genuine slip'],
@@ -2307,17 +2318,24 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
         <style>{'@keyframes kioskspin { to { transform: rotate(360deg); } }'}</style>
         <div style={{ background: '#fff', width: '100%', maxWidth: 480, borderRadius: '20px 20px 0 0', padding: '1.1rem 1rem', paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))', maxHeight: '92dvh', overflowY: 'auto' }}>
           <div style={{ fontWeight: 900, fontSize: '1.1rem', marginBottom: '0.6rem', textAlign: 'center' }}>
-            {checking ? (th ? 'กำลังตรวจสลิป…' : 'Checking your slip…') : failed ? (th ? 'ตรวจสลิปไม่ผ่าน' : 'Slip not accepted') : (th ? 'รอพนักงานยืนยันยอด' : 'Waiting for staff')}
+            {checking ? (th ? 'กำลังตรวจสลิป…' : 'Checking your slip…') : bank ? (th ? 'ธนาคารกำลังยืนยันรายการ' : 'Waiting for the bank') : failed ? (th ? 'ตรวจสลิปไม่ผ่าน' : 'Slip not accepted') : (th ? 'รอพนักงานยืนยันยอด' : 'Waiting for staff')}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: slip.preview ? '76px minmax(0,1fr)' : 'minmax(0,1fr)', gap: '0.8rem', alignItems: 'start' }}>
             {slip.preview && <img src={slip.preview} alt={th ? 'สลิปที่แนบ' : 'Attached slip'} style={{ width: 76, height: 110, objectFit: 'cover', borderRadius: 10, border: '1px solid #e2e8f0' }} />}
             <div style={{ minWidth: 0 }}>
-              {!checking && slip.reason && (
+              {bank && (
+                <div data-testid="slip-bank-wait" style={{ background: '#eff6ff', border: '1.5px solid #bfdbfe', color: '#1d4ed8', borderRadius: 12, padding: '0.6rem 0.7rem', fontWeight: 700, fontSize: '0.86rem', lineHeight: 1.5, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                  <span style={{ marginTop: 2 }}>{dot('wait')}</span>
+                  <span>{th ? <>สลิปถูกส่งตรวจแล้ว แต่ธนาคารยังยืนยันรายการไม่เสร็จ (บางธนาคาร เช่น กรุงไทย ใช้ 5-7 นาที)<br /><b>ระบบตรวจซ้ำให้อัตโนมัติ ไม่ต้องแนบใหม่</b> — ผ่านแล้วส่งอาหารเข้าครัวทันที</>
+                    : <>Your slip was received but the bank hasn&apos;t confirmed it yet (some banks take 5-7 minutes).<br /><b>We&apos;ll re-check it automatically — no need to attach again.</b></>}</span>
+                </div>
+              )}
+              {!checking && !bank && slip.reason && (
                 <div role="alert" style={{ background: failed ? '#fef2f2' : '#fffbeb', border: `1.5px solid ${failed ? '#fecaca' : '#fde68a'}`, color: failed ? '#b91c1c' : '#92400e', borderRadius: 12, padding: '0.55rem 0.7rem', fontWeight: 800, fontSize: '0.88rem', marginBottom: '0.5rem', lineHeight: 1.45 }}>
                   {slip.reason}
                 </div>
               )}
-              {(checking || c) && items.map(([k, label]) => (
+              {!bank && (checking || c) && items.map(([k, label]) => (
                 <div key={k} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.2rem 0', fontSize: '0.9rem', color: checking || (c && c[k] !== undefined) ? '#0f172a' : '#94a3b8' }}>
                   {dot(checking ? 'wait' : (c && k in c ? c[k] : null))}{label}
                 </div>
@@ -2325,7 +2343,9 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
               {checking && <div style={{ color: '#64748b', fontSize: '0.8rem', marginTop: '0.4rem' }}>{th ? 'ปกติไม่เกิน 10 วินาที · กรุณาอย่าปิดหน้านี้' : 'Usually under 10 seconds · please keep this page open'}</div>}
               {!checking && (
                 <div style={{ color: '#475569', fontSize: '0.82rem', marginTop: '0.45rem', lineHeight: 1.5 }}>
-                  {failed
+                  {bank
+                    ? (th ? 'ปิดหน้าต่างนี้ได้ หน้านี้จะเปลี่ยนเป็นใบเสร็จเองเมื่อผ่าน · ถ้าเกิน 10 นาที พนักงานจะตรวจยอดให้' : 'You can close this. The page turns into your receipt once confirmed.')
+                    : failed
                     ? (th ? 'ร้านเห็นรายการนี้แล้ว พนักงานจะตรวจยอดให้ หรือแนบสลิปที่ถูกต้องใหม่ได้เลย' : 'The shop can see this and will check it. You can also attach the correct slip.')
                     : (th ? 'ร้านเห็นรายการนี้แล้ว รอสักครู่ หน้านี้จะเปลี่ยนเป็นใบเสร็จเมื่อพนักงานยืนยัน' : 'The shop can see this. This page turns into your receipt once staff confirm.')}
                 </div>
@@ -2340,7 +2360,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
                 </button>
               )}
               <button onClick={() => setSlip(null)} style={{ width: '100%', background: '#f1f5f9', color: '#334155', border: 'none', borderRadius: 14, padding: '0.85rem', fontWeight: 800, fontSize: '0.98rem', fontFamily: 'inherit', cursor: 'pointer' }}>
-                {failed ? (th ? 'ปิด · รอพนักงาน' : 'Close · wait for staff') : (th ? 'ตกลง' : 'OK')}
+                {failed ? (th ? 'ปิด · รอพนักงาน' : 'Close · wait for staff') : bank ? (th ? 'ปิด · รอระบบตรวจ' : 'Close · keep waiting') : (th ? 'ตกลง' : 'OK')}
               </button>
             </div>
           )}
