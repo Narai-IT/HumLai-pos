@@ -210,6 +210,16 @@ function overLimit(k, max, windowMs) {
   return false;
 }
 
+// ส่งรูปให้ EasySlip ตรวจ — ไม่รับรูปแบบคำขอ (VALIDATION_ERROR) → ลองอีกครั้งแบบเรียบที่สุด (base64 ล้วน ไม่มีหมายเหตุ)
+async function verifyBank(key, { dataUrl, b64, total, remark }) {
+  let r = await easySlip('POST', '/verify/bank', key, { base64: dataUrl, matchAmount: total, matchAccount: true, checkDuplicate: true, remark: text(remark, 255) });
+  if (!r.ok && r.code === 'VALIDATION_ERROR') {
+    console.error('[easyslip] VALIDATION_ERROR (try 1)', r.status, r.message);
+    r = await easySlip('POST', '/verify/bank', key, { base64: b64, matchAmount: total, matchAccount: true, checkDuplicate: true });
+  }
+  return r;
+}
+
 // บันทึกผลตรวจ: ครั้งแรก = แถวใหม่ใน SlipChecks · ตรวจซ้ำอัตโนมัติ (รอธนาคาร) = อัปเดตแถวเดิม ไม่นับเป็นการแนบใหม่
 async function recordCheck(checkId, base, fields) {
   if (!checkId) return insertCheck({ ...base, ...fields });
@@ -262,10 +272,7 @@ async function recheckSlip(id) {
   const b64 = Buffer.from(img.ImageBytes).toString('base64');
   inFlight.add(id);
   try {
-    const r = await easySlip('POST', '/verify/bank', key, {
-      base64: `data:${img.ImageType || 'image/jpeg'};base64,${b64}`, matchAmount: total, matchAccount: true, checkDuplicate: true,
-      remark: text(`${row.branchId || ''} โต๊ะ ${row.tableNo || '-'} (ตรวจซ้ำ)`, 255)
-    });
+    const r = await verifyBank(key, { dataUrl: `data:${img.ImageType || 'image/jpeg'};base64,${b64}`, b64, total, remark: `${row.branchId || ''} โต๊ะ ${row.tableNo || '-'} (ตรวจซ้ำ)` });
     const base = { PaymentId: id, BranchId: row.branchId || null, TableNo: row.tableNo || null, Expected: total };
     await settle({ id, row, r, base, cfg, total, checkId: sl.checkId, recheck: { ...sl.recheck, n: (Number(sl.recheck.n) || 0) + 1 } });
   } finally {
@@ -276,11 +283,16 @@ async function recheckSlip(id) {
 // ผลจาก EasySlip → ตัดสิน/ออกบิล (ใช้ทั้งตอนลูกค้าแนบ และตอนระบบตรวจซ้ำเอง)
 async function settle({ id, row, r, base, cfg, total, checkId, recheck }) {
   // ── ธนาคารยังไม่ยืนยันรายการ → ตรวจซ้ำเองตามรอบ ──
-  if (!r.ok && r.code === 'SLIP_PENDING') {
+  // ระหว่างตรวจซ้ำ EasySlip/เน็ตสะดุดชั่วคราว (ไม่ใช่ปัญหาของสลิป) → นับเป็นรอบหนึ่งแล้วตรวจต่อ ไม่หยุดกลางทาง
+  const transient = !!recheck && !r.ok && r.code !== 'SLIP_PENDING' && !SLIP_ERRORS[r.code];
+  if (transient) console.error('[easyslip] recheck', r.status, r.code, r.message);
+  if (!r.ok && (r.code === 'SLIP_PENDING' || transient)) {
     const started = Number(recheck && recheck.startedAt) || Date.now();
     const n = Number(recheck && recheck.n) || 0;
-    if (n < RECHECK_AT_SEC.length) {
-      const next = started + RECHECK_AT_SEC[n] * 1000;
+    // เกินช่วงรอ (เช่นเครื่อง API ปิดไปนาน) → ไม่ไล่ตรวจถี่ ๆ ให้พนักงานตรวจเลย
+    const inWindow = Date.now() - started < (RECHECK_AT_SEC[RECHECK_AT_SEC.length - 1] + 120) * 1000;
+    if (n < RECHECK_AT_SEC.length && inWindow) {
+      const next = Math.max(started + RECHECK_AT_SEC[n] * 1000, Date.now() + 20000);
       const reason = n ? `${BANK_WAIT_REASON} (ตรวจแล้ว ${n}/${RECHECK_AT_SEC.length} ครั้ง)` : BANK_WAIT_REASON;
       const cid = await recordCheck(checkId, base, { Result: 'waiting', Reason: text(reason, 300) });
       await setSlip(id, { result: 'waiting', reason, checkId: cid, checks: null, recheck: { startedAt: started, n, max: RECHECK_AT_SEC.length, next } });
@@ -307,12 +319,17 @@ async function settle({ id, row, r, base, cfg, total, checkId, recheck }) {
   }
 
   // ── ได้ผลจาก EasySlip → ตรวจ 4 ข้อ ──
-  const j = judge(r.data, { total, acct: digits(branchCfg(cfg, row.branchId).acct), maxAgeMin: maxAgeOf(cfg) });
+  // ตรวจซ้ำ: อายุสลิปนับถึงตอนลูกค้าแนบ (ธนาคารยืนยันช้าไม่ใช่ความผิดลูกค้า)
+  const judgedAt = recheck && recheck.startedAt ? new Date(Number(recheck.startedAt)) : new Date();
+  const j = judge(r.data, { total, acct: digits(branchCfg(cfg, row.branchId).acct), maxAgeMin: maxAgeOf(cfg), now: judgedAt });
   const info = { Amount: j.amount, TransRef: j.transRef, SlipDate: j.slipDate, SenderName: j.senderName || null, SenderBank: j.senderBank || null, Receiver: j.receiver || null };
   // สลิปซ้ำ: เคยผ่านไปแล้ว (บิลไหนก็ได้ทุกสาขา) หรือ EasySlip บอกว่าเคยตรวจแล้ว — ยกเว้นเป็นสลิปเดิมของบิลนี้เอง (แนบซ้ำ/ตรวจซ้ำ)
   if (j.transRef) {
     const used = (await query(`SELECT PaymentId FROM dbo.SlipRefs WHERE TransRef = @t`, { t: j.transRef })).recordset[0];
-    const ours = !!recheck || (await query(`SELECT TOP (1) 1 AS x FROM dbo.SlipChecks WHERE TransRef = @t AND PaymentId = @id`, { t: j.transRef, id })).recordset.length > 0;
+    // สลิปของบิลนี้เอง: เคยตรวจด้วยเลขอ้างอิงนี้ หรือเคยแนบแล้วธนาคารยังไม่ยืนยัน (ตอนนั้นยังไม่มีเลขอ้างอิง — EasySlip อาจนับว่าเคยตรวจแล้ว)
+    const ours = !!recheck || (await query(
+      `SELECT TOP (1) 1 AS x FROM dbo.SlipChecks WHERE PaymentId = @id AND (TransRef = @t OR [Result] = 'waiting' OR Reason LIKE N'%ธนาคารยังไม่ยืนยัน%' OR Reason LIKE N'รอธนาคาร%')`,
+      { t: j.transRef, id })).recordset.length > 0;
     if ((used && used.PaymentId !== id) || (j.isDuplicate && !ours)) {
       j.checks.fresh = false;
       j.reasons.unshift('สลิปนี้ถูกใช้ชำระไปแล้ว');
@@ -400,15 +417,7 @@ export async function kioskVerifySlip(data) {
                   WHERE id = @id AND [status] IN ('awaiting', 'rejected')`, { id });
 
     const base = { PaymentId: id, BranchId: row.branchId || null, TableNo: row.tableNo || null, Expected: total, ImageType: m[1].replace('jpg', 'jpeg'), ImageBytes: bytes };
-    let r = await easySlip('POST', '/verify/bank', key, {
-      base64: String(data.image), matchAmount: total, matchAccount: true, checkDuplicate: true,
-      remark: text(`${row.branchId || ''} โต๊ะ ${row.tableNo || '-'}`, 255)
-    });
-    // EasySlip ไม่รับรูปแบบคำขอ → ลองอีกครั้งแบบเรียบที่สุด (base64 ล้วน ไม่มีหัว data: · ไม่มีหมายเหตุ)
-    if (!r.ok && r.code === 'VALIDATION_ERROR') {
-      console.error('[easyslip] VALIDATION_ERROR (try 1)', r.status, r.message);
-      r = await easySlip('POST', '/verify/bank', key, { base64: m[2].replace(/\s+/g, ''), matchAmount: total, matchAccount: true, checkDuplicate: true });
-    }
+    const r = await verifyBank(key, { dataUrl: String(data.image), b64: m[2].replace(/\s+/g, ''), total, remark: `${row.branchId || ''} โต๊ะ ${row.tableNo || '-'}` });
     return await settle({ id, row, r, base, cfg, total, checkId: null, recheck: null });
   } finally {
     inFlight.delete(id);
@@ -454,9 +463,9 @@ export async function getSlipStatus(params) {
               p.[status] AS PayStatus, p.orderNumber AS PayOrder, p.respondedBy, p.respondedAt, p.dining, p.slipJson, p.total
          FROM dbo.SlipChecks c
          JOIN (SELECT PaymentId, MAX(Id) AS LastId, COUNT(*) AS Tries FROM dbo.SlipChecks
-                WHERE LEFT(CreatedTh, 10) = @day ${branch ? 'AND BranchId = @branch' : ''} GROUP BY PaymentId) n ON n.LastId = c.Id
+                WHERE CreatedAt >= @from AND LEFT(CreatedTh, 10) = @day ${branch ? 'AND BranchId = @branch' : ''} GROUP BY PaymentId) n ON n.LastId = c.Id
          LEFT JOIN dbo.KioskPayments p ON p.id = c.PaymentId
-        ORDER BY c.Id DESC`, { day, branch })).recordset;
+        ORDER BY c.Id DESC`, { day, branch, from: new Date(new Date(day + 'T00:00:00+07:00').getTime() - 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ') })).recordset;
   } catch (err) {
     return { success: false, error: 'ยังไม่มีตารางตรวจสลิป — รัน update-api.bat (' + err.message + ')' };
   }
