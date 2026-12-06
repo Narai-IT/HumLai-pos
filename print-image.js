@@ -50,7 +50,7 @@ const wrapText = (ctx, text, maxWidth) => {
   return lines.length ? lines : [''];
 };
 
-// ticket = { dining, tableLine, info: [ข้อความบรรทัดเล็ก], rows: [{ text, subs: [ข้อความ] }], footer }
+// ticket = { dining, tableLine, tableLineBig, info: [ข้อความบรรทัดเล็ก], rows: [{ text, subs: [ข้อความ] }], footer }
 // style = { size: normal|large|xlarge, sub: bool, bold: bool } · widthDots = 576 (80mm) / 384 (58mm)
 export async function renderKitchenTicket(ticket, style = {}, widthDots = 576) {
   const mod = await loadCanvas();
@@ -86,7 +86,8 @@ export async function renderKitchenTicket(ticket, style = {}, widthDots = 576) {
       y += Math.round(px * 1.5) + Math.round(8 * k);
     }
     if (ticket.dining) text(ticket.dining, Math.round(60 * k), 600, 'center', 0, 1.25);
-    if (ticket.tableLine) text(ticket.tableLine, Math.round(60 * k), 600, 'center', 0, 1.25);
+    // tableLineBig = เลขบิล QR กลับบ้าน — ตัวใหญ่กว่าหัวใบ ให้เห็นแต่ไกล
+    if (ticket.tableLine) text(ticket.tableLine, Math.round((ticket.tableLineBig ? 96 : 60) * k), 600, 'center', 0, ticket.tableLineBig ? 1.2 : 1.25);
     rule();
     (ticket.info || []).forEach(s => text(s, Math.round(24 * k), 400));
     rule();
