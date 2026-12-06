@@ -16,6 +16,7 @@ import { isAllBranches } from './utils/branches';
 const SalesSummaryModal = lazy(() => import('./components/SalesSummaryModal'));
 const TaxInvoicePage = lazy(() => import('./components/TaxInvoicePage'));
 const VoidBillPage = lazy(() => import('./components/VoidBillPage'));
+const SlipStatusPage = lazy(() => import('./components/SlipStatusPage'));
 const KioskPaymentAlerts = lazy(() => import('./components/KioskPaymentAlerts'));
 const KitchenPrintFailAlerts = lazy(() => import('./components/KitchenPrintFailAlerts'));
 const CheckoutModal = lazy(() => import('./components/CheckoutModal'));
@@ -525,7 +526,8 @@ function App() {
   const [checkoutCrm, setCheckoutCrm] = useState(null);
   const [showSalesSummaryModal, setShowSalesSummaryModal] = useState(false);
   const [showTaxInvoicePage, setShowTaxInvoicePage] = useState(false);
-  const [showVoidBillPage, setShowVoidBillPage] = useState(false);
+  const [showVoidBillPage, setShowVoidBillPage] = useState(false);   // true หรือ เลขที่บิลที่จะค้นให้เลย (มาจากหน้าสถานะสลิป)
+  const [showSlipStatus, setShowSlipStatus] = useState(false);
   const [salesSummaryMode, setSalesSummaryMode] = useState('daily'); // 'daily' | 'range'
 
   // เก็บ JSON ของแต่ละส่วนที่ apply ไปแล้ว → อัปเดต state เฉพาะส่วนที่เปลี่ยนจริง (กัน re-render ทั้งแอปทุก 10 วิ)
@@ -1998,6 +2000,7 @@ function App() {
               onOpenSummary={(mode) => { setSalesSummaryMode(mode); setShowSalesSummaryModal(true); }}
               onOpenTaxInvoice={() => setShowTaxInvoicePage(true)}
               onOpenVoidBill={() => setShowVoidBillPage(true)}
+              onOpenSlipStatus={() => setShowSlipStatus(true)}
             onOpenKiosk={() => window.open(`/kiosk?table=${tableNumber}`, '_blank')}
           />
         } />
@@ -2124,9 +2127,17 @@ function App() {
         </Suspense>
       )}
 
+      {showSlipStatus && (
+        <Suspense fallback={null}>
+          <SlipStatusPage branchId={branchKey} branchName={kioskShopName}
+            onOpenBill={(isAdmin || isCashier) ? (no) => { setShowSlipStatus(false); setShowVoidBillPage(no); } : undefined}
+            onClose={() => setShowSlipStatus(false)} />
+        </Suspense>
+      )}
+
       {showVoidBillPage && (
         <Suspense fallback={null}>
-          <VoidBillPage branchId={branchKey} discounts={posDiscounts} settings={checkoutSettings} menu={allMenu} onPrintPreBill={handlePrintPreBill} onPrintVoidSlip={printVoidBill} canVoid={isAdmin} canDiscount={isAdmin} onClose={() => setShowVoidBillPage(false)} />
+          <VoidBillPage branchId={branchKey} discounts={posDiscounts} settings={checkoutSettings} menu={allMenu} onPrintPreBill={handlePrintPreBill} onPrintVoidSlip={printVoidBill} canVoid={isAdmin} canDiscount={isAdmin} initialSearch={typeof showVoidBillPage === 'string' ? showVoidBillPage : ''} onClose={() => setShowVoidBillPage(false)} />
         </Suspense>
       )}
 

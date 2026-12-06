@@ -29,13 +29,13 @@ const badge = (c, bg) => ({ padding: '0.12rem 0.5rem', borderRadius: 999, fontSi
 const btn = (bg, c = '#fff', border = bg) => ({ padding: '0.55rem 0.95rem', borderRadius: 10, border: `1.5px solid ${border}`, background: bg, color: c, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' });
 
 // canVoid/canDiscount = หัวหน้า/แอดมิน · แคชเชียร์: แก้ไขบิลได้แค่ลบ/ลดรายการ ยกเลิกบิลไม่ได้ ใส่/เปลี่ยนส่วนลดไม่ได้
-export default function VoidBillPage({ onClose, branchId = '', discounts = [], settings = {}, menu = [], onPrintPreBill, onPrintVoidSlip, canVoid = false, canDiscount = false }) {
+export default function VoidBillPage({ onClose, branchId = '', discounts = [], settings = {}, menu = [], onPrintPreBill, onPrintVoidSlip, canVoid = false, canDiscount = false, initialSearch = '' }) {
   const [tab, setTab] = useState('open');
   const [day, setDay] = useState('');
   const [bills, setBills] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [target, setTarget] = useState(null);     // บิลที่กำลังจะยกเลิก
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);

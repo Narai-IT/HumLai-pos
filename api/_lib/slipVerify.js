@@ -440,6 +440,59 @@ export async function getSlipChecks(params) {
   }
 }
 
+// ── หน้าพนักงาน > เพิ่มเติม > สถานะสลิปโอนเงิน: สลิปของวันนี้ 1 แถวต่อ 1 การชำระ (สลิปล่าสุด) + เลขที่บิล ──
+//   kind: passed | waiting (ธนาคารยังไม่ยืนยัน ระบบตรวจซ้ำอยู่) | failed | error
+//   pay:  สถานะการชำระ approved (ออกบิลแล้ว) | pending (รอพนักงาน) | rejected | abandoned
+export async function getSlipStatus(params) {
+  const day = thaiTimeISO().slice(0, 10);
+  const branch = text(params.branch, 60);
+  let rows;
+  try {
+    rows = (await query(
+      `SELECT TOP (300) c.Id, c.PaymentId, c.TableNo, c.Expected, c.Amount, c.SenderName, c.SenderBank, c.Result, c.Reason, c.OrderNumber, c.CreatedTh,
+              CASE WHEN c.ImageBytes IS NULL THEN 0 ELSE 1 END AS HasImage, n.Tries,
+              p.[status] AS PayStatus, p.orderNumber AS PayOrder, p.respondedBy, p.respondedAt, p.dining, p.slipJson, p.total
+         FROM dbo.SlipChecks c
+         JOIN (SELECT PaymentId, MAX(Id) AS LastId, COUNT(*) AS Tries FROM dbo.SlipChecks
+                WHERE LEFT(CreatedTh, 10) = @day ${branch ? 'AND BranchId = @branch' : ''} GROUP BY PaymentId) n ON n.LastId = c.Id
+         LEFT JOIN dbo.KioskPayments p ON p.id = c.PaymentId
+        ORDER BY c.Id DESC`, { day, branch })).recordset;
+  } catch (err) {
+    return { success: false, error: 'ยังไม่มีตารางตรวจสลิป — รัน update-api.bat (' + err.message + ')' };
+  }
+  // วิธีชำระของบิลที่ออกแล้ว (เงินสด / โอน) จากบิลจริง
+  const nos = [...new Set(rows.map(r => r.PayOrder || r.OrderNumber).filter(Boolean))].slice(0, 300);
+  const methods = {};
+  if (nos.length) {
+    try {
+      const ps = {}; nos.forEach((no, i) => { ps['o' + i] = no; });
+      const r = await query(`SELECT orderNumber, paymentMethod FROM dbo.PaymentSummary WHERE orderNumber IN (${nos.map((_, i) => '@o' + i).join(',')})`, ps);
+      for (const m of r.recordset) methods[m.orderNumber] = m.paymentMethod || '';
+    } catch { /* ไม่มีวิธีชำระก็แสดงต่อได้ */ }
+  }
+  const slips = rows.map(r => {
+    const sl = parse(r.slipJson) || {};
+    const pay = r.PayStatus || '';
+    let kind = ['passed', 'failed', 'error', 'waiting'].includes(r.Result) ? r.Result : 'error';
+    let recheck = null;
+    let reason = r.Reason || '';
+    if (kind === 'waiting') {
+      if (pay === 'pending' && sl.result === 'waiting' && sl.recheck) recheck = { n: Number(sl.recheck.n) || 0, max: Number(sl.recheck.max) || RECHECK_AT_SEC.length, next: Number(sl.recheck.next) || 0 };
+      else { kind = 'error'; reason = 'ธนาคารยังไม่ยืนยันรายการ (หยุดตรวจซ้ำแล้ว)'; }   // พนักงานยืนยัน/ปฏิเสธไปก่อน
+    }
+    const orderNumber = (pay === 'approved' && r.PayOrder) || r.OrderNumber || '';
+    return {
+      id: r.Id, paymentId: r.PaymentId, tableNo: r.TableNo || '', dining: r.dining || '',
+      at: r.CreatedTh || '', expected: Number(r.Expected) || Number(r.total) || 0, amount: r.Amount == null ? null : Number(r.Amount),
+      senderName: r.SenderName || '', senderBank: r.SenderBank || '', reason,
+      kind, recheck, tries: Number(r.Tries) || 1, hasImage: !!r.HasImage,
+      pay, orderNumber, paymentMethod: orderNumber ? (methods[orderNumber] || '') : '',
+      by: pay === 'approved' && r.respondedBy && r.respondedBy !== AUTO_BY ? r.respondedBy : '',
+    };
+  });
+  return { success: true, date: day, slips };
+}
+
 // ── หลังบ้าน (แอดมินสำนักงานใหญ่): ค่าตั้ง ──
 export async function getEasySlipConfig() {
   const cfg = await readConfig(true);

@@ -12,7 +12,7 @@ import { login, authorize, clearEnforceCache } from './auth.js';
 import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment } from './kioskPayment.js';
 import { memberOnlyProblem } from './memberOnly.js';
 import { hrCall, getHrLink, saveHrLink, hrLinkStatus } from './hrBridge.js';
-import { kioskVerifySlip, getSlipImage, getSlipChecks, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen, releaseSlipKitchen } from './slipVerify.js';
+import { kioskVerifySlip, getSlipImage, getSlipChecks, getSlipStatus, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen, releaseSlipKitchen } from './slipVerify.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
 import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
@@ -226,6 +226,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getPendingKioskPayments': return await getPendingKioskPayments(params);
     case 'getSlipImage':      return await getSlipImage(params, user);
     case 'getSlipChecks':     return await getSlipChecks(params);
+    case 'getSlipStatus':     return await getSlipStatus(params);
     case 'getPrintQueue':     return await getPrintQueue(params);
     case 'getCrmStatus':      return { success: true, ...(await crmStatus()) };
     // มี Print Server ดึงใบครัว (QR) ของสาขานี้อยู่ไหม / กี่เครื่อง

@@ -36,7 +36,7 @@ const PosSalesScreen = ({
   settings = {},
   isAdmin, isCashier, branch, branchId = "", currentUser,
   onLogout, onRefresh, isRefreshing,
-  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenPrep, onOpenStockCount, onDecreaseQuantity
+  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onOpenPrep, onOpenStockCount, onDecreaseQuantity
 }) => {
   const t = (th, en) => (lang === 'th' ? th : en);
 
@@ -693,6 +693,9 @@ const PosSalesScreen = ({
                 )}
                 {(isAdmin || isCashier) && onOpenVoidBill && (
                   <button onClick={() => { setMoreOpen(false); onOpenVoidBill(); }}>🚫 {isAdmin ? t('ยกเลิก/แก้ไขบิล (วันนี้)', 'Void / edit bill (today)') : t('แก้ไขบิล (วันนี้)', 'Edit bill (today)')}</button>
+                )}
+                {onOpenSlipStatus && (
+                  <button data-testid="more-slip-status" onClick={() => { setMoreOpen(false); onOpenSlipStatus(); }}>🏦 {t('สถานะสลิปโอนเงิน', 'Transfer slips')}</button>
                 )}
                 <button onClick={() => { setMoreOpen(false); onOpenWaste(); }}>🗑️ {t('บันทึกการทิ้ง', 'Waste')}</button>
                 {onOpenPrep && <button onClick={() => { setMoreOpen(false); onOpenPrep(); }}>🧑‍🍳 {t('บันทึกการเตรียม', 'Prep')}</button>}
