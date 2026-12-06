@@ -61,8 +61,20 @@ const printable = (text) => String(text ?? '')
   .replace(/×/g, 'x')
   .replace(/·/g, '-')
   .replace(/\p{Extended_Pictographic}\uFE0F?/gu, '');
-// บรรทัดที่สองของหัวใบ: ทานที่ร้าน = "โต๊ะ 5" / ห่อกลับบ้าน-เดลิเวอรี = ชื่อช่อง เช่น "Takehome 1", "Grab"
+// บิล QR กลับบ้าน (ลูกค้าสแกนสั่งเอง) — ชื่อลูกค้า "กลับบ้าน #052 (QR)" / ที่อยู่ "QR กลับบ้าน" → "บิล #052"
+// ใบครัวพิมพ์เลขบิลตัวใหญ่ใต้ "ห่อกลับบ้าน" ให้ครัว/พนักงานจับคู่อาหารกับช่อง #052 ที่หน้าขายได้ทันที
+const qrTakeawayBillOf = (orderData) => {
+  const c = orderData.customerDetails || {};
+  const m = /^กลับบ้าน\s*(#\d+)\s*\(QR\)\s*$/.exec(String(c.name || '').trim());
+  if (m) return `บิล ${m[1]}`;
+  if (String(c.address || '').trim() !== 'QR กลับบ้าน') return '';
+  const n = /-#(\d+)$/.exec(String(orderData.orderNumber || ''));
+  return n ? `บิล #${n[1]}` : '';
+};
+// บรรทัดที่สองของหัวใบ: ทานที่ร้าน = "โต๊ะ 5" / ห่อกลับบ้าน-เดลิเวอรี = ชื่อช่อง เช่น "Takehome 1", "Grab" / QR กลับบ้าน = "บิล #052"
 const tableLineOf = (orderData, dining) => {
+  const qrBill = qrTakeawayBillOf(orderData);
+  if (qrBill) return qrBill;
   const table = rawTableOf(orderData);
   // หน้าลูกค้าสั่งเองแบบไม่มีเลขโต๊ะ ลงชื่อ "ทานที่ร้าน" / "Takehome" ไว้ — ไม่ใช่โต๊ะจริง
   if (!table || table === dining || /^(takehome|ทานที่ร้าน|ห่อกลับบ้าน)$/i.test(table)) return '';
@@ -527,7 +539,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       if (who && !/^โต๊ะ/.test(who)) info.push(`ลูกค้า: ${who}`);
       const png = await renderKitchenTicket({
         banner: kitchenCopy ? 'สำเนา — ไม่ต้องทำเพิ่ม' : '',
-        dining, tableLine: tableLineOf(orderData, dining), info,
+        dining, tableLine: tableLineOf(orderData, dining), tableLineBig: !!qrTakeawayBillOf(orderData), info,
         rows: kitchenImageRows(orderData.items || []), footer: kitchenCopy ? '*** สำเนา ไม่ต้องทำเพิ่ม ***' : '*** END OF TICKET ***'
       }, st, paper === 58 ? 384 : 576);
       if (png) {
@@ -607,7 +619,11 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       printer.setTextDoubleHeight();
       printer.setTextDoubleWidth();
       printer.println(dining);
-      if (tableLine) printer.println(tableLine);
+      if (tableLine && qrTakeawayBillOf(orderData)) {
+        // เลขบิล QR กลับบ้าน: ใหญ่กว่าหัวใบอีกขั้น (สูง/กว้าง 3 เท่า)
+        printer.setTextSize(2, 2);
+        printer.println(tableLine);
+      } else if (tableLine) printer.println(tableLine);
       printer.setTextNormal();
     } else if (isPreBill) {
       printer.setTextDoubleHeight();
