@@ -103,6 +103,14 @@ const PosSalesScreen = ({
     return { status: mins > LATE_MINUTES ? 'late' : 'busy', count: rows.length, mins, paidCount };
   };
 
+  // โต๊ะที่มีสถานะขึ้นก่อน: เกินเวลา → มีลูกค้า → จ่ายแล้ว (รวมช่อง QR กลับบ้าน) → ว่าง
+  // ในกลุ่มเดียวกันเรียงตามผังเดิม (เลขโต๊ะ / เลขบิล)
+  const STATUS_RANK = { late: 0, busy: 1, prepaid: 2, free: 3 };
+  const sortedTables = tablesInZone
+    .map((name, i) => ({ name, i, rank: STATUS_RANK[tableState(name).status] ?? 3 }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map(x => x.name);
+
   // ชุดราคาที่ควรใช้เมื่อเลือกโต๊ะในโซนนั้น ๆ
   const tierOfTable = (name) => priceTypeForTable(name, configuredTables);
 
@@ -791,7 +799,7 @@ const PosSalesScreen = ({
             </div>
 
             <div className="pos2-table-list">
-              {tablesInZone.map(name => {
+              {sortedTables.map(name => {
                 const st = tableState(name);
                 const current = sameTable(name, tableNumber);
                 return (
