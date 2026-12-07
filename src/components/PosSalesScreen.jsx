@@ -10,6 +10,7 @@ import QrScanner from './QrScanner';
 import { crmEnabled, lookupMember, crmCall, newCouponRef } from '../utils/crm';
 import { isQrCode, useScannerWedge } from '../utils/qrScan';
 import FoodCard from './FoodCard';
+import SoldOutModal from './SoldOutModal';
 import { SALE_TYPES, sameTable, readTablesConfig, priceTypeForTable, saleTypesForTable, isQrTakeawayTable, shortBillNo } from '../utils/salePricing';
 import { categoryVisibleFor, menuVisibleFor } from '../utils/categoryVisibility';
 import './PosSalesScreen.css';
@@ -36,7 +37,7 @@ const PosSalesScreen = ({
   settings = {},
   isAdmin, isCashier, branch, branchId = "", currentUser,
   onLogout, onRefresh, isRefreshing,
-  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onDecreaseQuantity
+  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onDecreaseQuantity, onMenuSoldOut, branchName
 }) => {
   const t = (th, en) => (lang === 'th' ? th : en);
 
@@ -662,6 +663,7 @@ const PosSalesScreen = ({
 
   // ── เมนู "เพิ่มเติม" บนแถบบน ──
   const [moreOpen, setMoreOpen] = useState(false);
+  const [showSoldOut, setShowSoldOut] = useState(false);
   const moreRef = useRef(null);
   useEffect(() => {
     if (!moreOpen) return;
@@ -673,9 +675,21 @@ const PosSalesScreen = ({
   // หมวดที่ตั้งเป็น "เฉพาะลูกค้า" ไม่แสดงในหน้าขายของพนักงาน
   const visibleCats = categories.filter(c => categoryVisibleFor(c, 'staff') && liveMenu.some(i => itemInCategory(i, c.slug)));
   const gridItems = liveMenu.filter(i => itemInCategory(i, activeCategory));
+  const soldOutCount = liveMenu.filter(i => i.isSoldOut === true).length;
 
   return (
     <div className="pos2">
+      {showSoldOut && (
+        <SoldOutModal
+          liveMenu={liveMenu}
+          categories={visibleCats}
+          itemInCategory={itemInCategory}
+          branchName={branchName || branch}
+          lang={lang}
+          onChanged={onMenuSoldOut}
+          onClose={() => setShowSoldOut(false)}
+        />
+      )}
       {/* ── แถบบนสุด ── */}
       <header className="pos2-top">
         <div className="pos2-brand">
@@ -723,6 +737,12 @@ const PosSalesScreen = ({
                 )}
                 {onOpenSlipStatus && (
                   <button data-testid="more-slip-status" onClick={() => { setMoreOpen(false); onOpenSlipStatus(); }}>🏦 {t('สถานะสลิปโอนเงิน', 'Transfer slips')}</button>
+                )}
+                {onMenuSoldOut && (
+                  <button data-testid="more-soldout" onClick={() => { setMoreOpen(false); setShowSoldOut(true); }}>
+                    📦 {t('สินค้าหมด', 'Sold out')}
+                    {soldOutCount > 0 && <span style={{ marginLeft: 'auto', background: '#dc2626', color: '#fff', borderRadius: 999, padding: '0 8px', fontSize: '0.72rem', fontWeight: 800 }}>{soldOutCount}</span>}
+                  </button>
                 )}
                 <button onClick={() => { setMoreOpen(false); onOpenWaste(); }}>🗑️ {t('บันทึกการทิ้ง', 'Waste')}</button>
                 {onOpenPrep && <button onClick={() => { setMoreOpen(false); onOpenPrep(); }}>🧑‍🍳 {t('บันทึกการเตรียม', 'Prep')}</button>}
