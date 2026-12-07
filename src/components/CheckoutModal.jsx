@@ -36,7 +36,7 @@ const CheckoutModal = ({
   initialMember = null, initialCouponRef = null,
   // Voucher ที่ใช้ไว้ที่หน้าขาย (ปุ่ม Voucher) + รหัสการจอง → หน้านี้ใช้ต่อ ไม่ต้องยิงซ้ำ (แก้ไข/เพิ่ม/เอาออกที่หน้าขาย)
   initialVouchers = null, initialVoucherRef = null,
-  // ปุ่มรับเงินสด — แสดงเฉพาะผู้ใช้ที่เป็นแคชเชียร์ (ร้านรับโอน/QR เป็นหลัก)
+  // ปุ่มรับเงินสด — แสดงเฉพาะแคชเชียร์และแอดมิน/ผู้จัดการ (ร้านรับโอน/QR เป็นหลัก · พนักงานทั่วไปไม่เห็น)
   allowCash = false
 }) => {
   const [paymentStep, setPaymentStep] = useState('summary');
@@ -688,7 +688,7 @@ const CheckoutModal = ({
                 </div>
               </button>
 
-              {/* เงินสด — เฉพาะแคชเชียร์ · กดแล้วบันทึกบิล พิมพ์ใบเสร็จ และเปิดลิ้นชักเก็บเงินทันที */}
+              {/* เงินสด — เฉพาะแคชเชียร์/แอดมิน · กดแล้วบันทึกบิล พิมพ์ใบเสร็จ และเปิดลิ้นชักเก็บเงินทันที */}
               {allowCash && (
                 <button
                   onClick={() => { setTransferDue(null); setPendingComplete({ method: 'เงินสด' }); setPaymentStep('success'); setAutoFinish(true); }}
