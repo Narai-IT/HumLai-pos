@@ -2231,7 +2231,8 @@ function App() {
             currentUser={currentUser}
             tableNo={tableNumber}
             menu={allMenu.length > 0 ? allMenu : liveMenu}
-            allowCash={isCashier}
+            // ปุ่มเงินสด: แคชเชียร์ + แอดมิน/ผู้จัดการ (isCashier ไม่รวมแอดมิน — เดิมแอดมินจึงไม่เห็นปุ่มนี้)
+            allowCash={isAdmin || isCashier}
           />
         </Suspense>
         </ChunkErrorBoundary>
