@@ -4,6 +4,7 @@ import { toText, toBit, toJson, CATEGORY_SPEC } from './rows.js';
 import { nextIds } from './ids.js';
 import { clearBranchCache, branchForWrite, defaultBranchId } from './branch.js';
 import { getBranchTables } from './read.js';
+import { saveRoleAssignments } from './roles.js';
 
 const MENU_COLS = ['id','category','name','nameEn','description','descriptionEn','price','image','isActive','bundledItems','popupConfig','prices','categories','printerId','branches','memberOnly'];
 const CATEGORY_COLS = Object.keys(CATEGORY_SPEC);
@@ -141,16 +142,28 @@ export const deletePromotion = async (data) => {
 export const savePromotions = (data) => replaceAll('Promotions', PROMO_COLS, (data.promotions || []).map(promoValues));
 
 // ── ผู้ใช้ / เครื่องพิมพ์ / ส่วนลด ──
-export const saveUsers = (data) => replaceAll('Users',
-  ['id','username','pin','canCheckout','isAdmin','isCashier','branch'],
-  (data.users || []).map(u => ([
-    String(u.id ?? Date.now()), toText(u.username), toText(u.pin),
-    u.canCheckout !== false ? 1 : 0,
-    toBit(u.isAdmin) === 1 ? 1 : 0,
-    toBit(u.isCashier) === 1 ? 1 : 0,
-    toText(u.branch)
-  ]))
-);
+// roleId (หน้าผู้ใช้ระบบ POS รุ่นใหม่) = ตำแหน่ง → ตั้ง isAdmin/isCashier ให้ตรง (คำสั่งที่ยังใช้กติกาเดิมดูจากสองช่องนี้)
+//   แอดมิน = isAdmin · พนักงาน = ไม่ติ๊กทั้งคู่ · ตำแหน่งอื่น (ผู้จัดการ/แคชเชียร์/ที่เพิ่มเอง) = isCashier
+// หน้าเว็บรุ่นเก่าไม่ส่ง roleId → ใช้ isAdmin/isCashier ที่ส่งมาตามเดิม และไม่แตะการกำหนดตำแหน่ง
+export const saveUsers = async (data) => {
+  const users = (data.users || []).map(u => {
+    const rid = u && u.roleId ? String(u.roleId) : '';
+    if (!rid) return u;
+    return { ...u, id: String(u.id ?? Date.now()), isAdmin: rid === 'admin', isCashier: rid !== 'admin' && rid !== 'staff' };
+  });
+  const res = await replaceAll('Users',
+    ['id','username','pin','canCheckout','isAdmin','isCashier','branch'],
+    users.map(u => ([
+      String(u.id ?? Date.now()), toText(u.username), toText(u.pin),
+      u.canCheckout !== false ? 1 : 0,
+      toBit(u.isAdmin) === 1 ? 1 : 0,
+      toBit(u.isCashier) === 1 ? 1 : 0,
+      toText(u.branch)
+    ]))
+  );
+  if (users.some(u => u && u.roleId)) await saveRoleAssignments(users);
+  return res;
+};
 
 // ── สาขา ──
 // id ต้องไม่ซ้ำและไม่ว่าง — เป็นตัวผูกกับผู้ใช้/บิล/ของเสีย ถ้าหลุดจะหาข้อมูลเก่าของสาขาไม่เจอ

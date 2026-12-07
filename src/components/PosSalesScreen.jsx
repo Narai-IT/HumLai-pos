@@ -36,6 +36,8 @@ const PosSalesScreen = ({
   customerName, setCustomerName,
   settings = {},
   isAdmin, isCashier, branch, branchId = "", currentUser,
+  // can(key) = ตำแหน่งของผู้ใช้มีสิทธิ์เมนูนั้นไหม (หลังบ้าน › ตำแหน่งและสิทธิ์)
+  can = () => true,
   onLogout, onRefresh, isRefreshing,
   onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onDecreaseQuantity, onMenuSoldOut, branchName
 }) => {
@@ -700,10 +702,12 @@ const PosSalesScreen = ({
 
         <div className="pos2-top-right">
           {/* หน้ารายละเอียดบิล เหลือไว้สำหรับงานที่ทำในแผงขวาไม่ได้ — ย้ายโต๊ะ / รวมโต๊ะ / แยกบิล */}
+          {can('pos.move') && (
           <button className="pos2-btn" onClick={onOpenBill} disabled={!tableNumber || takeawayTile}
             title={takeawayTile ? t('ช่องบิล QR กลับบ้าน ย้าย/รวมโต๊ะไม่ได้ — ลูกค้ามารับแล้วกด "ชำระเรียบร้อย"', 'Take-away QR tile cannot be moved') : undefined}>
             <Receipt size={15} /> {t('ย้าย/รวมโต๊ะ', 'Move/Merge')}
           </button>
+          )}
           <button className="pos2-btn" onClick={() => setShowQueue(true)}
             style={{ background: '#7c3aed', color: '#fff', borderColor: '#7c3aed' }}>
             <Ticket size={15} /> {t('คิว', 'Queue')}
@@ -724,30 +728,30 @@ const PosSalesScreen = ({
                 <button onClick={() => { setMoreOpen(false); onRefresh(); }}>
                   <RefreshCw size={15} /> {isRefreshing ? t('กำลังโหลด...', 'Loading...') : t('รีเฟรชข้อมูล', 'Refresh')}
                 </button>
-                <button onClick={() => { setMoreOpen(false); onOpenSummary('daily'); }}>📊 {t('สรุปยอดขายวันนี้', 'Today sales')}</button>
-                <button onClick={() => { setMoreOpen(false); onOpenSummary('range'); }}>📅 {t('สรุปยอดขายระหว่างวัน', 'Sales by range')}</button>
-                {(isAdmin || isCashier) && (
+                {can('pos.summary') && <button onClick={() => { setMoreOpen(false); onOpenSummary('daily'); }}>📊 {t('สรุปยอดขายวันนี้', 'Today sales')}</button>}
+                {can('pos.summary') && <button onClick={() => { setMoreOpen(false); onOpenSummary('range'); }}>📅 {t('สรุปยอดขายระหว่างวัน', 'Sales by range')}</button>}
+                {can('pos.closeDay') && (
                   <button onClick={() => { setMoreOpen(false); onOpenSummary('closeday'); }}>🖨️ {t('พิมพ์ใบปิดยอดวันนี้', 'Print daily close')}</button>
                 )}
-                {(isAdmin || isCashier) && onOpenTaxInvoice && (
+                {can('pos.taxInvoice') && onOpenTaxInvoice && (
                   <button onClick={() => { setMoreOpen(false); onOpenTaxInvoice(); }}>🧾 {t('ใบกำกับภาษี', 'Tax invoice')}</button>
                 )}
-                {(isAdmin || isCashier) && onOpenVoidBill && (
-                  <button onClick={() => { setMoreOpen(false); onOpenVoidBill(); }}>🚫 {isAdmin ? t('ยกเลิก/แก้ไขบิล (วันนี้)', 'Void / edit bill (today)') : t('แก้ไขบิล (วันนี้)', 'Edit bill (today)')}</button>
+                {(can('pos.editBill') || can('pos.voidBill')) && onOpenVoidBill && (
+                  <button onClick={() => { setMoreOpen(false); onOpenVoidBill(); }}>🚫 {can('pos.voidBill') ? t('ยกเลิก/แก้ไขบิล (วันนี้)', 'Void / edit bill (today)') : t('แก้ไขบิล (วันนี้)', 'Edit bill (today)')}</button>
                 )}
-                {onOpenSlipStatus && (
+                {onOpenSlipStatus && can('pos.slipStatus') && (
                   <button data-testid="more-slip-status" onClick={() => { setMoreOpen(false); onOpenSlipStatus(); }}>🏦 {t('สถานะสลิปโอนเงิน', 'Transfer slips')}</button>
                 )}
-                {onMenuSoldOut && (
+                {onMenuSoldOut && can('pos.soldOut') && (
                   <button data-testid="more-soldout" onClick={() => { setMoreOpen(false); setShowSoldOut(true); }}>
                     📦 {t('สินค้าหมด', 'Sold out')}
                     {soldOutCount > 0 && <span style={{ marginLeft: 'auto', background: '#dc2626', color: '#fff', borderRadius: 999, padding: '0 8px', fontSize: '0.72rem', fontWeight: 800 }}>{soldOutCount}</span>}
                   </button>
                 )}
-                <button onClick={() => { setMoreOpen(false); onOpenWaste(); }}>🗑️ {t('บันทึกการทิ้ง', 'Waste')}</button>
-                {onOpenPrep && <button onClick={() => { setMoreOpen(false); onOpenPrep(); }}>🧑‍🍳 {t('บันทึกการเตรียม', 'Prep')}</button>}
-                {onOpenStockCount && <button onClick={() => { setMoreOpen(false); onOpenStockCount(); }}>📋 {t('บันทึกการนับสต็อก', 'Stock count')}</button>}
-                <button onClick={() => { setMoreOpen(false); onOpenKiosk(); }}>📱 {t('หน้าลูกค้าสั่งเอง', 'Customer kiosk')}</button>
+                {can('pos.records') && <button onClick={() => { setMoreOpen(false); onOpenWaste(); }}>🗑️ {t('บันทึกการทิ้ง', 'Waste')}</button>}
+                {onOpenPrep && can('pos.records') && <button onClick={() => { setMoreOpen(false); onOpenPrep(); }}>🧑‍🍳 {t('บันทึกการเตรียม', 'Prep')}</button>}
+                {onOpenStockCount && can('pos.records') && <button onClick={() => { setMoreOpen(false); onOpenStockCount(); }}>📋 {t('บันทึกการนับสต็อก', 'Stock count')}</button>}
+                {can('pos.kiosk') && <button onClick={() => { setMoreOpen(false); onOpenKiosk(); }}>📱 {t('หน้าลูกค้าสั่งเอง', 'Customer kiosk')}</button>}
                 <button onClick={() => { setMoreOpen(false); setLang(lang === 'th' ? 'en' : 'th'); }}>
                   <Globe size={15} /> {lang === 'th' ? 'English' : 'ภาษาไทย'}
                 </button>

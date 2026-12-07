@@ -5,6 +5,7 @@
 import { handleGet, getStockLevels, getIngredientsList, getBomRows, generateSalesReport } from './read.js';
 import * as write from './write.js';
 import * as admin from './admin.js';
+import { saveRoles } from './roles.js';
 import { deductStock, recordStockIn, saveBOM, upsertIngredient, deleteIngredient } from './stock.js';
 import { getPool, query, explainConnectError } from './db.js';
 import { nextIds } from './ids.js';
@@ -124,6 +125,7 @@ const POST_ACTIONS = {
   savePromotions:          admin.savePromotions,
   login,
   saveUsers:               admin.saveUsers,
+  saveRoles,
   saveBranches:            admin.saveBranches,
   saveBranchAliases,
   // หลังบ้าน > สาขา > เชื่อมระบบสมาชิก (กุญแจ POS ของ CRM ไม่ส่งกลับหน้าเว็บ)
