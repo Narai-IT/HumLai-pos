@@ -4,6 +4,7 @@ import { query } from './db.js';
 import { dayStart, dayEnd } from './time.js';
 import { requestedBranch, branchFilter, defaultBranchId, getBranchAliases } from './branch.js';
 import { getMenuBranchRows, applyBranchMenu } from './menuBranch.js';
+import { getRolesConfig } from './roles.js';
 import { claimSlipReceipts } from './kioskPayment.js';
 import { TAKEAWAY_OPEN_SQL } from './write.js';
 import {
@@ -103,7 +104,7 @@ const getBranches = () => allRows('Branches', BRANCH_TAX_COLS, mapBranch)
 // ข้อมูล "เย็น" — เปลี่ยนเฉพาะตอนแก้หลังบ้าน
 // branchId = ส่งเมนูที่ปรับตามสาขานั้นแล้ว ('' = เมนูกลาง ใช้ในหน้าหลังบ้าน)
 export async function buildStaticData(branchId = '') {
-  const [categories, rawMenu, promotions, users, printers, discounts, settings, branches, branchTables, defaultBranch, menuBranchRows, receiptSettings] = await Promise.all([
+  const [categories, rawMenu, promotions, users, printers, discounts, settings, branches, branchTables, defaultBranch, menuBranchRows, receiptSettings, roles] = await Promise.all([
     getCategoryRows(),
     getMenuRows(),
     allRows('Promotions', PROMO_COLS, mapPromotion),
@@ -117,10 +118,12 @@ export async function buildStaticData(branchId = '') {
     getBranchTables(),
     defaultBranchId(),
     getMenuBranchRows(branchId),
-    getReceiptSettings().catch(() => null)
+    getReceiptSettings().catch(() => null),
+    // ตำแหน่งและสิทธิ์ — หน้าเว็บใช้ซ่อน/แสดงเมนู (เซิร์ฟเวอร์เช็กซ้ำทุกคำสั่งอยู่แล้ว)
+    getRolesConfig().catch(() => null)
   ]);
   const menu = applyBranchMenu(rawMenu, menuBranchRows, printers, branchId);
-  return { categories, menu, promotions, users, printers, discounts, settings, branches, branchTables, defaultBranch, receiptSettings };
+  return { categories, menu, promotions, users, printers, discounts, settings, branches, branchTables, defaultBranch, receiptSettings, roles };
 }
 
 const getTableOrders = (branchId = '') => lastRows('TableOrders', TABLE_COLS, mapTableOrder, 0, branchId);

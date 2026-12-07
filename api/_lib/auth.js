@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import { query } from './db.js';
 import { defaultBranchId, isKnownBranch } from './branch.js';
+import { permAllows } from './roles.js';
 
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const ALL_BRANCHES = '*';
@@ -159,7 +160,7 @@ const ALWAYS_LOGIN = new Set(['setMenuSoldOut', 'voidBill', 'editBill', 'getActi
 
 // เฉพาะแอดมินสำนักงานใหญ่ — ของที่มีผลกับทุกสาขา
 const HQ_ONLY = new Set([
-  'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip', 'getHrLink', 'saveHrLink', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
+  'saveRoles', 'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip', 'getHrLink', 'saveHrLink', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
   'upsertMenu', 'deleteMenu', 'saveMenu', 'saveMenuOrder', 'upsertCategory', 'deleteCategory', 'saveCategories',
   'upsertPromotion', 'deletePromotion', 'savePromotions', 'saveDiscounts', 'uploadImage', 'uploadMenuImageHost',
   'saveBOM', 'upsertIngredient', 'deleteIngredient'
@@ -179,7 +180,7 @@ const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport',
 
 // ของอันตราย — ต้องเป็นแอดมินสำนักงานใหญ่เสมอ แม้ร้านยังไม่ได้เปิด "บังคับล็อกอินทุกเครื่อง"
 // (API เปิดออกอินเทอร์เน็ตผ่าน Tunnel: เดิมเรียก ?action=clearSalesData ลอย ๆ ก็ลบยอดขายทั้งร้าน / ?action=getUsers ก็ได้รหัสพนักงานทุกคน)
-const ALWAYS_HQ = new Set(['clearSalesData', 'resetAllSheetData', 'getUsers', 'saveUsers',
+const ALWAYS_HQ = new Set(['clearSalesData', 'resetAllSheetData', 'getUsers', 'saveUsers', 'saveRoles',
   // กุญแจ POS ของระบบสมาชิก — ใครได้ไปส่งบิลให้แต้มในนามสาขาได้
   'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey',
   // คีย์ EasySlip — ใครได้ไปใช้โควตาตรวจสลิปของร้านได้
@@ -228,6 +229,9 @@ export async function authorize(action, token, data, params) {
     return user ? deny('forbidden', 'คำสั่งนี้ใช้ได้เฉพาะแอดมินสำนักงานใหญ่') : deny('required', 'ต้องล็อกอินแอดมินสำนักงานใหญ่ก่อน');
   }
   if (ALWAYS_LOGIN.has(action) && !user) return deny('required', 'ต้องล็อกอินพนักงานก่อน (หรือหมดเวลาใช้งาน กรุณาล็อกอินใหม่)');
+  // ตำแหน่งและสิทธิ์ (หลังบ้าน › ตำแหน่งและสิทธิ์) — ล็อกอินอยู่แต่ตำแหน่งไม่ได้ติ๊กเมนูนี้ → ไม่ให้ใช้
+  const allowed = await permAllows(action, user);
+  if (allowed === false) return deny('forbidden', 'ตำแหน่งของคุณไม่มีสิทธิ์ใช้เมนูนี้ (แอดมินแก้ได้ที่ หลังบ้าน › ตำแหน่งและสิทธิ์)');
   if (PUBLIC.has(action) || !(await loginEnforced())) return { ok: true, user };
   if (!user) return deny('required', 'ต้องล็อกอินก่อน (หรือหมดเวลาใช้งาน กรุณาล็อกอินใหม่)');
 
@@ -235,6 +239,7 @@ export async function authorize(action, token, data, params) {
   if (level === 'hq') {
     return hq ? { ok: true, user } : deny('forbidden', 'คำสั่งนี้ใช้ได้เฉพาะแอดมินสำนักงานใหญ่');
   }
+  if (allowed === true) return { ok: true, user }; // ตำแหน่งติ๊กเมนูนี้ไว้ → ใช้ได้แม้เดิมต้องเป็นแคชเชียร์/แอดมิน
   if ((RANK[user.role] || 0) < RANK[level]) return deny('forbidden', 'ไม่มีสิทธิ์ใช้คำสั่งนี้');
   return { ok: true, user };
 }

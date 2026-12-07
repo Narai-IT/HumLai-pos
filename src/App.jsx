@@ -12,6 +12,7 @@ import LoginScreen from './components/LoginScreen';
 import BranchPicker from './components/BranchPicker';
 import BranchLanding from './components/BranchLanding';
 import { isAllBranches } from './utils/branches';
+import { normalizeRoles, permsOf, hasBackoffice } from './utils/permissions';
 // โหลดแบบ lazy: 2 โมดอลนี้ลากไลบรารีหนัก (html2canvas, qrcode) เปิดตอนกดเท่านั้น → bundle หน้าแรกเล็กลง
 const SalesSummaryModal = lazy(() => import('./components/SalesSummaryModal'));
 const TaxInvoicePage = lazy(() => import('./components/TaxInvoicePage'));
@@ -31,6 +32,7 @@ const ManagePrinters = lazy(() => import('./components/admin/ManagePrinters'));
 const ManageReceipt = lazy(() => import('./components/admin/ManageReceipt'));
 const ManageMemberMenu = lazy(() => import('./components/admin/ManageMemberMenu'));
 const ManageUsers = lazy(() => import('./components/admin/ManageUsers'));
+const ManageRoles = lazy(() => import('./components/admin/ManageRoles'));
 const ActivityLog = lazy(() => import('./components/admin/ActivityLog'));
 const ManageBranches = lazy(() => import('./components/admin/ManageBranches'));
 const ManageBranchMenu = lazy(() => import('./components/admin/ManageBranchMenu'));
@@ -203,8 +205,14 @@ function App() {
 
   // สิทธิ์แอดมิน: รองรับ flag isAdmin จากชีต และเผื่อ user ชื่อ admin
   const isAdmin = !!(currentUser && (currentUser.isAdmin === true || currentUser.isAdmin === 'TRUE' || String(currentUser.username || '').toLowerCase() === 'admin'));
-  // สิทธิ์แคชเชียร์: เข้าหลังบ้านได้บางหน้า (ไม่เห็นราคาต้นทุน)
-  const isCashier = !isAdmin && !!(currentUser && (currentUser.isCashier === true || currentUser.isCashier === 'TRUE'));
+  // ตำแหน่งและสิทธิ์ (หลังบ้าน › ตำแหน่งและสิทธิ์) — มากับ getStatic · ยังไม่ได้ตั้ง = สิทธิ์แบบเดิมของแอดมิน/แคชเชียร์/พนักงาน
+  const [rolesCfg, setRolesCfg] = useState(() => {
+    try { return normalizeRoles(JSON.parse(localStorage.getItem('gas_all_data') || '{}').roles || null); } catch { return normalizeRoles(null); }
+  });
+  const perms = React.useMemo(() => permsOf(currentUser, rolesCfg), [currentUser, rolesCfg]);
+  const can = React.useCallback((key) => isAdmin || perms.has(key), [isAdmin, perms]);
+  // "แคชเชียร์" ในโค้ด = ผู้ใช้ที่ไม่ใช่แอดมินแต่เข้าหลังบ้านได้บางหน้า (ตำแหน่งที่ติ๊กเมนูหลังบ้านไว้อย่างน้อย 1 หน้า)
+  const isCashier = !isAdmin && hasBackoffice(perms);
   // สาขาของเครื่องนี้ — เลือกที่หน้าแรก (เลือกสาขา → หน้าพนักงาน/หน้าลูกค้า) เครื่องจำไว้
   const [deviceBranch, setDeviceBranchState] = useState(() => {
     try { return localStorage.getItem('device_branch') || ''; } catch { return ''; }
@@ -616,6 +624,7 @@ function App() {
     }
     if (typeof data.defaultBranch === 'string') setDefaultBranch(data.defaultBranch);
     if ('receiptSettings' in data && changed('receiptSettings', data.receiptSettings)) setReceiptSettings(data.receiptSettings || null);
+    if ('roles' in data && changed('roles', data.roles)) setRolesCfg(normalizeRoles(data.roles || null));
     if (data.branchTables && typeof data.branchTables === 'object' && changed('branchTables', data.branchTables)) {
       setBranchTables(data.branchTables);
     }
@@ -2020,6 +2029,7 @@ function App() {
               settings={posSettings}
               isAdmin={isAdmin}
               isCashier={isCashier}
+              can={can}
               branch={branch}
               currentUser={currentUser}
               onLogout={handleLogout}
@@ -2094,36 +2104,37 @@ function App() {
           />
         } />
 
-        <Route path="/admin" element={(isAdmin || isCashier) ? <AdminLayout lang={lang} setLang={setLang} onLogout={handleLogout} isCashier={isCashier} /> : <Navigate to="/index" replace />}>
+        <Route path="/admin" element={(isAdmin || isCashier) ? <AdminLayout lang={lang} setLang={setLang} onLogout={handleLogout} isCashier={isCashier} isAdmin={isAdmin} can={can} /> : <Navigate to="/index" replace />}>
           <Route index element={<Dashboard />} />
           <Route path="menu" element={<ManageMenu />} />
           <Route path="categories" element={<ManageCategories />} />
           <Route path="tables" element={<ManageTables branchId={tablesBranch} branches={branches} />} />
-          <Route path="users" element={isAdmin ? <ManageUsers /> : <Navigate to="/admin" replace />} />
-          <Route path="activity" element={isAdmin ? <ActivityLog branch={branchKey} /> : <Navigate to="/admin" replace />} />
+          <Route path="users" element={isAdmin ? <ManageUsers rolesCfg={rolesCfg} onSaved={fetchStaticFromSheet} /> : <Navigate to="/admin" replace />} />
+          <Route path="roles" element={isAdmin ? <ManageRoles rolesCfg={rolesCfg} users={users} onSaved={(cfg) => { setRolesCfg(normalizeRoles(cfg)); fetchStaticFromSheet(); }} /> : <Navigate to="/admin" replace />} />
+          <Route path="activity" element={can('bo.activity') ? <ActivityLog branch={branchKey} /> : <Navigate to="/admin" replace />} />
           <Route path="branches" element={isAdmin ? <ManageBranches /> : <Navigate to="/admin" replace />} />
-          <Route path="branch-menu" element={isAdmin ? <ManageBranchMenu branchId={tablesBranch} branches={branches} /> : <Navigate to="/admin" replace />} />
+          <Route path="branch-menu" element={can('bo.branchMenu') ? <ManageBranchMenu branchId={tablesBranch} branches={branches} /> : <Navigate to="/admin" replace />} />
           <Route path="promotions" element={<ManagePromotions />} />
-          <Route path="printers" element={isAdmin ? <ManagePrinters branchId={tablesBranch} branches={branches} /> : <Navigate to="/admin" replace />} />
+          <Route path="printers" element={can('bo.printers') ? <ManagePrinters branchId={tablesBranch} branches={branches} /> : <Navigate to="/admin" replace />} />
           <Route path="member-menu" element={isAdmin ? <ManageMemberMenu /> : <Navigate to="/admin" replace />} />
           <Route path="receipt" element={isAdmin ? <ManageReceipt receiptSettings={receiptSettings} onSaved={setReceiptSettings} branches={branches} branchId={tablesBranch} /> : <Navigate to="/admin" replace />} />
           <Route path="settings" element={isAdmin ? <ManageSettings users={users} /> : <Navigate to="/admin" replace />} />
           <Route path="banner" element={isAdmin ? <ManageBanner categories={allCategories.length > 0 ? allCategories : categories} /> : <Navigate to="/admin" replace />} />
-          <Route path="bom" element={isAdmin ? <ManageBOM /> : <Navigate to="/admin" replace />} />
+          <Route path="bom" element={can('bo.bom') ? <ManageBOM /> : <Navigate to="/admin" replace />} />
           {/* สต็อกวัตถุดิบ (คลัง POS) เลิกใช้ — นับสต๊อกและขอเบิกแทน */}
           <Route path="stock" element={<Navigate to="/admin/stock-count" replace />} />
           {/* หลังบ้าน > พนักงาน / สต๊อก (components/admin/backoffice) */}
-          <Route path="employees" element={<Employees branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} />} />
-          <Route path="employees/new" element={isAdmin ? <Employees key="new" startNew branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit /> : <Navigate to="/admin" replace />} />
-          <Route path="schedule" element={<WorkSchedule branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} userName={currentUser?.username || ''} />} />
-          <Route path="attendance" element={<Attendance branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={isAdmin} />} />
+          <Route path="employees" element={<Employees branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={can('bo.addEmployee')} />} />
+          <Route path="employees/new" element={can('bo.addEmployee') ? <Employees key="new" startNew branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit /> : <Navigate to="/admin" replace />} />
+          <Route path="schedule" element={<WorkSchedule branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={can('bo.addEmployee')} userName={currentUser?.username || ''} />} />
+          <Route path="attendance" element={<Attendance branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEdit={can('bo.addEmployee')} />} />
           <Route path="stock-count" element={<StockCount branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} canEditPar={isAdmin} userName={currentUser?.username || ''} />} />
-          <Route path="month-close" element={isAdmin ? <MonthClose branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
+          <Route path="month-close" element={can('bo.monthClose') ? <MonthClose branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
           <Route path="stock-waste" element={<StockWaste branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
           <Route path="receive" element={<ReceiveGoods branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} userName={currentUser?.username || ''} />} />
-          <Route path="prep-items" element={isAdmin ? <PrepItems menu={allMenu} /> : <Navigate to="/admin" replace />} />
+          <Route path="prep-items" element={can('bo.prepItems') ? <PrepItems menu={allMenu} /> : <Navigate to="/admin" replace />} />
           <Route path="prep-report" element={<PrepReport />} />
-          <Route path="reports" element={(isAdmin || isCashier) ? <Reports allMenu={allMenu} isAdmin={isAdmin} branch={branch} users={users} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
+          <Route path="reports" element={can('bo.reports') ? <Reports allMenu={allMenu} isAdmin={isAdmin} branch={branch} users={users} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/index" replace />} />
@@ -2169,14 +2180,14 @@ function App() {
       {showSlipStatus && (
         <Suspense fallback={null}>
           <SlipStatusPage branchId={branchKey} branchName={kioskShopName}
-            onOpenBill={(isAdmin || isCashier) ? (no) => { setShowSlipStatus(false); setShowVoidBillPage(no); } : undefined}
+            onOpenBill={(can('pos.editBill') || can('pos.voidBill')) ? (no) => { setShowSlipStatus(false); setShowVoidBillPage(no); } : undefined}
             onClose={() => setShowSlipStatus(false)} />
         </Suspense>
       )}
 
       {showVoidBillPage && (
         <Suspense fallback={null}>
-          <VoidBillPage branchId={branchKey} discounts={posDiscounts} settings={checkoutSettings} menu={allMenu} onPrintPreBill={handlePrintPreBill} onPrintVoidSlip={printVoidBill} canVoid={isAdmin} canDiscount={isAdmin} initialSearch={typeof showVoidBillPage === 'string' ? showVoidBillPage : ''} onClose={() => setShowVoidBillPage(false)} />
+          <VoidBillPage branchId={branchKey} discounts={posDiscounts} settings={checkoutSettings} menu={allMenu} onPrintPreBill={handlePrintPreBill} onPrintVoidSlip={printVoidBill} canVoid={can('pos.voidBill')} canDiscount={can('pos.voidBill')} initialSearch={typeof showVoidBillPage === 'string' ? showVoidBillPage : ''} onClose={() => setShowVoidBillPage(false)} />
         </Suspense>
       )}
 
@@ -2231,8 +2242,8 @@ function App() {
             currentUser={currentUser}
             tableNo={tableNumber}
             menu={allMenu.length > 0 ? allMenu : liveMenu}
-            // ปุ่มเงินสด: แคชเชียร์ + แอดมิน/ผู้จัดการ (isCashier ไม่รวมแอดมิน — เดิมแอดมินจึงไม่เห็นปุ่มนี้)
-            allowCash={isAdmin || isCashier}
+            // ปุ่มเงินสด: ตามตำแหน่ง (หลังบ้าน › ตำแหน่งและสิทธิ์ › รับเงินสด) · แอดมินเห็นเสมอ
+            allowCash={can('pos.cash')}
           />
         </Suspense>
         </ChunkErrorBoundary>
