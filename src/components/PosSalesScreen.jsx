@@ -489,6 +489,7 @@ const PosSalesScreen = ({
     if (!tableNumber) { alert(t('กรุณาเลือกโต๊ะด้านบนก่อนเริ่มคีย์รายการ', 'Please pick a table first.')); return; }
     // การ์ด/ผลค้นหาปิดปุ่มไว้อยู่แล้ว ตัวนี้กันทางอื่นที่อาจเรียกเข้ามาโดยตรง
     if (isUnpriced(food)) { alert(unpricedNote()); return; }
+    if (food && food.isSoldOut === true) { alert(t(`"${food.name}" สินค้าหมด — สั่งไม่ได้ชั่วคราว`, `"${food.name}" is sold out`)); return; }
     // เมนูเฉพาะสมาชิก + ยังไม่ได้ยิงบัตร → เปิดหน้าต่างสแกนสมาชิก ยิงแล้วเพิ่มเมนูนี้ให้เอง
     if (isMemberOnly(food) && !member) {
       setPendingFood(food); setMemberErr(''); setShowDiscounts(true);
@@ -862,6 +863,7 @@ const PosSalesScreen = ({
                   displayPrice={Number(resolvePrice(item)?.price) || 0}
                   disabled={isUnpriced(item)}
                   disabledReason={unpricedNote()}
+                  soldOut={item.isSoldOut === true}
                   onOrderClick={guardedOrderClick}
                   memberLocked={item.memberOnly === true && (!member || staffLeft(item) === 0)}
                   onDecreaseClick={onDecreaseQuantity}
@@ -922,13 +924,15 @@ const PosSalesScreen = ({
                   {searchResults.map(m => (
                     <button
                       key={m.id}
-                      className={isUnpriced(m) ? 'unavailable' : ''}
-                      disabled={isUnpriced(m)}
-                      title={isUnpriced(m) ? unpricedNote() : undefined}
+                      className={isUnpriced(m) || m.isSoldOut === true ? 'unavailable' : ''}
+                      disabled={isUnpriced(m) || m.isSoldOut === true}
+                      title={m.isSoldOut === true ? t('สินค้าหมด', 'Sold out') : isUnpriced(m) ? unpricedNote() : undefined}
                       onClick={() => { guardedOrderClick(m); setQuery(''); }}
                     >
                       <span>{lang === 'th' ? m.name : (m.nameEn || m.name)}</span>
-                      {isUnpriced(m)
+                      {m.isSoldOut === true
+                        ? <b className="unavailable soldout">{t('สินค้าหมด', 'Sold out')}</b>
+                        : isUnpriced(m)
                         ? <b className="unavailable">{t('ยังไม่ตั้งราคา', 'No price')}</b>
                         : <b>฿{Number(resolvePrice(m)?.price || 0).toLocaleString()}</b>}
                     </button>

@@ -218,15 +218,22 @@ export const saveMenuBranch = async (data) => {
       return {
         menuId: String(r && r.menuId != null ? r.menuId : '').trim(),
         isAvailable: r && r.isAvailable === false ? 0 : null,
+        isSoldOut: r && r.isAvailable !== false && r.isSoldOut === true ? 1 : null,
         priceMap: Object.keys(priceMap).length ? JSON.stringify(priceMap) : null,
         printerId: toText(r && r.printerId)
       };
     })
-    .filter(r => r.menuId && (r.isAvailable === 0 || r.priceMap || r.printerId));
+    .filter(r => r.menuId && (r.isAvailable === 0 || r.isSoldOut === 1 || r.priceMap || r.printerId));
+  // คอลัมน์ isSoldOut เพิ่มทีหลัง (npm run sql:init) — ยังไม่มีแล้วมีเมนูตั้งสินค้าหมด → บอกให้อัปเดตก่อน ไม่บันทึกทิ้งเงียบๆ
+  const hasSoldOutCol = (await query(`SELECT COL_LENGTH('dbo.MenuBranch', 'isSoldOut') AS n`)).recordset[0]?.n != null;
+  if (!hasSoldOutCol && rows.some(r => r.isSoldOut === 1)) {
+    return { success: false, error: 'ฐานข้อมูลยังไม่รองรับ "สินค้าหมด" — รัน update-api.bat (Run as administrator) ก่อน' };
+  }
+  const cols = ['menuId','branchId','isAvailable','priceMap','printerId', ...(hasSoldOutCol ? ['isSoldOut'] : [])];
   await withTransaction(async (runner) => {
     await runner(`DELETE FROM dbo.MenuBranch WHERE branchId = @b`, { b: branchId });
-    await insertRows('MenuBranch', ['menuId','branchId','isAvailable','priceMap','printerId'],
-      rows.map(r => [r.menuId, branchId, r.isAvailable, r.priceMap, r.printerId]), runner);
+    await insertRows('MenuBranch', cols,
+      rows.map(r => [r.menuId, branchId, r.isAvailable, r.priceMap, r.printerId, ...(hasSoldOutCol ? [r.isSoldOut] : [])]), runner);
   });
   return { success: true, saved: rows.length, branchId };
 };
