@@ -238,6 +238,31 @@ export const saveMenuBranch = async (data) => {
   return { success: true, saved: rows.length, branchId };
 };
 
+// ── สินค้าหมด (หน้าขาย › เพิ่มเติม › สินค้าหมด) ── พนักงานหน้าร้านกดเองได้ ไม่ต้องเข้าหลังบ้าน
+// แก้เฉพาะ isSoldOut ของเมนูเดียวในสาขาตัวเอง — ราคา/ปริ้นเตอร์/"ไม่ขาย" ที่หลังบ้านตั้งไว้ไม่ถูกแตะ
+export const setMenuSoldOut = async (data) => {
+  const branchId = await branchForWrite(data);
+  if (!branchId) return { success: false, error: 'ยังไม่มีสาขาในระบบ — ตั้งค่าสาขาก่อน' };
+  const menuId = String(data && data.menuId != null ? data.menuId : '').trim();
+  if (!menuId) return { success: false, error: 'ไม่ระบุเมนู' };
+  const soldOut = !!(data && data.soldOut === true);
+  const hasCol = (await query(`SELECT COL_LENGTH('dbo.MenuBranch', 'isSoldOut') AS n`)).recordset[0]?.n != null;
+  if (!hasCol) return { success: false, error: 'ฐานข้อมูลยังไม่รองรับ "สินค้าหมด" — รัน update-api.bat (Run as administrator) ก่อน' };
+  const p = { m: menuId, b: branchId };
+  if (soldOut) {
+    const res = await query(`UPDATE dbo.MenuBranch SET isSoldOut = 1 WHERE menuId = @m AND branchId = @b`, p);
+    if (res.rowsAffected[0] === 0) {
+      await query(`INSERT INTO dbo.MenuBranch (menuId, branchId, isAvailable, priceMap, printerId, isSoldOut) VALUES (@m, @b, NULL, NULL, NULL, 1)`, p);
+    }
+  } else {
+    await query(`UPDATE dbo.MenuBranch SET isSoldOut = NULL WHERE menuId = @m AND branchId = @b`, p);
+    // แถวที่เหลือแต่ค่าว่าง (ไม่ได้ปรับอะไรแล้ว) → ลบทิ้ง ให้กลับไปใช้ตามเมนูกลาง
+    await query(`DELETE FROM dbo.MenuBranch WHERE menuId = @m AND branchId = @b AND isAvailable IS NULL AND isSoldOut IS NULL
+      AND (priceMap IS NULL OR priceMap = '') AND (printerId IS NULL OR printerId = '')`, p);
+  }
+  return { success: true, branchId, menuId, soldOut };
+};
+
 // printMode (รวมใบเดียว/แยกใบ) ต้องเก็บด้วย ไม่งั้นเครื่องที่ sync จะทับค่าที่ตั้งไว้
 // เขียนทับเฉพาะปริ้นเตอร์ของสาขาที่ส่งมา — สาขาอื่นไม่ถูกลบ
 // (หน้าเว็บรุ่นเก่าไม่ส่ง branchId → ถือเป็นสาขาหลัก รวมแถวเก่าที่ยังไม่มีสาขา)

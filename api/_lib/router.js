@@ -133,6 +133,7 @@ const POST_ACTIONS = {
   deleteCrmKey,
   saveBranchTables:        admin.saveBranchTables,
   saveMenuBranch:          admin.saveMenuBranch,
+  setMenuSoldOut:          admin.setMenuSoldOut,
   saveMenuOrder:           admin.saveMenuOrder,
   savePrinters:            admin.savePrinters,
   saveDiscounts:           admin.saveDiscounts,

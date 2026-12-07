@@ -2034,6 +2034,12 @@ function App() {
               onOpenTaxInvoice={() => setShowTaxInvoicePage(true)}
               onOpenVoidBill={() => setShowVoidBillPage(true)}
               onOpenSlipStatus={() => setShowSlipStatus(true)}
+              branchName={kioskShopName}
+              // หน้าขาย › เพิ่มเติม › สินค้าหมด — เห็นผลทันทีในเครื่องนี้ แล้วดึงเมนูใหม่จากเซิร์ฟเวอร์ตามมา
+              onMenuSoldOut={(menuId, soldOut) => {
+                setLiveMenu(prev => prev.map(m => (String(m.id) === String(menuId) ? { ...m, isSoldOut: soldOut } : m)));
+                fetchStaticFromSheet();
+              }}
             onOpenKiosk={() => window.open(`/kiosk?table=${tableNumber}`, '_blank')}
           />
         } />
