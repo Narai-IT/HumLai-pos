@@ -532,6 +532,10 @@ CREATE TABLE dbo.MenuBranch (
   CONSTRAINT PK_MenuBranch PRIMARY KEY (menuId, branchId)
 );
 GO
+-- สินค้าหมดชั่วคราว: หน้าขาย/หน้าลูกค้ายังเห็นเมนู แต่กดสั่งไม่ได้ (ต่างจาก isAvailable = 0 ที่ซ่อนเมนูไปเลย)
+IF COL_LENGTH('dbo.MenuBranch', 'isSoldOut') IS NULL
+  ALTER TABLE dbo.MenuBranch ADD isSoldOut BIT NULL;
+GO
 
 -- ─────────────────────────────────────────
 -- สต็อกรายสาขา (เฟส 5) — รายการวัตถุดิบและสูตร BOM ใช้ร่วมกัน

@@ -148,6 +148,7 @@ export async function priceKioskOrder(items, branchId, { takeaway = false, coupo
     const expectedBase = baseOk ? claimedBase : (food.isBundled === true && bundled.has(id) ? 0 : normalPrice(m, takeaway));
     if (!baseOk) problems.push(`${m.name}: ${money(claimedBase)} (ราคาเมนู ${money(expectedBase)})`);
     if (m.isActive === false && !isBundled) problems.push(`${m.name}: ปิดขายอยู่ในหลังบ้าน`);
+    else if (m.isSoldOut === true && !isBundled) problems.push(`${m.name}: สินค้าหมด`);
 
     const unit = round2(expectedBase + expectedPopups);
     subtotal = round2(subtotal + unit * qty);

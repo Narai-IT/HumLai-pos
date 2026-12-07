@@ -6,7 +6,7 @@ import { printersForMenuItem } from '../../utils/printerRouting';
 
 // ── เมนูรายสาขา ──
 // เมนูกลางแก้ที่หน้า "จัดการเมนู" ตามเดิม หน้านี้ปรับเฉพาะที่สาขาหนึ่งต่างจากเมนูกลาง:
-// ไม่ขายเมนูนี้ / ราคาต่างจากเมนูกลาง / ให้ใบออกปริ้นเตอร์ตัวไหนของสาขานี้
+// ไม่ขายเมนูนี้ / สินค้าหมดชั่วคราว / ราคาต่างจากเมนูกลาง / ให้ใบออกปริ้นเตอร์ตัวไหนของสาขานี้
 // ช่องที่เว้นว่าง = ใช้ตามเมนูกลาง
 
 const inp = {
@@ -14,8 +14,22 @@ const inp = {
   borderRadius: 8, color: 'var(--text-main)', fontSize: '0.88rem', fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box'
 };
 
-const EMPTY = { isAvailable: true, priceMap: {}, printerId: '' };
-const isChanged = (o) => !!o && (o.isAvailable === false || Object.keys(o.priceMap || {}).length > 0 || !!o.printerId);
+const EMPTY = { isAvailable: true, isSoldOut: false, priceMap: {}, printerId: '' };
+const isChanged = (o) => !!o && (o.isAvailable === false || o.isSoldOut === true || Object.keys(o.priceMap || {}).length > 0 || !!o.printerId);
+
+// สถานะการขายของเมนูในสาขานี้
+//   ขาย = ปกติ · สินค้าหมด = ยังเห็นในหน้าขาย/หน้าลูกค้า แต่กดสั่งไม่ได้ · ไม่ขาย = ซ่อนเมนูไปเลย
+const SALE_STATES = [
+  { key: 'sell', label: 'ขาย', fg: '#16a34a', bg: 'rgba(34,197,94,0.14)' },
+  { key: 'out', label: 'สินค้าหมด', fg: '#c2410c', bg: 'rgba(249,115,22,0.16)' },
+  { key: 'off', label: 'ไม่ขาย', fg: '#dc2626', bg: 'rgba(239,68,68,0.12)' }
+];
+const saleStateOf = (o) => (o.isAvailable === false ? 'off' : o.isSoldOut ? 'out' : 'sell');
+const SALE_PATCH = {
+  sell: { isAvailable: true, isSoldOut: false },
+  out: { isAvailable: true, isSoldOut: true },
+  off: { isAvailable: false, isSoldOut: false }
+};
 
 export default function ManageBranchMenu({ branchId: initialBranch = '', branches = [] }) {
   const activeBranches = branches.filter(b => b.isActive !== false);
@@ -23,7 +37,7 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [printers, setPrinters] = useState([]);
-  const [overrides, setOverrides] = useState({}); // { [menuId]: { isAvailable, priceMap, printerId } }
+  const [overrides, setOverrides] = useState({}); // { [menuId]: { isAvailable, isSoldOut, priceMap, printerId } }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -67,6 +81,7 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
       (data.rows || []).forEach(r => {
         map[String(r.menuId)] = {
           isAvailable: r.isAvailable !== false,
+          isSoldOut: r.isAvailable !== false && r.isSoldOut === true,
           priceMap: r.priceMap && typeof r.priceMap === 'object' ? r.priceMap : {},
           printerId: r.printerId || ''
         };
@@ -149,7 +164,7 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
     setSaving(true); setSaveMsg('');
     const rows = Object.entries(overrides)
       .filter(([, o]) => isChanged(o))
-      .map(([menuId, o]) => ({ menuId, isAvailable: o.isAvailable !== false, priceMap: o.priceMap || {}, printerId: o.printerId || '' }));
+      .map(([menuId, o]) => ({ menuId, isAvailable: o.isAvailable !== false, isSoldOut: o.isAvailable !== false && o.isSoldOut === true, priceMap: o.priceMap || {}, printerId: o.printerId || '' }));
     try {
       const res = await fetch(API_URL, {
         method: 'POST', headers: { 'Content-Type': 'text/plain' },
@@ -271,14 +286,17 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
             {group.items.map((m, idx) => {
               const id = String(m.id);
               const o = overrides[id] || EMPTY;
-              const selling = o.isAvailable !== false;
+              const state = saleStateOf(o);
               const globallyOff = m.isActive === false;
               const options = getPriceOptions(m);
               return (
-                <div key={id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem 1rem', padding: '0.75rem 1rem', borderTop: idx ? '1px solid rgba(0,0,0,0.06)' : 'none', background: isChanged(o) ? 'rgba(234,179,8,0.06)' : 'transparent', opacity: globallyOff ? 0.55 : 1 }}>
+                <div key={id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem 1rem', padding: '0.75rem 1rem', borderTop: idx ? '1px solid rgba(0,0,0,0.06)' : 'none', background: state === 'out' ? 'rgba(249,115,22,0.07)' : isChanged(o) ? 'rgba(234,179,8,0.06)' : 'transparent', opacity: globallyOff ? 0.55 : 1 }}>
                   <div style={{ flex: '1 1 180px', minWidth: 0 }}>
                     <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</div>
                     {globallyOff && <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>ปิดขายในเมนูกลาง (ทุกสาขา)</div>}
+                    {!globallyOff && state === 'out' && (
+                      <div style={{ fontSize: '0.74rem', color: '#c2410c', fontWeight: 700 }}>สินค้าหมด — ยังเห็นเมนู แต่สั่งไม่ได้</div>
+                    )}
                     {ticketPrinters.length > 0 && (
                       <div style={{ fontSize: '0.74rem', color: o.printerId ? '#1d4ed8' : 'var(--text-muted)' }}>
                         ใบออก: {actualPrinters(m, o).map(printerLabel).join(', ') || '—'}
@@ -286,13 +304,22 @@ export default function ManageBranchMenu({ branchId: initialBranch = '', branche
                     )}
                   </div>
 
-                  <button
-                    onClick={() => setOverride(id, { isAvailable: !selling })}
-                    disabled={globallyOff}
-                    style={{ padding: '0.35rem 0.75rem', borderRadius: 8, border: '1px solid', cursor: globallyOff ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontWeight: 700, fontSize: '0.78rem', minWidth: 92, background: selling ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.1)', borderColor: selling ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)', color: selling ? '#16a34a' : '#dc2626' }}
-                  >
-                    {selling ? 'ขายที่สาขานี้' : 'ไม่ขาย'}
-                  </button>
+                  <div role="group" aria-label="สถานะการขาย" data-testid={`sale-state-${id}`}
+                    style={{ display: 'inline-flex', border: '1px solid rgba(0,0,0,0.15)', borderRadius: 8, overflow: 'hidden', opacity: globallyOff ? 0.6 : 1 }}>
+                    {SALE_STATES.map((st, i) => {
+                      const on = state === st.key;
+                      return (
+                        <button key={st.key} type="button" data-testid={`sale-state-${id}-${st.key}`}
+                          aria-pressed={on}
+                          onClick={() => setOverride(id, SALE_PATCH[st.key])}
+                          disabled={globallyOff}
+                          style={{ padding: '0.35rem 0.7rem', border: 'none', borderLeft: i ? '1px solid rgba(0,0,0,0.1)' : 'none', cursor: globallyOff ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontWeight: on ? 800 : 600, fontSize: '0.78rem', background: on ? st.bg : '#ffffff', color: on ? st.fg : '#94a3b8', boxShadow: on ? `inset 0 0 0 1.5px ${st.fg}55` : 'none' }}
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
 
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                     {options.map(opt => {

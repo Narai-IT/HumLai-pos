@@ -931,6 +931,11 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     return { L, U, C, R, loggedIn: true };
   };
   const handleFoodClick = (food) => {
+    // หลังบ้านตั้ง "สินค้าหมด" ของสาขานี้ — การ์ดไม่มีปุ่มสั่งอยู่แล้ว ตัวนี้กันทางอื่นที่เรียกเข้ามา
+    if (food && food.isSoldOut === true) {
+      setMemberNotice(lang === 'th' ? `ขออภัย "${food.name}" หมดชั่วคราว` : `Sorry, "${food.nameEn || food.name}" is sold out`);
+      return;
+    }
     // เมนูเฉพาะสมาชิกที่ครบโควตาวันนี้แล้ว (รวมที่อยู่ในตะกร้า)
     if (isMemberOnly(food) && memberLoggedIn && memberLeft(food) === 0) {
       setMemberNotice(lang === 'th' ? `วันนี้สั่ง "${food.name}" ครบโควตาแล้ว · สั่งได้อีกพรุ่งนี้` : `Today's limit for "${food.name}" is reached`);
@@ -1574,14 +1579,17 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     const left = memberOnly && memberLoggedIn ? memberLeft(food) : null;
     const soldOut = left === 0;
     const qi = quotaInfo(food);
+    // สินค้าหมด (ตั้งในหลังบ้าน › เมนูรายสาขา) — ยังโชว์การ์ด แต่เทา + ไม่มีปุ่มใส่ตะกร้า
+    const outOfStock = food.isSoldOut === true;
 
     return (
       <div
         key={food.id}
         /* ตั้งใจไม่ให้กดที่การ์ด/รูปแล้วสั่ง — ลูกค้ามักแตะรูปเพื่อดูให้ชัด
            ถ้าแตะแล้วเพิ่มของทันทีจะได้ของที่ไม่ได้ตั้งใจสั่ง ต้องกดปุ่ม "+ สั่ง" เท่านั้น */
+        data-soldout={outOfStock ? 'true' : undefined}
         style={{
-          background: '#ffffff', borderRadius: '18px',
+          background: outOfStock ? '#e5e7eb' : '#ffffff', borderRadius: '18px',
           border: memberOnly ? '2px solid #f59e0b' : '1px solid #e2e8f0', overflow: 'hidden',
           boxShadow: memberOnly ? '0 6px 20px rgba(245,158,11,0.18)' : '0 6px 20px rgba(0,0,0,0.04)',
           transition: 'transform 0.15s',
@@ -1600,8 +1608,19 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
             alt={food.name}
             loading="lazy"
             placeholderSize="3rem"
-            style={{ width: '100%', height: '100%', objectFit: 'cover', ...(locked ? { filter: 'grayscale(0.35) brightness(0.92)' } : {}) }}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', ...(outOfStock ? { filter: 'grayscale(1)', opacity: 0.5 } : locked ? { filter: 'grayscale(0.35) brightness(0.92)' } : {}) }}
           />
+
+          {outOfStock && (
+            <div style={{ position: 'absolute', left: 0, right: 0, bottom: '12%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, pointerEvents: 'none', zIndex: 2 }}>
+              <span style={{ background: '#dc2626', color: '#fff', fontWeight: 900, fontSize: '1.05rem', padding: '0.3rem 1rem', borderRadius: 999, transform: 'rotate(-8deg)', boxShadow: '0 6px 16px rgba(220,38,38,0.35)', whiteSpace: 'nowrap' }}>
+                {lang === 'th' ? 'สินค้าหมด' : 'Sold out'}
+              </span>
+              <span style={{ background: '#fff', color: '#b91c1c', fontWeight: 800, fontSize: '0.72rem', padding: '0.18rem 0.6rem', borderRadius: 999, whiteSpace: 'nowrap' }}>
+                {lang === 'th' ? 'ขออภัย หมดชั่วคราว' : 'Temporarily unavailable'}
+              </span>
+            </div>
+          )}
 
           {memberOnly && (
             <div style={{
@@ -1626,7 +1645,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
           {/* Badge & Price tag overlay */}
           <div style={{
             position: 'absolute', bottom: '8px', right: '8px',
-            background: 'rgba(15,23,42,0.9)', backdropFilter: 'blur(8px)',
+            background: outOfStock ? 'rgba(100,116,139,0.75)' : 'rgba(15,23,42,0.9)', backdropFilter: 'blur(8px)',
             color: '#ffffff', padding: '0.28rem 0.6rem', borderRadius: '20px',
             fontWeight: '900', fontSize: '0.92rem', border: '1.5px solid rgba(255,255,255,0.2)',
             boxShadow: '0 4px 12px rgba(0,0,0,0.2)'
@@ -1653,7 +1672,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
           <div>
             {/* ตัดชื่อที่ 2 บรรทัด เพื่อให้การ์ดในแถวเดียวกันสูงเท่ากัน */}
             <h4 style={{
-              fontSize: '0.95rem', fontWeight: '800', margin: 0, color: '#0f172a', lineHeight: 1.3,
+              fontSize: '0.95rem', fontWeight: '800', margin: 0, color: outOfStock ? '#64748b' : '#0f172a', lineHeight: 1.3,
               display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden'
             }}>
               {lang === 'th' ? food.name : (food.nameEn || food.name)}
@@ -1701,7 +1720,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
               </div>
             );
           })()}
-          {soldOut ? (
+          {outOfStock ? null : soldOut ? (
             /* ใช้สิทธิ์ครบ (ในตะกร้าแล้ว / สั่งครบวันนี้) → ปุ่มใส่ตะกร้าสีเทา กดไม่ได้ · เหตุผลอยู่ในกรอบสิทธิ์ด้านบน */
             <button disabled aria-disabled="true"
               style={{
@@ -3039,6 +3058,11 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
               <div style={{ fontSize: '1.35rem', fontWeight: '900', color: '#ea580c' }}>
                 ฿{(Number(previewFood.price) || 0).toLocaleString()}
               </div>
+              {previewFood.isSoldOut === true ? (
+                <span style={{ background: '#fee2e2', color: '#b91c1c', borderRadius: '11px', padding: '0.75rem 1.2rem', fontWeight: 800, fontSize: '0.95rem' }}>
+                  {lang === 'th' ? 'สินค้าหมด' : 'Sold out'}
+                </span>
+              ) : (
               <button
                 onClick={() => { const food = previewFood; closePreview(); handleFoodClick(food); }}
                 style={{
@@ -3051,6 +3075,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
               >
                 <Plus size={18} /> {lang === 'th' ? 'ใส่ตะกร้า' : 'Add to cart'}
               </button>
+              )}
             </div>
           </div>
         </div>

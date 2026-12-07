@@ -3,7 +3,9 @@ import { Plus, Minus } from 'lucide-react';
 import { menuImageCandidates } from '../utils/menuImage';
 
 // memberLocked = เมนูเฉพาะสมาชิกที่ยังไม่ได้ยิงบัตรสมาชิก (กดแล้วหน้าขายเปิดหน้าต่างสแกนสมาชิกให้)
-const FoodCard = ({ food, onOrderClick, onDecreaseClick, cartQuantity = 0, lang = 'th', displayPrice, disabled = false, disabledReason = '', memberLocked = false }) => {
+// soldOut = หลังบ้านตั้ง "สินค้าหมด" ของสาขานี้ — ยังเห็นการ์ด แต่กดสั่งไม่ได้
+const FoodCard = ({ food, onOrderClick, onDecreaseClick, cartQuantity = 0, lang = 'th', displayPrice, disabled: unpriced = false, disabledReason = '', memberLocked = false, soldOut = false }) => {
+  const disabled = unpriced || soldOut;
   const name = lang === 'th' ? food.name : (food.nameEn || food.name);
   const desc = lang === 'th' ? food.description : (food.descriptionEn || food.description);
 
@@ -20,7 +22,8 @@ const FoodCard = ({ food, onOrderClick, onDecreaseClick, cartQuantity = 0, lang 
     <div
       className={`pos-food-card ${cartQuantity > 0 ? 'in-cart' : ''} ${disabled ? 'unavailable' : ''}`}
       onClick={disabled ? undefined : () => onOrderClick(food)}
-      title={disabled ? disabledReason : undefined}
+      title={soldOut ? (lang === 'th' ? 'สินค้าหมด' : 'Sold out') : disabled ? disabledReason : undefined}
+      data-soldout={soldOut ? 'true' : undefined}
     >
       <div className="pos-card-img-wrap">
         {imageSrc ? (
@@ -49,13 +52,17 @@ const FoodCard = ({ food, onOrderClick, onDecreaseClick, cartQuantity = 0, lang 
         )}
       </div>
 
+      {/* อยู่นอกกรอบรูป — กรอบรูปของการ์ดที่สั่งไม่ได้ถูกทำให้จาง ป้ายต้องชัด */}
+      {soldOut && (
+        <span className="pos-soldout-badge">{lang === 'th' ? 'สินค้าหมด' : 'Sold out'}</span>
+      )}
       <div className="pos-card-body">
         <h3 className="pos-card-name">{name}</h3>
         {desc && <p className="pos-card-desc">{desc}</p>}
 
         <div className="pos-card-footer">
           <span className={`pos-card-price ${disabled ? 'unavailable' : ''}`}>
-            {disabled
+            {unpriced
               ? (lang === 'th' ? 'ยังไม่ตั้งราคา' : 'No price set')
               : `฿${Number(displayPrice != null ? displayPrice : food.price).toLocaleString()}`}
           </span>
