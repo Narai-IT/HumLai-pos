@@ -14,6 +14,7 @@ export const PERM_GROUPS = [
     { key: 'pos.voidBill', th: 'ยกเลิกบิล (วันนี้)' },
     { key: 'pos.slipStatus', th: 'สถานะสลิปโอนเงิน' },
     { key: 'pos.soldOut', th: 'สินค้าหมด' },
+    { key: 'pos.qrClose', th: 'ปิด / เปิดรับออเดอร์ QR ลูกค้าสั่งเอง' },
     { key: 'pos.records', th: 'บันทึกการทิ้ง / การเตรียม / นับสต็อก' },
     { key: 'pos.kiosk', th: 'เปิดหน้าลูกค้าสั่งเอง' }
   ] },
@@ -73,7 +74,7 @@ export const permForPath = (pathname) => {
 
 // ค่าตั้งต้น = สิทธิ์ที่ใช้อยู่ก่อนมีหน้านี้ (ร้านไม่มีอะไรเปลี่ยนจนกว่าจะแก้เอง)
 const STAFF = ['pos.move', 'pos.summary', 'pos.slipStatus', 'pos.soldOut', 'pos.records', 'pos.kiosk'];
-const CASHIER = [...STAFF, 'pos.cash', 'pos.closeDay', 'pos.taxInvoice', 'pos.editBill',
+const CASHIER = [...STAFF, 'pos.cash', 'pos.qrClose', 'pos.closeDay', 'pos.taxInvoice', 'pos.editBill',
   'bo.dashboard', 'bo.menu', 'bo.categories', 'bo.promotions', 'bo.tables', 'bo.employees', 'bo.schedule', 'bo.attendance',
   'bo.stockCount', 'bo.waste', 'bo.receive', 'bo.prepReport'];
 const MANAGER = [...CASHIER.filter(k => k !== 'bo.menu' && k !== 'bo.categories'), 'pos.voidBill',

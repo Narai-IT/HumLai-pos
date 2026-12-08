@@ -338,7 +338,7 @@ const shrinkSlip = (file) => new Promise((resolve, reject) => {
 // เลขบิลแบบสั้นสำหรับเรียกรับ: UHC-261206-#052 → #052
 const shortBillNo = (no) => { const m = /-(#\d+)$/.exec(String(no || '')); return m ? m[1] : String(no || ''); };
 
-const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, onVerifySlip, lang: initialLang = 'th', tables = [], branchId = '', shopName = '' }) => {
+const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, onVerifySlip, lang: initialLang = 'th', tables = [], branchId = '', shopName = '', kioskClosed = null }) => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   // QR โต๊ะมีเลขโต๊ะในลิงก์ (ส่งไปหลังบ้านให้พนักงานรู้โต๊ะ แต่ไม่แสดงให้ลูกค้าเห็น)
@@ -354,6 +354,11 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const [draftRaw] = useState(() => readKioskDraft(draftBranch));
   const draft = draftRaw && !draftRaw.expired ? draftRaw : null;
   const [tableNo, setTableNo] = useState(takeawayMode ? '' : (tableParam || (draftRaw && draftRaw.tableNo) || ''));
+  // ร้านปิดรับออเดอร์ QR นี้อยู่ไหม (มากับ getStatic ทุก 1 นาที · เซิร์ฟเวอร์ปฏิเสธตอนเริ่มจ่ายด้วย)
+  const [serverClosed, setServerClosed] = useState(false);
+  const qrClosedHere = serverClosed || !!(kioskClosed && (takeawayMode
+    ? kioskClosed.takeaway === true
+    : (kioskClosed.table === true || (Array.isArray(kioskClosed.tables) && tableNo !== '' && kioskClosed.tables.some(x => String(x).toLowerCase() === String(tableNo).toLowerCase())))));
 
   // ทานที่ร้าน / ห่อกลับบ้าน — เลือกที่จอแรก ราคาทุกเมนูแสดงตามนี้
   const [orderType, setOrderType] = useState(takeawayMode ? 'takeaway' : ((draftRaw && draftRaw.orderType) || ''));
@@ -1192,6 +1197,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   };
   // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก → บอกลูกค้า · คืน true ถ้าจัดการแล้ว
   const memberPayProblem = (res) => {
+    // ร้านปิดรับออเดอร์ QR ระหว่างที่ลูกค้ากำลังสั่ง → ขึ้นจอ "ปิดรับออเดอร์" (ตะกร้ายังอยู่ ร้านเปิดเมื่อไหร่สั่งต่อได้)
+    if (res && res.kioskClosed) { setServerClosed(true); setPayError(res.error); return true; }
     // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก (ล็อกอินหมดเวลา) → ล้างการล็อกอิน ระบบจะเอาเมนูสมาชิกออกและแจ้งลูกค้าเอง
     if (res && res.memberOnly && res.retry) { setPayError(res.error); return true; }
     if (res && res.memberOnly) { setVerifyToken(''); saveSession(VERIFY_KEY, null); writeLogin(null); setPayError(res.error); return true; }
@@ -1768,6 +1775,36 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       onClose={bannerClosable ? closeBanner : undefined} />
   );
   const captionStyle = { textAlign: 'center', color: '#ea580c', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 };
+
+  // ── ร้านปิดรับออเดอร์ QR (หน้าขาย › เพิ่มเติม › ปิดรับออเดอร์ QR) ──
+  // ลูกค้าที่กำลังรอร้านยืนยันยอด/จ่ายเสร็จแล้ว เห็นหน้าเดิมต่อ · อยู่หน้า QR ชำระเงินแล้ว (อาจโอนไปแล้ว) ก็จ่ายต่อได้
+  if (qrClosedHere && !payStage && !(screen === 'pay' && qrLive)) {
+    return (
+      <div data-testid="kiosk-closed" style={{ minHeight: '100dvh', background: '#ffffff', width: '100%', maxWidth: 480, margin: '0 auto', padding: '1rem 1.25rem 2rem', boxSizing: 'border-box', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', color: '#0f172a', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button onClick={() => setLang(lang === 'th' ? 'en' : 'th')}
+            style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 20, padding: '0.35rem 0.6rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, color: '#0f172a', fontFamily: 'inherit' }}>
+            <Globe size={13} /> {lang === 'th' ? 'TH' : 'EN'}
+          </button>
+        </div>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: '0.9rem', paddingBottom: '3rem' }}>
+          <img src="/logo.png" alt="" style={{ width: 92, height: 92, objectFit: 'contain' }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+          {shopName && <div style={{ fontWeight: 800, color: '#64748b', fontSize: '0.95rem' }}>{shopName}</div>}
+          <div style={{ fontSize: '3rem', lineHeight: 1 }} aria-hidden="true">🙏</div>
+          <div style={{ fontSize: '1.35rem', fontWeight: 900, lineHeight: 1.35 }}>
+            {lang === 'th' ? 'ขออภัย ตอนนี้ร้านปิดรับออเดอร์ผ่าน QR ชั่วคราว' : 'QR ordering is paused for now'}
+          </div>
+          <div style={{ fontSize: '1rem', color: '#475569', lineHeight: 1.5 }}>
+            {lang === 'th' ? 'กรุณาสั่งอาหารกับพนักงานได้เลย ขอบคุณที่รอค่ะ' : 'Please order with our staff. Thank you for your patience.'}
+          </div>
+          <button onClick={() => { setServerClosed(false); window.location.reload(); }}
+            style={{ marginTop: '0.6rem', background: '#f97316', color: '#fff', border: 'none', borderRadius: 14, padding: '0.85rem 1.6rem', fontWeight: 800, fontSize: '1rem', cursor: 'pointer', fontFamily: 'inherit' }}>
+            {lang === 'th' ? 'ลองอีกครั้ง' : 'Try again'}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // ── จอแรก: ทานที่ร้าน / ห่อกลับบ้าน ──
   if (!orderType) {

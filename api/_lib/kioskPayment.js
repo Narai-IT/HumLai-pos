@@ -17,6 +17,7 @@ import { logActivity, staffOf } from './activity.js';
 import { memberOnlyProblem } from './memberOnly.js';
 import { holdMemberMenu, checkMemberMenu, releaseMemberMenu } from './memberMenu.js';
 import { priceKioskOrder } from './kioskPricing.js';
+import { kioskClosedReason } from './kioskClosed.js';
 import { slipEnabledFor, resumeSlipRechecks } from './slipVerify.js';
 
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
@@ -117,6 +118,12 @@ export async function kioskPaymentRequest(data) {
   if (existing && existing.status === 'approving') return { success: true, status: 'pending' };
   // กดแจ้งโอนไปแล้ว — เปิดหน้า QR ซ้ำ (รีเฟรช) ไม่ลดสถานะกลับเป็นแค่เปิด QR
   if (atQr && existing && existing.status === 'pending') return { success: true, status: 'pending' };
+  // ร้านปิดรับออเดอร์ QR (หน้าขาย › เพิ่มเติม › ปิดรับออเดอร์ QR) → ลูกค้าเห็นข้อความให้สั่งกับพนักงาน
+  // ลูกค้าที่อยู่หน้า QR ชำระเงินแล้วตอนร้านกดปิด (อาจโอนไปแล้ว) ยังกดแจ้งโอนต่อได้ — กันเฉพาะออเดอร์ที่เพิ่งเริ่มจ่าย
+  if (!existing || !['awaiting', 'pending'].includes(existing.status)) {
+    const closed = await kioskClosedReason(branchId, { takeaway: data.takeawayQr === true, tableNumber: data.tableNumber });
+    if (closed) return { success: false, kioskClosed: true, error: closed };
+  }
   // เมนูสมาชิก: ตรวจว่าสิทธิ์วันนี้ยังพอ (เกิน = ปฏิเสธก่อนโอน) · ยังไม่นับ — นับตอนชำระเงินสำเร็จ (approveKioskPayment)
   const quota = await checkMemberMenu({ memberId: data.memberId, items, channel: 'kiosk', ref: id });
   if (!quota.success) return quota;
