@@ -18,7 +18,7 @@ import { memberOnlyProblem } from './memberOnly.js';
 import { holdMemberMenu, checkMemberMenu, releaseMemberMenu } from './memberMenu.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { kioskClosedReason } from './kioskClosed.js';
-import { slipEnabledFor, resumeSlipRechecks } from './slipVerify.js';
+import { slipEnabledFor, resumeSlipRechecks, slipChecking } from './slipVerify.js';
 
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
 const COLS = 'id, branchId, tableNo, dining, payloadJson, total, [status], requestedAt, respondedAt, respondedBy, orderNumber, slipJson, kitchenBy';
@@ -230,6 +230,13 @@ export async function respondKioskPayment(data) {
   const at = thaiTimeISO();
   if (!id) return { success: false, error: 'ไม่ได้ระบุรายการ' };
 
+  // ลูกค้ากำลังแนบสลิป ระบบกำลังตรวจ (ไม่กี่วินาที) — ห้ามปฏิเสธ/รับเงินสดตอนนี้:
+  //   ปฏิเสธ = ลูกค้าโอนแล้วแต่บิลถูกยกเลิก · เงินสด = ลูกค้าจ่ายสองทาง
+  //   "ได้รับเงินโอนแล้ว" กดได้ตามปกติ — ออกบิลใบเดียว ใครถึงก่อนได้ (อีกฝั่งได้บิลเดิม)
+  if ((data.approve !== true || data.method === 'cash') && slipChecking(id)) {
+    return { success: false, busy: true, error: 'ลูกค้ากำลังแนบสลิป ระบบกำลังตรวจอยู่ — รอผลสักครู่แล้วค่อยกดใหม่' };
+  }
+
   if (data.approve !== true) {
     const res = await query(
       `UPDATE dbo.KioskPayments SET [status] = 'rejected', respondedAt = @at, respondedBy = @by
@@ -305,6 +312,12 @@ async function approveKioskPaymentNow(id, by, paymentMethod, opts) {
   if (!claim.rowsAffected[0]) {
     const cur = await findById(id);
     if (cur && cur.status === 'approved') return { success: true, status: 'approved', already: true, payment: mapRow(cur) };
+    // อีกฝั่งกำลังออกบิลอยู่ (สลิปผ่านอัตโนมัติ / อีกเครื่องกด) — บิลจะออกเอง อย่าคีย์ซ้ำ
+    if (cur && cur.status === 'approving') {
+      return { success: false, inProgress: true, error: cur.respondedBy === AUTO_BY
+        ? 'สลิปผ่านแล้ว ระบบกำลังออกบิลให้ — ไม่ต้องกดซ้ำหรือคีย์บิลใหม่'
+        : `${cur.respondedBy || 'อีกเครื่อง'} กำลังออกบิลรายการนี้อยู่ — ไม่ต้องกดซ้ำหรือคีย์บิลใหม่` };
+    }
     return { success: false, error: 'รายการนี้ถูกจัดการไปแล้ว' };
   }
 
