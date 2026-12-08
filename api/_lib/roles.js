@@ -57,6 +57,7 @@ export const ACTION_PERMS = {
   getVoidableBills: ['pos.editBill', 'pos.voidBill'], editBill: ['pos.editBill', 'pos.voidBill'], voidBill: ['pos.voidBill'],
   getSlipStatus: ['pos.slipStatus'], getSlipImage: ['pos.slipStatus'],
   setMenuSoldOut: ['pos.soldOut'],
+  setKioskClosed: ['pos.qrClose'],
   getMenuBranch: ['bo.branchMenu'], saveMenuBranch: ['bo.branchMenu'],
   saveBranchTables: ['bo.tables'],
   getEmployees: ['bo.employees', 'bo.addEmployee', 'bo.schedule', 'bo.attendance'], saveEmployee: ['bo.addEmployee'],

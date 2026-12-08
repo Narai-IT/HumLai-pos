@@ -206,6 +206,10 @@ function App() {
   // สิทธิ์แอดมิน: รองรับ flag isAdmin จากชีต และเผื่อ user ชื่อ admin
   const isAdmin = !!(currentUser && (currentUser.isAdmin === true || currentUser.isAdmin === 'TRUE' || String(currentUser.username || '').toLowerCase() === 'admin'));
   // ตำแหน่งและสิทธิ์ (หลังบ้าน › ตำแหน่งและสิทธิ์) — มากับ getStatic · ยังไม่ได้ตั้ง = สิทธิ์แบบเดิมของแอดมิน/แคชเชียร์/พนักงาน
+  // ปิดรับออเดอร์ QR ของสาขานี้ (หน้าขาย › เพิ่มเติม › ปิดรับออเดอร์ QR) — มากับ getStatic · null = เปิดรับปกติ
+  const [kioskClosed, setKioskClosed] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('gas_all_data') || '{}').kioskClosed || null; } catch { return null; }
+  });
   const [rolesCfg, setRolesCfg] = useState(() => {
     try { return normalizeRoles(JSON.parse(localStorage.getItem('gas_all_data') || '{}').roles || null); } catch { return normalizeRoles(null); }
   });
@@ -625,6 +629,7 @@ function App() {
     if (typeof data.defaultBranch === 'string') setDefaultBranch(data.defaultBranch);
     if ('receiptSettings' in data && changed('receiptSettings', data.receiptSettings)) setReceiptSettings(data.receiptSettings || null);
     if ('roles' in data && changed('roles', data.roles)) setRolesCfg(normalizeRoles(data.roles || null));
+    if ('kioskClosed' in data && changed('kioskClosed', data.kioskClosed)) setKioskClosed(data.kioskClosed || null);
     if (data.branchTables && typeof data.branchTables === 'object' && changed('branchTables', data.branchTables)) {
       setBranchTables(data.branchTables);
     }
@@ -1748,6 +1753,8 @@ function App() {
         // เมนูเฉพาะสมาชิกแต่ยังไม่ได้ล็อกอิน/หมดเวลา → บอกหน้าลูกค้าทันที ไม่ต้องยิงซ้ำ
         if (json && json.memberOnly) return { success: false, memberOnly: true, error: json.error };
         if (json && json.memberQuota) return { success: false, memberQuota: true, error: json.error };
+        // ร้านปิดรับออเดอร์ QR (หน้าขาย › เพิ่มเติม) → หน้าลูกค้าขึ้นจอปิดรับ ไม่ต้องยิงซ้ำ
+        if (json && json.kioskClosed) return { success: false, kioskClosed: true, error: json.error };
         lastError = (json && json.error) || 'ส่งไม่สำเร็จ';
         if (/Unknown action/i.test(lastError)) break;
       } catch (e) {
@@ -1962,8 +1969,8 @@ function App() {
             }}
           />
         } />
-        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
-        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} />} />
+        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
+        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
 
         <Route path="/table-orders" element={
           !tableNumber ? <Navigate to="/index" replace /> :
@@ -2050,6 +2057,10 @@ function App() {
                 setLiveMenu(prev => prev.map(m => (String(m.id) === String(menuId) ? { ...m, isSoldOut: soldOut } : m)));
                 fetchStaticFromSheet();
               }}
+              // หน้าขาย › เพิ่มเติม › ปิดรับออเดอร์ QR
+              kioskClosed={kioskClosed}
+              qrTables={kioskTables}
+              onKioskClosedChanged={(state) => { setKioskClosed(state || null); fetchStaticFromSheet(); }}
             onOpenKiosk={() => window.open(`/kiosk?table=${tableNumber}`, '_blank')}
           />
         } />

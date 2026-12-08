@@ -11,6 +11,7 @@ import { crmEnabled, lookupMember, crmCall, newCouponRef } from '../utils/crm';
 import { isQrCode, useScannerWedge } from '../utils/qrScan';
 import FoodCard from './FoodCard';
 import SoldOutModal from './SoldOutModal';
+import QrCloseModal from './QrCloseModal';
 import { SALE_TYPES, sameTable, readTablesConfig, priceTypeForTable, saleTypesForTable, isQrTakeawayTable, shortBillNo } from '../utils/salePricing';
 import { categoryVisibleFor, menuVisibleFor } from '../utils/categoryVisibility';
 import './PosSalesScreen.css';
@@ -39,7 +40,8 @@ const PosSalesScreen = ({
   // can(key) = ตำแหน่งของผู้ใช้มีสิทธิ์เมนูนั้นไหม (หลังบ้าน › ตำแหน่งและสิทธิ์)
   can = () => true,
   onLogout, onRefresh, isRefreshing,
-  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onDecreaseQuantity, onMenuSoldOut, branchName
+  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onDecreaseQuantity, onMenuSoldOut, branchName,
+  kioskClosed = null, qrTables = [], onKioskClosedChanged
 }) => {
   const t = (th, en) => (lang === 'th' ? th : en);
 
@@ -666,6 +668,13 @@ const PosSalesScreen = ({
   // ── เมนู "เพิ่มเติม" บนแถบบน ──
   const [moreOpen, setMoreOpen] = useState(false);
   const [showSoldOut, setShowSoldOut] = useState(false);
+  const [showQrClose, setShowQrClose] = useState(false);
+  const qrClosed = !!(kioskClosed && (kioskClosed.table || kioskClosed.takeaway || (Array.isArray(kioskClosed.tables) && kioskClosed.tables.length)));
+  // ป้ายบนแถบบน: บอกพนักงานว่า QR ปิดอยู่ (กันลืมเปิดคืน)
+  const qrClosedLabel = !qrClosed ? '' : [
+    kioskClosed.table ? t('ทุกโต๊ะ', 'all tables') : (kioskClosed.tables && kioskClosed.tables.length ? t(`${kioskClosed.tables.length} โต๊ะ`, `${kioskClosed.tables.length} tables`) : ''),
+    kioskClosed.takeaway ? t('กลับบ้าน', 'take-away') : ''
+  ].filter(Boolean).join(' + ');
   const moreRef = useRef(null);
   useEffect(() => {
     if (!moreOpen) return;
@@ -692,11 +701,28 @@ const PosSalesScreen = ({
           onClose={() => setShowSoldOut(false)}
         />
       )}
+      {showQrClose && (
+        <QrCloseModal
+          state={kioskClosed}
+          tables={qrTables}
+          branchName={branchName || branch}
+          lang={lang}
+          onChanged={onKioskClosedChanged}
+          onClose={() => setShowQrClose(false)}
+        />
+      )}
       {/* ── แถบบนสุด ── */}
       <header className="pos2-top">
         <div className="pos2-brand">
           <img src="/logo.png" alt="logo" className="pos2-logo" />
           <span className="pos2-shop">{t('ข้าวมันไก่หำไหล', 'Hum Lai Chicken Rice')}</span>
+          {qrClosed && (
+            <button data-testid="qrclosed-pill" onClick={() => can('pos.qrClose') && onKioskClosedChanged && setShowQrClose(true)}
+              title={t('ลูกค้าสแกน QR สั่งเองไม่ได้ — กดเพื่อเปิดคืน', 'QR ordering is paused')}
+              style={{ background: '#fee2e2', color: '#b91c1c', border: '1.5px solid #fca5a5', borderRadius: 999, padding: '0.2rem 0.7rem', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+              📵 {t('ปิด QR', 'QR off')}: {qrClosedLabel}
+            </button>
+          )}
           {tableNumber && <span className="pos2-table-badge">{takeawayTile ? `🛍️ ${t('กลับบ้าน', 'Take-away')} ${shortBillNo(tableNumber)}` : `${t('โต๊ะ', 'Table')} ${tableNumber}`}</span>}
         </div>
 
@@ -746,6 +772,12 @@ const PosSalesScreen = ({
                   <button data-testid="more-soldout" onClick={() => { setMoreOpen(false); setShowSoldOut(true); }}>
                     📦 {t('สินค้าหมด', 'Sold out')}
                     {soldOutCount > 0 && <span style={{ marginLeft: 'auto', background: '#dc2626', color: '#fff', borderRadius: 999, padding: '0 8px', fontSize: '0.72rem', fontWeight: 800 }}>{soldOutCount}</span>}
+                  </button>
+                )}
+                {onKioskClosedChanged && can('pos.qrClose') && (
+                  <button data-testid="more-qrclose" onClick={() => { setMoreOpen(false); setShowQrClose(true); }}>
+                    📵 {t('ปิดรับออเดอร์ QR', 'Pause QR ordering')}
+                    {qrClosed && <span style={{ marginLeft: 'auto', background: '#dc2626', color: '#fff', borderRadius: 999, padding: '0 8px', fontSize: '0.72rem', fontWeight: 800 }}>{t('ปิดอยู่', 'Off')}</span>}
                   </button>
                 )}
                 {can('pos.records') && <button onClick={() => { setMoreOpen(false); onOpenWaste(); }}>🗑️ {t('บันทึกการทิ้ง', 'Waste')}</button>}

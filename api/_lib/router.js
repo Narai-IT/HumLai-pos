@@ -6,6 +6,7 @@ import { handleGet, getStockLevels, getIngredientsList, getBomRows, generateSale
 import * as write from './write.js';
 import * as admin from './admin.js';
 import { saveRoles } from './roles.js';
+import { setKioskClosed, kioskClosedReason } from './kioskClosed.js';
 import { deductStock, recordStockIn, saveBOM, upsertIngredient, deleteIngredient } from './stock.js';
 import { getPool, query, explainConnectError } from './db.js';
 import { nextIds } from './ids.js';
@@ -42,6 +43,8 @@ const POST_ACTIONS = {
   // ราคาคิดใหม่จากเมนูของสาขาเหมือน kioskPaymentRequest — ทางนี้ออกบิลทันทีไม่มีพนักงานตรวจ ราคาไม่ตรงจึงปฏิเสธเลย
   kioskPaidOrder:          async (data) => {
     const branchId = await branchForWrite(data);
+    const closed = await kioskClosedReason(branchId, { tableNumber: data.tableNumber });
+    if (closed) return { success: false, kioskClosed: true, error: closed };
     const priced = await priceKioskOrder(data.items, branchId, { couponIds: data.couponIds, couponDiscount: data.couponDiscount, memberId: data.memberId, claimedTotal: data.total });
     if (!priced.success) return priced;
     if (priced.check.problems.length) return { success: false, priceMismatch: true, error: 'ราคาไม่ตรงกับเมนู: ' + priced.check.problems.join(' · ') };
@@ -136,6 +139,8 @@ const POST_ACTIONS = {
   saveBranchTables:        admin.saveBranchTables,
   saveMenuBranch:          admin.saveMenuBranch,
   setMenuSoldOut:          admin.setMenuSoldOut,
+  // หน้าขาย › เพิ่มเติม › ปิดรับออเดอร์ QR (kioskClosed.js)
+  setKioskClosed,
   saveMenuOrder:           admin.saveMenuOrder,
   savePrinters:            admin.savePrinters,
   saveDiscounts:           admin.saveDiscounts,
