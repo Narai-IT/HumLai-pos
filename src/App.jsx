@@ -55,7 +55,7 @@ const WasteRecord = lazy(() => import('./components/WasteRecord'));
 const StaffStockCount = lazy(() => import('./components/StaffStockCount'));
 const CustomerKiosk = lazy(() => import('./components/CustomerKiosk'));
 import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig, isSetMenu } from './utils/popupConfig';
-import { priceForSaleType, readTablesConfig, isQrTakeawayTable } from './utils/salePricing';
+import { priceForSaleType, readTablesConfig, isQrTakeawayTable, priceTypeForTable } from './utils/salePricing';
 import { categoryVisibleFor } from './utils/categoryVisibility';
 import './index.css';
 import { sendPrintJob, setReceiptHeader, setPrintBranch, getReceiptHeader } from './utils/printServer';
@@ -1242,7 +1242,8 @@ function App() {
   // ── QR สั่งกลับบ้าน: ลูกค้ามารับ → พนักงานกด "ชำระเรียบร้อย · พิมพ์บิล" ──
   // บันทึกยอดที่เซิร์ฟเวอร์ก่อน (ตอนนี้ถึงนับยอดขาย) สำเร็จแล้วค่อยพิมพ์บิล (ไม่เปิดลิ้นชัก) และปิดช่อง
   // บันทึกไม่สำเร็จ = ช่องยังอยู่ กดใหม่ได้ (เซิร์ฟเวอร์กันบันทึกซ้ำ)
-  const handleCompleteTakeaway = async (orderNo) => {
+  // opts.pickupOnly = ห่อกลับบ้านที่พนักงานคีย์และชำระไปแล้ว (พิมพ์ใบเสร็จตอนคิดเงินแล้ว) → ปิดช่องอย่างเดียว ไม่พิมพ์ซ้ำ
+  const handleCompleteTakeaway = async (orderNo, opts = {}) => {
     const tbl = String(orderNo || '');
     const shortNo = (/-(#\d+)$/.exec(tbl) || [])[1] || tbl;
     let json = null;
@@ -1253,14 +1254,15 @@ function App() {
       setSaveAlert({ type: 'error', msg: `⚠️ บันทึกบิล ${shortNo} ไม่สำเร็จ: ${(json && json.error) || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'} — กดใหม่อีกครั้ง` });
       return false;
     }
-    if (!json.cancelled) {
+    if (!json.cancelled && !opts.pickupOnly) {
       printSettledReceipts(tbl, { name: `กลับบ้าน ${shortNo}`, method: json.method || 'เงินโอน (QR)', total: json.total }).then(res => {
         if (!res.success) setSaveAlert({ type: 'error', msg: `⚠️ บันทึกบิล ${shortNo} แล้ว แต่พิมพ์บิลไม่สำเร็จ: ${res.error} — เช็กเครื่องพิมพ์ใบเสร็จ` });
       });
     }
     setTableOrders(prev => prev.filter(o => String(o.TableNumber) !== tbl));
     setTableNumber('');
-    setSaveAlert({ type: 'success', msg: json.cancelled ? `บิล ${shortNo} ถูกยกเลิกไปแล้ว — ปิดช่องให้แล้ว` : `✅ บิล ${shortNo} ชำระเรียบร้อย · บันทึกยอดแล้ว` });
+    setSaveAlert({ type: 'success', msg: json.cancelled ? `บิล ${shortNo} ถูกยกเลิกไปแล้ว — ปิดช่องให้แล้ว`
+      : opts.pickupOnly ? `✅ บิล ${shortNo} ลูกค้ารับแล้ว — ปิดช่องแล้ว` : `✅ บิล ${shortNo} ชำระเรียบร้อย · บันทึกยอดแล้ว` });
     setTimeout(() => setSaveAlert(cur => (cur && cur.type === 'success' ? null : cur)), 4000);
     setTimeout(() => fetchOrdersFromSheet(), 1500);
     return true;
@@ -1422,6 +1424,12 @@ function App() {
     // รอบการสั่ง (sessionId) ที่อยู่ในบิลนี้ — ล้างเฉพาะพวกนี้ + รายการที่ลูกค้าจ่ายเองแล้ว
     // รายการที่เครื่องอื่นสั่งเพิ่มเข้ามาระหว่างเปิดหน้าชำระเงินยังไม่ถูกคิดเงิน ต้องค้างอยู่ในโต๊ะ
     const billedSessions = [...new Set(checkoutItems.map(i => String(i.SessionId ?? '')))];
+    // ห่อกลับบ้านที่พนักงานคีย์ (โต๊ะโซนห่อกลับบ้าน เช่น Takehome 1) → ชำระแล้วขึ้นช่องเลขบิลรอลูกค้ามารับ
+    // ในโซนห่อกลับบ้าน (เหมือนช่อง QR กลับบ้าน) จนพนักงานกด "ลูกค้ารับแล้ว"
+    const pickupItems = tableNumber && !isQrTakeawayTable(tableNumber) && priceTypeForTable(tableNumber, kioskTables) === 'Takehome'
+      ? checkoutItems.map(i => ({ name: i.ItemName, nameEn: i.ItemNameEn || '', price: Number(i.ItemPrice) || 0, qty: Number(i.Quantity) || 1,
+          options: String(i.Options || '').split(' | ').filter(x => !/^💳/.test(x)).join(' | ') }))
+      : null;
     const billedSet = new Set(billedSessions);
     setTableOrders(prev => prev.filter(o => !(String(o.TableNumber) === String(tableNumber) && (o.Status === 'paid' || billedSet.has(String(o.SessionId ?? ''))))));
     setOrders(prev => [...prev, newOrder]);
@@ -1459,6 +1467,7 @@ function App() {
       couponDiscount: printInfo.crmCoupon ? printInfo.crmCoupon.discount : undefined,
       // Voucher ที่ใช้จ่ายบิลนี้ (ใช้แทนเงิน) → ระบบสมาชิกตัดเป็นใช้แล้วตอนบันทึกบิล
       vouchers: printInfo.vouchers && printInfo.vouchers.list.length ? printInfo.vouchers.list : undefined,
+      pickupTile: pickupItems ? { items: pickupItems } : undefined,
       voucherRef: printInfo.vouchers && printInfo.vouchers.list.length ? printInfo.vouchers.ref : undefined,
       payment: {
         orderNumber: newOrderNumber,
@@ -1491,6 +1500,16 @@ function App() {
     if (Array.isArray(printInfo.memberSkipped) && printInfo.memberSkipped.length) {
       logActivity({ kind: 'member_skip', branchId: branchKey, tableNo: String(tableNumber || ''), orderNumber: finalNo || newOrderNumber, amount: finalTotal,
         staff: currentUser?.username || '', detail: `เมนูสมาชิก: ${printInfo.memberSkipped.join(', ')}` });
+    }
+
+    // ห่อกลับบ้าน: ขึ้นช่องเลขบิลทันที (เซิร์ฟเวอร์สร้างไว้แล้ว ดึงข้อมูลรอบถัดไปจะตรงกัน) + บอกเลขบิลให้เรียกลูกค้า
+    if (pickupItems && finalNo) {
+      const now = getThaiTimeISO();
+      setTableOrders(prev => [...prev, ...pickupItems.map(it => ({ TableNumber: finalNo, SessionId: 'pickup-' + finalNo, ItemName: it.name, ItemNameEn: it.nameEn,
+        ItemPrice: it.price, Quantity: it.qty, Options: it.options ? `${it.options} | 💳 ชำระแล้ว ${finalNo}` : `💳 ชำระแล้ว ${finalNo}`, Timestamp: now, Status: 'paid', RecordedBy: currentUser?.username || 'พนักงาน' }))]);
+      const shortNo = (/-(#\d+)$/.exec(finalNo) || [])[1] || finalNo;
+      setSaveAlert({ type: 'success', msg: `🛍️ บิล ${shortNo} ชำระแล้ว — รอลูกค้ามารับ (ช่อง ${shortNo} อยู่ในโซนห่อกลับบ้าน · มารับแล้วกด "ลูกค้ารับแล้ว")` });
+      setTimeout(() => setSaveAlert(cur => (cur && cur.type === 'success' ? null : cur)), 8000);
     }
 
     // เลขจริงจากเซิร์ฟเวอร์ → แก้เลขชั่วคราวบนจอ
