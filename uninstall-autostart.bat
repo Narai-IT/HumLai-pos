@@ -19,8 +19,9 @@ if exist "%LNK%" (
 )
 
 echo กำลังหยุด Print Server ที่ทำงานอยู่...
-taskkill /f /im wscript.exe >nul 2>&1
-taskkill /f /im node.exe >nul 2>&1
+rem เฉพาะ Print Server ของโฟลเดอร์นี้ — node ของโปรแกรมอื่น (API Server, ระบบอื่น) ต้องทำงานต่อ
+set "APP_DIR=%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d = [regex]::Escape($env:APP_DIR); Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='node.exe'\" | Where-Object { $_.CommandLine -match ($d + '(print-server-daemon\.vbs|server\.js)') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 
 echo.
 echo    เสร็จสิ้น - ต่อไปนี้ต้องเปิด start-printer.bat เองทุกครั้ง

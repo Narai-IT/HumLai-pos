@@ -99,7 +99,9 @@ echo [5/5] รีสตาร์ต API Server...
 schtasks /End /TN "HumLai API Server" >nul 2>&1
 rem schtasks /End หยุดแค่ตัวเฝ้า ^(wscript^) แต่ node ที่มันเปิดไว้ยังค้างอยู่ — ต้องปิดเอง
 rem ปิดเฉพาะตัวที่รัน API Server — Print Server ในเครื่องเดียวกันต้องทำงานต่อได้
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='node.exe'\" | Where-Object { $_.CommandLine -match 'api-server-daemon\.vbs|sql-api-server\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+rem เฉพาะของโฟลเดอร์นี้ — API ของระบบอื่นบนเครื่องเดียวกัน (เช่น GolfPlanet) ต้องทำงานต่อ
+set "APP_DIR=%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d = [regex]::Escape($env:APP_DIR); Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='node.exe'\" | Where-Object { $_.CommandLine -match ($d + '(api-server-daemon\.vbs|sql-api-server\.js)') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 schtasks /Run /TN "HumLai API Server" >nul
 if errorlevel 1 (
   echo.
