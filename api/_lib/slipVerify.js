@@ -199,6 +199,8 @@ function pruneImages() {
 
 // แนบสลิปซ้ำกันพร้อม ๆ กัน (กดสองที) → ตรวจทีละครั้งต่อบิล
 const inFlight = new Set();
+// หน้าขาย: ระบบกำลังตรวจสลิปของบิลนี้อยู่ไหม (ใช้กันพนักงานกด "ยังไม่ได้รับเงิน" / "รับเงินสด" ระหว่างตรวจ)
+export const slipChecking = (id) => inFlight.has(String(id || ''));
 // กันคนนอกยิงรัวจนโควตาหมด: ต่อเครื่อง (IP) 20 ครั้ง/ชม. · ต่อสาขา 60 ครั้ง/10 นาที
 const hits = new Map();
 function overLimit(k, max, windowMs) {
@@ -363,7 +365,8 @@ async function settle({ id, row, r, base, cfg, total, checkId, recheck }) {
   // พักใบครัวไว้ก่อนออกบิล — เครื่อง POS พิมพ์ใบเสร็จที่แคชเชียร์ก่อนแล้วปล่อย (releaseSlipKitchen) · ไม่มีเครื่องไหนเปิด = ปล่อยเองเมื่อครบเวลา
   // QR กลับบ้าน = ไม่มีใบเสร็จตอนนี้ (พิมพ์ตอนพนักงานกดชำระเรียบร้อย) → ใบครัวออกทันที ไม่ต้องพัก
   const takeawayQr = /"takeawayQr":true/.test(String((row && row.payloadJson) || ''));
-  if (!takeawayQr) await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id`, { id }).catch(() => {});
+  // พนักงานกดยืนยันไปก่อนแล้ว (approved) → ไม่ต้องพักใบครัวของบิลนั้น
+  if (!takeawayQr) await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id AND [status] IN ('pending', 'awaiting')`, { id }).catch(() => {});
   const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)', { skipTable: true });
   if (!done.success) {
     // ออกบิลไม่สำเร็จ → ปล่อยเลขอ้างอิงคืน (แนบสลิปเดิมใหม่ได้) และให้พนักงานกดยืนยันเอง

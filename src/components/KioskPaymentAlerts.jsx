@@ -200,8 +200,10 @@ export default function KioskPaymentAlerts({ branchId = '', userName = '', allMe
       });
       const json = await res.json().catch(() => null);
       if (!json || !json.success) {
-        setNotice(`❌ ${tableLabel(p)}: ${(json && json.error) || 'ทำรายการไม่สำเร็จ'}`);
-        if (json && /จัดการไปแล้ว/.test(json.error || '')) { hidden.current.add(p.id); setPayments(list => list.filter(x => x.id !== p.id)); }
+        // inProgress = สลิปผ่าน/อีกเครื่องกำลังออกบิลให้ · busy = ลูกค้ากำลังแนบสลิป รอผลตรวจ — ไม่ใช่ความผิดพลาด
+        const icon = json && json.inProgress ? '✅' : json && json.busy ? '⏳' : '❌';
+        setNotice(`${icon} ${tableLabel(p)}: ${(json && json.error) || 'ทำรายการไม่สำเร็จ'}`);
+        if (json && (json.inProgress || /จัดการไปแล้ว/.test(json.error || ''))) { hidden.current.add(p.id); setPayments(list => list.filter(x => x.id !== p.id)); setTimeout(() => hidden.current.delete(p.id), 30000); }
       } else {
         hidden.current.add(p.id);
         setPayments(list => list.filter(x => x.id !== p.id));
