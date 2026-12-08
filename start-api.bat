@@ -12,7 +12,7 @@ echo.
 where node >nul 2>&1
 if errorlevel 1 (
   echo [ผิดพลาด] ไม่พบ Node.js ในเครื่องนี้
-  echo ติดตั้งจาก https://nodejs.org ก่อน (เลือกเวอร์ชัน LTS) แล้วเปิดไฟล์นี้อีกครั้ง
+  echo ติดตั้งจาก https://nodejs.org ก่อน ^(เลือกเวอร์ชัน LTS^) แล้วเปิดไฟล์นี้อีกครั้ง
   echo.
   pause
   exit /b 1
@@ -49,7 +49,7 @@ if not exist "%~dp0.env" (
 
 rem ยังไม่ได้ลง dependency (node_modules) — node จะดับทันทีแบบไม่บอกอะไร
 if not exist "%~dp0node_modules\mssql" (
-  echo ยังไม่ได้ติดตั้งส่วนประกอบที่ต้องใช้ กำลังติดตั้งให้ (ครั้งแรกอาจใช้เวลา 1-3 นาที)...
+  echo ยังไม่ได้ติดตั้งส่วนประกอบที่ต้องใช้ กำลังติดตั้งให้ ^(ครั้งแรกอาจใช้เวลา 1-3 นาที^)...
   echo.
   call npm install
   if errorlevel 1 (
@@ -63,7 +63,7 @@ if not exist "%~dp0node_modules\mssql" (
 )
 
 echo กำลังเปิด API Server ...
-echo (ปล่อยหน้าต่างนี้เปิดค้างไว้ ปิดเมื่อไหร่ระบบขายจะดึงข้อมูลไม่ได้)
+echo ^(ปล่อยหน้าต่างนี้เปิดค้างไว้ ปิดเมื่อไหร่ระบบขายจะดึงข้อมูลไม่ได้^)
 echo.
 echo ทดสอบการต่อฐานข้อมูล: http://localhost:8080/api/pos?action=ping
 echo.

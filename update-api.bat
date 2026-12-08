@@ -56,7 +56,7 @@ if errorlevel 1 (
 for /f %%i in ('git rev-parse HEAD') do set "NEWREV=%%i"
 echo.
 
-echo [2/5] ตรวจส่วนประกอบ (node_modules)...
+echo [2/5] ตรวจส่วนประกอบ ^(node_modules^)...
 set "NEEDINSTALL="
 if not exist "%~dp0node_modules\mssql" set "NEEDINSTALL=1"
 if not exist "%~dp0node_modules\vite" set "NEEDINSTALL=1"
@@ -77,7 +77,7 @@ if defined NEEDINSTALL (
 )
 echo.
 
-echo [3/5] อัปเดตโครงสร้างฐานข้อมูล (รันซ้ำได้ ไม่มีข้อมูลหาย)...
+echo [3/5] อัปเดตโครงสร้างฐานข้อมูล ^(รันซ้ำได้ ไม่มีข้อมูลหาย^)...
 call npm run sql:init
 if errorlevel 1 (
   echo.
@@ -88,7 +88,7 @@ if errorlevel 1 (
 )
 echo.
 
-echo [4/5] สร้างหน้าเว็บ POS (เปิดจากเครื่องนี้แทน Vercel)...
+echo [4/5] สร้างหน้าเว็บ POS ^(เปิดจากเครื่องนี้แทน Vercel^)...
 call npm run web:build
 if errorlevel 1 (
   echo    [คำเตือน] สร้างหน้าเว็บไม่สำเร็จ — หน้าเว็บรุ่นเดิมยังเปิดได้ตามปกติ API ยังอัปเดตต่อ

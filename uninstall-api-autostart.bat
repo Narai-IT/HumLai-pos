@@ -42,6 +42,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$d = [regex]::Escape($en
 
 echo.
 echo    เสร็จสิ้น - ต่อไปนี้ต้องเปิด start-api.bat เองทุกครั้ง
-echo    (Print Server ยังทำงานตามปกติ ไม่ได้ถูกปิดไปด้วย)
+echo    ^(Print Server ยังทำงานตามปกติ ไม่ได้ถูกปิดไปด้วย^)
 echo.
 pause

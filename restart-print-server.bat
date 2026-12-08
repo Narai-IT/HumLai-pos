@@ -6,7 +6,7 @@ title HumLai POS - รีสตาร์ต Print Server
 color 0A
 
 echo =========================================
-echo    รีสตาร์ต PRINT SERVER (ใช้หลังแตกไฟล์เวอร์ชันใหม่ทับ)
+echo    รีสตาร์ต PRINT SERVER ^(ใช้หลังแตกไฟล์เวอร์ชันใหม่ทับ^)
 echo =========================================
 echo.
 
@@ -20,7 +20,7 @@ if errorlevel 1 (
 )
 
 rem ส่วนประกอบเปลี่ยน (หรือยังไม่เคยลง) — ลงให้ก่อนเปิดตัวใหม่
-echo [1/3] ตรวจส่วนประกอบ (node_modules)...
+echo [1/3] ตรวจส่วนประกอบ ^(node_modules^)...
 call npm install --no-audit --no-fund
 if errorlevel 1 (
   echo.

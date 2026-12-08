@@ -29,7 +29,7 @@ if not exist "%~dp0server.js" (
 rem ยังไม่ได้ลง dependency (node_modules) — node server.js จะดับทันทีแบบไม่บอกอะไร
 rem จึงลงให้เองตรงนี้ครั้งเดียว ผู้ใช้จะได้ไม่ต้องพิมพ์ npm install เอง
 if not exist "%~dp0node_modules\express" (
-  echo ยังไม่ได้ติดตั้งส่วนประกอบที่ต้องใช้ กำลังติดตั้งให้ (ครั้งแรกอาจใช้เวลา 1-3 นาที)...
+  echo ยังไม่ได้ติดตั้งส่วนประกอบที่ต้องใช้ กำลังติดตั้งให้ ^(ครั้งแรกอาจใช้เวลา 1-3 นาที^)...
   echo.
   call npm install
   if errorlevel 1 (
@@ -43,7 +43,7 @@ if not exist "%~dp0node_modules\express" (
 )
 
 echo กำลังเปิด Print Server ที่ http://localhost:3001 ...
-echo (ปล่อยหน้าต่างนี้เปิดค้างไว้ ปิดเมื่อไหร่ Print Server จะหยุดทำงาน)
+echo ^(ปล่อยหน้าต่างนี้เปิดค้างไว้ ปิดเมื่อไหร่ Print Server จะหยุดทำงาน^)
 echo.
 node server.js
 echo.

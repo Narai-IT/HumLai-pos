@@ -43,7 +43,7 @@ if errorlevel 1 (
 for /f %%i in ('git rev-parse HEAD') do set "NEWREV=%%i"
 echo.
 
-echo [2/3] ตรวจส่วนประกอบ (node_modules)...
+echo [2/3] ตรวจส่วนประกอบ ^(node_modules^)...
 set "NEEDINSTALL="
 if not exist "%~dp0node_modules\express" set "NEEDINSTALL=1"
 git diff --quiet %OLDREV% %NEWREV% -- package.json package-lock.json
