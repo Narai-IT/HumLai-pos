@@ -56,6 +56,12 @@ const PosSalesScreen = ({
   // หายเมื่อพนักงานกด "ชำระเรียบร้อย · พิมพ์บิล" ตอนลูกค้ามารับ (ยอดนับตอนนั้น)
   const qrTakeawayTiles = useMemo(() => [...new Set(tableOrders
     .map(o => String(o.TableNumber || '').trim()).filter(isQrTakeawayTable))].sort(), [tableOrders]);
+  // ช่องเลขบิลของห่อกลับบ้านที่พนักงานคีย์และชำระแล้ว (รอลูกค้ามารับ) — ยอดบันทึกตอนชำระแล้ว กด "ลูกค้ารับแล้ว" = ปิดช่องอย่างเดียว
+  // แยกจากช่อง QR กลับบ้านด้วยผู้บันทึก (QR = Self-Order)
+  const staffPickupTiles = useMemo(() => new Set(tableOrders
+    .filter(o => isQrTakeawayTable(String(o.TableNumber || '').trim()) && String(o.RecordedBy || '') !== 'Self-Order')
+    .map(o => String(o.TableNumber || '').trim())), [tableOrders]);
+  const isStaffPickup = (name) => staffPickupTiles.has(String(name || '').trim());
 
   const zones = useMemo(() => {
     if (configuredTables.length > 0) {
@@ -269,6 +275,13 @@ const PosSalesScreen = ({
   const [takeawayBusy, setTakeawayBusy] = useState(false);
   const handleCompleteTakeaway = async () => {
     if (!onCompleteTakeaway || takeawayBusy) return;
+    if (isStaffPickup(tableNumber)) {
+      if (!window.confirm(t(`ลูกค้าบิล ${shortBillNo(tableNumber)} มารับอาหารแล้ว?\n\nกดตกลง = ปิดช่องนี้ (ชำระเงินและพิมพ์ใบเสร็จไปแล้วตอนคิดเงิน)`,
+        `Customer ${shortBillNo(tableNumber)} picked up?\nOK = close this tile (already paid).`))) return;
+      setTakeawayBusy(true);
+      try { await onCompleteTakeaway(tableNumber, { pickupOnly: true }); } finally { setTakeawayBusy(false); }
+      return;
+    }
     if (!window.confirm(t(
       `ลูกค้าบิล ${shortBillNo(tableNumber)} มารับอาหารแล้ว?\n\nกดตกลง = บันทึกยอดขาย พิมพ์บิล แล้วปิดช่องนี้ (ลูกค้าจ่ายแล้ว ไม่ต้องรับเงินซ้ำ)`,
       `Customer ${shortBillNo(tableNumber)} picked up?\nOK = record the sale, print the bill and close this tile.`
@@ -864,11 +877,11 @@ const PosSalesScreen = ({
                   <button
                     key={name}
                     data-testid={isQrTakeawayTable(name) ? 'pos-takeaway-tile' : undefined}
-                    title={isQrTakeawayTable(name) ? `${name} · ${t('ลูกค้าสแกน QR กลับบ้าน จ่ายแล้ว รอมารับ', 'Take-away QR · paid, waiting for pickup')}` : undefined}
+                    title={isQrTakeawayTable(name) ? `${name} · ${isStaffPickup(name) ? t('ห่อกลับบ้าน จ่ายแล้ว รอลูกค้ามารับ', 'Take-away · paid, waiting for pickup') : t('ลูกค้าสแกน QR กลับบ้าน จ่ายแล้ว รอมารับ', 'Take-away QR · paid, waiting for pickup')}` : undefined}
                     className={`pos2-table ${st.status} ${isQrTakeawayTable(name) ? 'qrtake' : ''} ${current ? 'current' : ''}`}
                     onClick={() => handleTableClick(name)}
                   >
-                    {isQrTakeawayTable(name) && <span className="pos2-table-qrtag">QR</span>}
+                    {isQrTakeawayTable(name) && !isStaffPickup(name) && <span className="pos2-table-qrtag">QR</span>}
                     <b>
                       <span className="pos2-table-no">{isQrTakeawayTable(name) ? shortBillNo(name) : name}</span>
                       {st.count > 0 && !isQrTakeawayTable(name) && (
@@ -937,7 +950,7 @@ const PosSalesScreen = ({
         <aside className="pos2-cart">
           {/* เลขโต๊ะของบิลที่กำลังคีย์อยู่ — กันคีย์ผิดโต๊ะเวลาสายตาอยู่ที่แผงขวา */}
           <div className={`pos2-cart-table ${tableNumber ? '' : 'empty'}`}>
-            <span className="pos2-cart-table-label">{takeawayTile ? `🛍️ ${t('กลับบ้าน (QR)', 'Take-away QR')}` : `🪑 ${t('โต๊ะ', 'Table')}`}</span>
+            <span className="pos2-cart-table-label">{takeawayTile ? `🛍️ ${isStaffPickup(tableNumber) ? t('กลับบ้าน · รอรับ', 'Take-away · pickup') : t('กลับบ้าน (QR)', 'Take-away QR')}` : `🪑 ${t('โต๊ะ', 'Table')}`}</span>
             <span className="pos2-cart-table-no" title={takeawayTile ? tableNumber : undefined}>
               {takeawayTile ? `${t('บิล', 'Bill')} ${shortBillNo(tableNumber)}` : (tableNumber || t('ยังไม่ได้เลือก', 'not selected'))}
             </span>
@@ -1009,7 +1022,7 @@ const PosSalesScreen = ({
             {paidItems.length > 0 && (
               <>
                 <div className="pos2-sec-head paid">
-                  <span>💳 {t('ลูกค้าจ่ายเองแล้ว', 'Paid via kiosk')} ({paidItems.length})</span>
+                  <span>💳 {(isStaffPickup(tableNumber) ? t('ชำระแล้ว · รอลูกค้ามารับ', 'Paid · waiting for pickup') : t('ลูกค้าจ่ายเองแล้ว', 'Paid via kiosk'))} ({paidItems.length})</span>
                   <b>฿{paidTotal.toLocaleString()}</b>
                 </div>
                 {paidItems.map((o, idx) => (
@@ -1022,7 +1035,7 @@ const PosSalesScreen = ({
                     {o.Options && <div className="pos2-line-opt">{o.Options}</div>}
                     <div className="pos2-line-bottom">
                       <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>
-                        {t('ลูกค้าจ่ายมาแล้ว', 'already paid')}
+                        {(isStaffPickup(tableNumber) ? t('ชำระแล้ว', 'paid') : t('ลูกค้าจ่ายมาแล้ว', 'already paid'))}
                       </span>
                       <div className="pos2-line-price">
                         ฿{((Number(o.ItemPrice) || 0) * (Number(o.Quantity) || 1)).toLocaleString()}
@@ -1194,7 +1207,7 @@ const PosSalesScreen = ({
             {/* ยอดที่ลูกค้าโอนมาเองแล้ว แยกไว้ต่างหาก ห้ามเอาไปรวมยอดที่ต้องเก็บ */}
             {paidItems.length > 0 && (
               <div className="pos2-sum" style={{ color: '#4338ca' }}>
-                <span>{t('ลูกค้าจ่ายเองแล้ว', 'Paid via kiosk')}</span>
+                <span>{(isStaffPickup(tableNumber) ? t('ชำระแล้ว · รอลูกค้ามารับ', 'Paid · waiting for pickup') : t('ลูกค้าจ่ายเองแล้ว', 'Paid via kiosk'))}</span>
                 <b style={{ color: '#4338ca' }}>฿{paidTotal.toLocaleString()}</b>
               </div>
             )}
@@ -1239,7 +1252,9 @@ const PosSalesScreen = ({
             <div className="pos2-actions">
               {takeawayTile && paidItems.length > 0 && sentItems.length === 0 && cart.length === 0 && onCompleteTakeaway ? (
                 <button className="pos2-close-table" data-testid="pos-takeaway-complete" onClick={handleCompleteTakeaway} disabled={takeawayBusy}>
-                  ✅ {takeawayBusy ? t('กำลังบันทึก…', 'Saving…') : t(`ชำระเรียบร้อย · พิมพ์บิล ${shortBillNo(tableNumber)}`, `Paid · print bill ${shortBillNo(tableNumber)}`)}
+                  ✅ {takeawayBusy ? t('กำลังบันทึก…', 'Saving…') : isStaffPickup(tableNumber)
+                    ? t(`ลูกค้ารับแล้ว · ปิดบิล ${shortBillNo(tableNumber)}`, `Picked up · close ${shortBillNo(tableNumber)}`)
+                    : t(`ชำระเรียบร้อย · พิมพ์บิล ${shortBillNo(tableNumber)}`, `Paid · print bill ${shortBillNo(tableNumber)}`)}
                 </button>
               ) : settledOnly ? (
                 <button className="pos2-close-table" onClick={handleCloseSettled}>

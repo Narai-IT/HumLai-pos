@@ -343,12 +343,13 @@ export async function saveTakeawayPayment({ orderNumber, branchId, total, method
     await lockKey(runner, 'takeaway:' + orderNo);
     const orders = (await runner(`SELECT [Status], TotalAmount, Address, BranchId FROM dbo.Orders WHERE OrderNumber = @n`, { n: orderNo })).recordset;
     if (!orders.length) return { success: false, error: 'ไม่พบบิล ' + orderNo };
-    if (!orders.some(o => String(o.Address || '') === TAKEAWAY_QR_ADDR)) return { success: false, error: 'บิลนี้ไม่ใช่บิล QR กลับบ้าน' };
     const clearTile = () => runner(`DELETE FROM dbo.TableOrders WHERE TableNumber = @n`, { n: orderNo });
     // บิลถูกยกเลิกไปแล้ว (หน้ายกเลิกบิล) → ไม่บันทึกยอด แค่ปิดช่อง
     if (orders.every(o => String(o.Status || '').toLowerCase() === 'cancelled')) { await clearTile(); return { success: true, cancelled: true, orderNumber: orderNo }; }
+    // บันทึกยอดไปแล้ว (กดซ้ำ / บิลห่อกลับบ้านที่พนักงานคีย์และชำระแล้ว รอลูกค้ามารับ) → แค่ปิดช่อง ไม่บันทึกยอดซ้ำ
     const paid = (await runner(`SELECT TOP (1) [timestamp], paymentMethod, grandTotal FROM dbo.PaymentSummary WHERE orderNumber = @n`, { n: orderNo })).recordset[0];
     if (paid) { await clearTile(); return { success: true, already: true, orderNumber: orderNo, method: String(paid.paymentMethod || ''), total: Number(paid.grandTotal) || 0 }; }
+    if (!orders.some(o => String(o.Address || '') === TAKEAWAY_QR_ADDR)) return { success: false, error: 'บิลนี้ไม่ใช่บิล QR กลับบ้าน' };
     const amount = Number.isFinite(Number(total)) ? Number(total) : (Number(orders[0].TotalAmount) || 0);
     const bid = branchId || String(orders[0].BranchId || '');
     const time = thaiTimeISO();
@@ -504,6 +505,21 @@ export async function moveTableItems(data) {
 
 // ── บิล ──
 // rows = อาเรย์ 13 ช่องเรียงตามหัวตารางเดิม (หน้าบ้านส่งมาแบบนี้ตั้งแต่ยุคชีท)
+// ช่องเลขบิลรอรับของห่อกลับบ้านที่พนักงานคีย์ — แถว TableOrders สถานะ paid ที่ TableNumber = เลขบิลเต็ม (แบบเดียวกับ QR กลับบ้าน)
+// RecordedBy = ชื่อพนักงาน (QR กลับบ้าน = Self-Order) หน้าขายใช้แยกป้ายและปุ่ม
+async function insertPickupTile(runner, orderNo, tile, staff, branchId) {
+  const items = (Array.isArray(tile.items) ? tile.items : []).slice(0, 200);
+  if (!items.length) return;
+  const time = thaiTimeISO();
+  const paidNote = '💳 ชำระแล้ว ' + orderNo;
+  const rows = items.map(it => {
+    const opt = toText(it && it.options);
+    return [orderNo, 'pickup-' + orderNo, toText(it && it.name) || '-', toText(it && it.nameEn), toNum(it && it.price) || 0, toNum(it && it.qty) || 1,
+      opt ? `${opt} | ${paidNote}` : paidNote, time, 'paid', staff || 'พนักงาน', branchId];
+  });
+  await insertRows('TableOrders', TABLE_COLS, rows, runner);
+}
+
 export async function insertOrder(data, user) {
   const rows = Array.isArray(data.rows) ? data.rows : [];
   // บิลค้างในเครื่องที่ส่งซ้ำจากหน้าเว็บรุ่นเก่าไม่มี branchId → ลงสาขาหลัก
@@ -564,6 +580,9 @@ export async function insertOrder(data, user) {
       else await insertRows('PaymentSummary', PAYMENT_COLS, [row], runner);
       // ส่วนลดที่ใช้กับบิลนี้ (ชื่อ/ยอด/ประเภท) → หลังบ้าน > รายงาน > ส่วนลด
       if (data.discount) await saveBillDiscount(runner, assign ? orderNo : toText(p.orderNumber), data.discount);
+      // ห่อกลับบ้านที่พนักงานคีย์ (โต๊ะโซนห่อกลับบ้าน) ชำระแล้ว → ขึ้นช่องเลขบิลรอลูกค้ามารับ ในโซนห่อกลับบ้านของหน้าขาย
+      //   ยอดบันทึกแล้วด้านบน · พนักงานกด "ลูกค้ารับแล้ว" = ปิดช่องอย่างเดียว (completeTakeawayOrder → saveTakeawayPayment ไม่บันทึกยอดซ้ำ)
+      if (data.pickupTile && orderNo) await insertPickupTile(runner, orderNo, data.pickupTile, toText(p.staff), branchId);
       // ระบบสมาชิก: เข้าคิวในทรานแซกชันเดียวกับบิล (บิลไม่ใช่สมาชิกก็ส่ง เพื่อให้ CRM รู้สัดส่วนยอดขายสมาชิก)
       if (orderNo) {
         await queueBill(runner, branchId, billPayload({

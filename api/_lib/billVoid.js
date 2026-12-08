@@ -225,7 +225,8 @@ export async function voidBill(data) {
     if (invoice) return { success: false, error: `บิลนี้ออกใบกำกับภาษี ${invoice.invoiceNo} แล้ว ต้องยกเลิกใบกำกับภาษีก่อน` };
 
     await runner(`UPDATE dbo.Orders SET [Status] = 'cancelled' WHERE OrderNumber = @n`, { n: orderNumber });
-    if (takeawayOpen) await runner(`DELETE FROM dbo.TableOrders WHERE TableNumber = @n`, { n: orderNumber });
+    // ช่องเลขบิลรอรับที่หน้าขาย (QR กลับบ้าน / พนักงานคีย์ห่อกลับบ้าน) → ปิดด้วย
+    await runner(`DELETE FROM dbo.TableOrders WHERE TableNumber = @n`, { n: orderNumber });
 
     // CRM: บิลยังไม่ถึง → ไม่ต้องส่ง · ถึงแล้ว → เข้าคิวคืนเงิน
     let crmStatus = 'none';
