@@ -454,6 +454,124 @@ export async function getSlipChecks(params) {
   }
 }
 
+// ── หลังบ้าน › รายงานสลิปโอนเงิน: สลิปทุกใบในช่วงวันที่ + เลขอ้างอิงสลิป + บิลที่ออก ──
+//   1 แถว = การแนบ 1 ครั้ง (ลูกค้าแนบผิดแล้วแนบใหม่ = 2 แถว) · บิลมาจากสลิปที่ผ่าน หรือพนักงานยืนยันรับเงินเองภายหลัง
+const REPORT_MAX_DAYS = 93;
+const REPORT_MAX_ROWS = 20000;
+const ymdOf = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+const utcSql = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+const thaiAt = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? thaiTimeISO(d).slice(0, 19) : ''; };
+const DUP_RE = /ถูกใช้ชำระไปแล้ว/;
+
+// ผลของแถว: passed | failed | error | waiting (ธนาคารยังไม่ยืนยัน ระบบยังตรวจซ้ำอยู่)
+function slipKind(r) {
+  if (['passed', 'failed', 'error'].includes(r.Result)) return r.Result;
+  if (r.Result === 'waiting' && r.PayStatus === 'pending') return 'waiting';
+  return 'error';
+}
+// บิลของการชำระครั้งนั้น: สลิปผ่าน = บิลที่ระบบออก · ไม่ผ่านแต่พนักงานกดรับเงินเอง = บิลที่พนักงานออก
+function slipBill(r) {
+  if (r.OrderNumber) return { no: r.OrderNumber, by: r.respondedBy && r.respondedBy !== AUTO_BY ? r.respondedBy : 'auto' };
+  if (r.PayStatus === 'approved' && r.PayOrder) return { no: r.PayOrder, by: r.respondedBy === AUTO_BY ? 'auto' : (r.respondedBy || '') };
+  return { no: '', by: '' };
+}
+
+export async function getSlipReport(params) {
+  const today = thaiTimeISO().slice(0, 10);
+  let to = ymdOf(params.to) || today;
+  let from = ymdOf(params.from) || to;
+  if (from > to) [from, to] = [to, from];
+  if ((Date.parse(to) - Date.parse(from)) / 864e5 + 1 > REPORT_MAX_DAYS) return { success: false, error: `เลือกช่วงวันที่ได้ไม่เกิน ${REPORT_MAX_DAYS} วัน` };
+  const branch = text(params.branch, 60);
+  // CreatedAt (UTC มี index) ตัดช่วงคร่าว ๆ ก่อน แล้วกรองตามวันที่ไทยของแถวอีกชั้น
+  const fromUtc = utcSql(new Date(Date.parse(`${from}T00:00:00+07:00`) - 3600e3));
+  const toUtc = utcSql(new Date(Date.parse(`${to}T00:00:00+07:00`) + 25 * 3600e3));
+  let rows;
+  try {
+    rows = (await query(
+      `SELECT TOP (${REPORT_MAX_ROWS + 1}) c.Id, c.PaymentId, c.BranchId, c.TableNo, c.Expected, c.Amount, c.TransRef, c.SlipDate, c.SenderName, c.SenderBank, c.Receiver,
+              c.Result, c.Reason, c.OrderNumber, c.CreatedTh, CASE WHEN c.ImageBytes IS NULL THEN 0 ELSE 1 END AS HasImage,
+              p.[status] AS PayStatus, p.orderNumber AS PayOrder, p.respondedBy, p.dining
+         FROM dbo.SlipChecks c LEFT JOIN dbo.KioskPayments p ON p.id = c.PaymentId
+        WHERE c.CreatedAt >= @fromUtc AND c.CreatedAt < @toUtc AND LEFT(c.CreatedTh, 10) BETWEEN @from AND @to ${branch ? 'AND c.BranchId = @branch' : ''}
+        ORDER BY c.Id DESC`, { from, to, fromUtc, toUtc, branch })).recordset;
+  } catch (err) {
+    return { success: false, error: 'ยังไม่มีตารางตรวจสลิป — รัน update-api.bat (' + err.message + ')' };
+  }
+  const truncated = rows.length > REPORT_MAX_ROWS;
+  if (truncated) rows = rows.slice(0, REPORT_MAX_ROWS);
+  let branches = [];
+  try {
+    branches = (await query(`SELECT id, name FROM dbo.Branches ${branch ? 'WHERE id = @branch' : ''} ORDER BY id`, { branch })).recordset
+      .map(b => ({ id: String(b.id), name: String(b.name || b.id) }));
+  } catch { /* ไม่มีชื่อสาขาก็แสดงรหัสแทน */ }
+  const slips = rows.map(r => {
+    const kind = slipKind(r);
+    const bill = slipBill(r);
+    return {
+      id: r.Id, paymentId: r.PaymentId, branchId: r.BranchId || '', tableNo: r.TableNo || '', dining: r.dining || '',
+      at: String(r.CreatedTh || '').slice(0, 19), slipAt: thaiAt(r.SlipDate),
+      expected: r.Expected == null ? null : Number(r.Expected), amount: r.Amount == null ? null : Number(r.Amount),
+      transRef: r.TransRef || '', senderName: r.SenderName || '', senderBank: r.SenderBank || '', receiver: r.Receiver || '',
+      kind, duplicate: kind === 'failed' && DUP_RE.test(r.Reason || ''),
+      reason: kind === 'error' && r.Result === 'waiting' ? 'ธนาคารยังไม่ยืนยันรายการ (หยุดตรวจซ้ำแล้ว)' : (r.Reason || ''),
+      orderNumber: bill.no, billBy: bill.by, hasImage: !!r.HasImage,
+    };
+  });
+  return { success: true, from, to, branch, branches, truncated, slips };
+}
+
+// ── หลังบ้าน › รายงานสลิปโอนเงิน › กดเลขบิล: รายการอาหาร + การชำระ + สลิปทุกใบของการชำระนั้น ──
+export async function getSlipBill(params) {
+  const id = Number(params.id);
+  if (!Number.isInteger(id) || id <= 0) return { success: false, error: 'ไม่ได้ระบุสลิป' };
+  const branch = text(params.branch, 60);
+  const c = (await query(
+    `SELECT c.Id, c.PaymentId, c.BranchId, c.TableNo, c.OrderNumber, c.Result, p.[status] AS PayStatus, p.orderNumber AS PayOrder, p.respondedBy, p.dining
+       FROM dbo.SlipChecks c LEFT JOIN dbo.KioskPayments p ON p.id = c.PaymentId WHERE c.Id = @id`, { id })).recordset[0];
+  if (!c || (branch && c.BranchId !== branch)) return { success: false, error: 'ไม่พบสลิปนี้' };
+  const bill = slipBill(c);
+  if (!bill.no) return { success: false, error: 'สลิปนี้ยังไม่มีบิล (ตรวจไม่ผ่าน และพนักงานยังไม่ได้รับเงิน)' };
+
+  const lines = (await query(`SELECT ItemDetail, Price, Quantity, TotalAmount, [Status], DiningOption, CustomerName, [Timestamp] FROM dbo.Orders WHERE OrderNumber = @n ORDER BY RowId ASC`, { n: bill.no })).recordset;
+  const items = [];
+  for (const row of lines) {
+    const detail = String(row.ItemDetail || '').trim();
+    if (!detail) continue;
+    if (detail.startsWith('↳')) {
+      const last = items[items.length - 1];
+      const opt = detail.replace(/^↳\s*/, '');
+      if (last && opt) last.options.push(opt);
+      continue;
+    }
+    items.push({ name: detail, options: [], qty: Number(row.Quantity) || 1, amount: Number(row.Price) || 0 });
+  }
+  const payCols = 'TOP (1) [timestamp], tableNo, paymentMethod, grandTotal, staff';
+  const pay = (await query(`SELECT ${payCols}, DiscountName, DiscountAmount FROM dbo.PaymentSummary WHERE orderNumber = @n ORDER BY RowId DESC`, { n: bill.no })
+    .catch(() => query(`SELECT ${payCols} FROM dbo.PaymentSummary WHERE orderNumber = @n ORDER BY RowId DESC`, { n: bill.no }))).recordset[0] || {};
+  const first = lines[0] || {};
+  const slips = (await query(
+    `SELECT Id, Amount, TransRef, SlipDate, SenderName, SenderBank, Result, Reason, CreatedTh, CASE WHEN ImageBytes IS NULL THEN 0 ELSE 1 END AS HasImage
+       FROM dbo.SlipChecks WHERE PaymentId = @p ORDER BY Id ASC`, { p: c.PaymentId })).recordset.map(s => ({
+    id: s.Id, amount: s.Amount == null ? null : Number(s.Amount), transRef: s.TransRef || '', slipAt: thaiAt(s.SlipDate),
+    senderName: s.SenderName || '', senderBank: s.SenderBank || '', kind: ['passed', 'failed', 'error', 'waiting'].includes(s.Result) ? s.Result : 'error',
+    reason: s.Reason || '', at: String(s.CreatedTh || '').slice(0, 19), hasImage: !!s.HasImage,
+  }));
+  return {
+    success: true,
+    bill: {
+      orderNumber: bill.no, branchId: c.BranchId || '', tableNo: pay.tableNo || c.TableNo || first.CustomerName || '',
+      dining: c.dining || first.DiningOption || '', at: String(pay.timestamp || first.Timestamp || ''),
+      paymentMethod: pay.paymentMethod || '', staff: pay.staff || '', by: bill.by,
+      total: pay.grandTotal != null ? Number(pay.grandTotal) : (first.TotalAmount != null ? Number(first.TotalAmount) : null),
+      discountName: pay.DiscountName || '', discountAmount: pay.DiscountAmount == null ? null : Number(pay.DiscountAmount),
+      cancelled: lines.length > 0 && lines.every(l => String(l.Status || '').toLowerCase() === 'cancelled'),
+      found: lines.length > 0, items,
+    },
+    slips,
+  };
+}
+
 // ── หน้าพนักงาน > เพิ่มเติม > สถานะสลิปโอนเงิน: สลิปของวันนี้ 1 แถวต่อ 1 การชำระ (สลิปล่าสุด) + เลขที่บิล ──
 //   kind: passed | waiting (ธนาคารยังไม่ยืนยัน ระบบตรวจซ้ำอยู่) | failed | error
 //   pay:  สถานะการชำระ approved (ออกบิลแล้ว) | pending (รอพนักงาน) | rejected | abandoned

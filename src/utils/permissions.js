@@ -21,6 +21,7 @@ export const PERM_GROUPS = [
   { th: 'หลังบ้าน › ภาพรวม', items: [
     { key: 'bo.dashboard', th: 'แดชบอร์ด', path: '/admin' },
     { key: 'bo.reports', th: 'รายงาน', path: '/admin/reports' },
+    { key: 'bo.slipReport', th: 'รายงานสลิปโอนเงิน', path: '/admin/slip-report' },
     { key: 'bo.activity', th: 'บันทึกการทำงาน', path: '/admin/activity' }
   ] },
   { th: 'หลังบ้าน › เมนูและการขาย', items: [
@@ -78,7 +79,7 @@ const CASHIER = [...STAFF, 'pos.cash', 'pos.qrClose', 'pos.closeDay', 'pos.taxIn
   'bo.dashboard', 'bo.menu', 'bo.categories', 'bo.promotions', 'bo.tables', 'bo.employees', 'bo.schedule', 'bo.attendance',
   'bo.stockCount', 'bo.waste', 'bo.receive', 'bo.prepReport'];
 const MANAGER = [...CASHIER.filter(k => k !== 'bo.menu' && k !== 'bo.categories'), 'pos.voidBill',
-  'bo.reports', 'bo.activity', 'bo.branchMenu', 'bo.addEmployee', 'bo.monthClose', 'bo.prepItems', 'bo.printers'];
+  'bo.reports', 'bo.slipReport', 'bo.activity', 'bo.branchMenu', 'bo.addEmployee', 'bo.monthClose', 'bo.prepItems', 'bo.printers'];
 
 export const ADMIN_ROLE = 'admin';
 export const DEFAULT_ROLES = [

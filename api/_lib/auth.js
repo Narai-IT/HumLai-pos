@@ -152,7 +152,7 @@ const ALWAYS_LOGIN = new Set(['setMenuSoldOut', 'setKioskClosed', 'voidBill', 'e
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
   'getWasteOptions',
   // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
-  'getSlipImage', 'getSlipChecks', 'getSlipStatus', 'claimSlipKitchen', 'releaseSlipKitchen',
+  'getSlipImage', 'getSlipChecks', 'getSlipReport', 'getSlipBill', 'getSlipStatus', 'claimSlipKitchen', 'releaseSlipKitchen',
   // QR กลับบ้าน: บันทึกยอดขายตอนลูกค้ามารับ — คนนอกห้ามยิงปิดบิลเอง
   'completeTakeawayOrder',
   // พนักงาน/ตารางงาน/สแกนหน้าในฐาน HR ออฟฟิศ — ต้องรู้ว่าใครทำ (สิทธิ์รายคำสั่งตรวจใน hrBridge.js)
@@ -176,7 +176,7 @@ const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyn
 const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',
   // หลังบ้าน: ดูตารางงาน · นับสต๊อก/ขอเบิก · รับสินค้า · WASTE วัตถุดิบ
   'getSchedule', 'getStockCountSheet', 'saveStockCountSheet', 'getRequisitions', 'receiveRequisition', 'cancelRequisition', 'saveIngredientWaste', 'getStockWaste',
-  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'getPrepReport', 'getSlipChecks']);
+  'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'getPrepReport', 'getSlipChecks', 'getSlipReport', 'getSlipBill']);
 
 // ของอันตราย — ต้องเป็นแอดมินสำนักงานใหญ่เสมอ แม้ร้านยังไม่ได้เปิด "บังคับล็อกอินทุกเครื่อง"
 // (API เปิดออกอินเทอร์เน็ตผ่าน Tunnel: เดิมเรียก ?action=clearSalesData ลอย ๆ ก็ลบยอดขายทั้งร้าน / ?action=getUsers ก็ได้รหัสพนักงานทุกคน)
@@ -197,7 +197,7 @@ async function noPinYet() {
 }
 
 // อ่านข้อมูลรายสาขาของหลังบ้าน — พนักงานสาขาเห็นเฉพาะสาขาตัวเองเสมอ (แม้ไม่ได้ส่ง ?branch= มา)
-const BRANCH_READS = new Set(['getKitchenPrintFails', 'getSlipChecks', 'getSlipStatus', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
+const BRANCH_READS = new Set(['getKitchenPrintFails', 'getSlipChecks', 'getSlipReport', 'getSlipBill', 'getSlipStatus', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory']);
 
 const RANK = { staff: 1, cashier: 2, admin: 3 };
 const need = (action) => {

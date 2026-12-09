@@ -14,7 +14,7 @@ import { login, authorize, clearEnforceCache } from './auth.js';
 import { kioskPaymentRequest, kioskPaymentCancel, getKioskPayment, getPendingKioskPayments, respondKioskPayment, completeTakeawayOrder } from './kioskPayment.js';
 import { memberOnlyProblem } from './memberOnly.js';
 import { hrCall, getHrLink, saveHrLink, hrLinkStatus } from './hrBridge.js';
-import { kioskVerifySlip, getSlipImage, getSlipChecks, getSlipStatus, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen, releaseSlipKitchen } from './slipVerify.js';
+import { kioskVerifySlip, getSlipImage, getSlipChecks, getSlipReport, getSlipBill, getSlipStatus, getEasySlipConfig, saveEasySlipConfig, testEasySlip, claimSlipKitchen, releaseSlipKitchen } from './slipVerify.js';
 import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
 import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
@@ -236,6 +236,8 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getPendingKioskPayments': return await getPendingKioskPayments(params);
     case 'getSlipImage':      return await getSlipImage(params, user);
     case 'getSlipChecks':     return await getSlipChecks(params);
+    case 'getSlipReport':     return await getSlipReport(params);
+    case 'getSlipBill':       return await getSlipBill(params);
     case 'getSlipStatus':     return await getSlipStatus(params);
     case 'getPrintQueue':     return await getPrintQueue(params);
     case 'getCrmStatus':      return { success: true, ...(await crmStatus()) };
