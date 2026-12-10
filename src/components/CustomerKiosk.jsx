@@ -338,7 +338,7 @@ const shrinkSlip = (file) => new Promise((resolve, reject) => {
 // เลขบิลแบบสั้นสำหรับเรียกรับ: UHC-261206-#052 → #052
 const shortBillNo = (no) => { const m = /-(#\d+)$/.exec(String(no || '')); return m ? m[1] : String(no || ''); };
 
-const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, onVerifySlip, lang: initialLang = 'th', tables = [], branchId = '', shopName = '', kioskClosed = null }) => {
+const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, categories = [], allCategories = null, settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, onVerifySlip, lang: initialLang = 'th', tables = [], branchId = '', shopName = '', kioskClosed = null }) => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   // QR โต๊ะมีเลขโต๊ะในลิงก์ (ส่งไปหลังบ้านให้พนักงานรู้โต๊ะ แต่ไม่แสดงให้ลูกค้าเห็น)
@@ -492,10 +492,10 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   // เมนูที่ไม่ได้ตั้งราคา Takehome → ไม่แสดงในรายการตอนห่อกลับบ้าน (noTakehomePrice)
   //   แต่ยังอยู่ในชุดนี้ด้วยราคาปกติ ให้ป๊อปอัพ/ของแถมที่อ้างถึงยังหาเจอ
   // เมนูที่มีแต่ราคาช่องทางอื่น (เช่นเฉพาะ Delivery) ไม่แสดง เหมือนหน้าขาย
-  const liveMenu = useMemo(() => {
-    if (!orderType) return rawMenu;
+  const priceMenu = (menu) => {
+    if (!orderType) return menu;
     const out = [];
-    rawMenu.forEach(food => {
+    menu.forEach(food => {
       const opts = getPriceOptions(food);
       const takehome = orderType === 'takeaway' ? priceForSaleType(opts, 'Takehome') : null;
       const chosen = takehome || priceForSaleType(opts, '');
@@ -504,7 +504,14 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
         ...(orderType === 'takeaway' && !takehome ? { noTakehomePrice: true } : {}) });
     });
     return out;
-  }, [rawMenu, orderType]);
+  };
+  const liveMenu = useMemo(() => priceMenu(rawMenu), [rawMenu, orderType]); // eslint-disable-line react-hooks/exhaustive-deps
+  // เมนูที่ป๊อปอัพ/เมนูพ่วงดึงมาให้เลือก = เมนูทั้งหมด รวมเมนูที่ตั้ง "ซ่อน" ไว้ (เหมือนหน้าพนักงาน)
+  // ร้านมักซ่อนเมนูที่ขายเฉพาะในเซต (เช่น พิซซ่าในชุด Set A/B) — เดิมหน้าลูกค้าหาไม่เจอ ป๊อปอัพนั้นถูกข้ามไปเงียบ ๆ
+  const allMenuRaw = rawFullMenu && rawFullMenu.length ? rawFullMenu : rawMenu;
+  const popupMenu = useMemo(() => priceMenu(allMenuRaw), [allMenuRaw, orderType]); // eslint-disable-line react-hooks/exhaustive-deps
+  // หมวดของป๊อปอัพก็เช่นกัน — หมวดที่ซ่อนจากหน้าเมนูยังใช้ตั้งค่า/ชื่อขั้นตอนของป๊อปอัพได้
+  const popupCategories = allCategories && allCategories.length ? allCategories : categories;
 
   const changeOrderType = () => {
     if (takeawayMode) return;   // QR กลับบ้าน = ราคากลับบ้านเสมอ
@@ -698,8 +705,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
   const menuCheckedRef = useRef(!(draft && draft.restored));
   const [droppedNote, setDroppedNote] = useState([]);
   useEffect(() => {
-    if (menuCheckedRef.current || !rawMenu.length) return undefined;
-    const ids = new Set(rawMenu.map(m => String(m.id)));
+    if (menuCheckedRef.current || !allMenuRaw.length) return undefined;
+    const ids = new Set(allMenuRaw.map(m => String(m.id)));
     const baseOf = (f) => String((f && (f.baseId || f.id)) || '').split('__')[0];
     const t = setTimeout(() => {
       menuCheckedRef.current = true;
@@ -717,7 +724,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
       });
     }, 0);
     return () => clearTimeout(t);
-  }, [rawMenu]);
+  }, [allMenuRaw]);
 
   // ป้ายแจ้ง "ตะกร้าเดิมยังอยู่" ปิดเองใน 10 วิ · "ล้างตะกร้าแล้ว" ปิดเองใน 15 วิ
   useEffect(() => {
@@ -853,7 +860,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     const ids = Array.isArray(food.bundledItems) ? food.bundledItems : [];
     const rows = [];
     ids.forEach((bundledId, idx) => {
-      const bundledFood = rawMenu.find(m => String(m.id) === String(bundledId));
+      const bundledFood = allMenuRaw.find(m => String(m.id) === String(bundledId));
       if (!bundledFood) return;
       const details = bundles && bundles[idx] && bundles[idx].details;
       rows.push({
@@ -951,7 +958,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
     // Check if food has popups/options configured
     // เมนูพ่วงที่มีป๊อปอัพของตัวเอง → เปิดป๊อปอัพให้เลือกต่อด้วย
     if (food.hasPopup1 || food.hasPopup2 || food.hasPopup3 || food.hasPopup4 || food.hasPopup5 || food.hasPopup6 || (food.priceOptions && food.priceOptions.length > 1)
-      || bundledWithPopups(food, liveMenu, categories).length > 0) {
+      || bundledWithPopups(food, popupMenu, popupCategories).length > 0) {
       setSelectedFood(food);
     } else {
       handleAddToCartDirect(food);
@@ -3123,8 +3130,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
         <BundleOrderWizard
           food={selectedFood}
           lang={lang}
-          liveMenu={liveMenu}
-          categories={categories}
+          liveMenu={popupMenu}
+          categories={popupCategories}
           basePrice={Number(selectedFood.price) || 0}
           askDining={false}
           hasPriceForCustomerType={(m) => !m.noTakehomePrice}
@@ -3210,8 +3217,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], categories = [], settings = {},
             key={editingRow.cartId}
             food={source}
             lang={lang}
-            liveMenu={liveMenu}
-            categories={categories}
+            liveMenu={popupMenu}
+            categories={popupCategories}
             basePrice={Number(source.price) || 0}
             askDining={false}
             hasPriceForCustomerType={(m) => !m.noTakehomePrice}
