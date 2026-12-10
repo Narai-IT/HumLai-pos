@@ -70,12 +70,12 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
   const todayStr = getThaiTodayStr();
 
   // ฟิลเตอร์สาขา: admin เลือกได้ทุกสาขา (ค่าว่าง = ทุกสาขา), สาขาทั่วไปล็อกเฉพาะของตัวเอง
-  // สรุปรายวัน/ใบปิดยอด เปิดมาเห็นยอดของสาขาที่เปิดเครื่องอยู่ก่อน (แอดมินเปลี่ยนเป็นทุกสาขาเองได้)
+  // สรุปรายวัน/ระหว่างวัน/ใบปิดยอด เปิดมาเห็นยอดของสาขาที่เปิดเครื่องอยู่ก่อน (แอดมินเปลี่ยนเป็นทุกสาขาเองได้)
   // 'admin' / '*' ไม่ใช่สาขาจริง (แอดมินที่ยังไม่ได้เลือกสาขาของเครื่อง) → เริ่มที่ทุกสาขาเหมือนเดิม
   const openBranch = String(openBranchProp || '').trim()
     || (['', '*', 'admin'].includes(String(branch || '').trim().toLowerCase()) ? '' : String(branch).trim());
   const [branchFilter, setBranchFilter] = useState(
-    !isAdmin ? branch : (closeDayOnly || initialMode === 'daily') ? (openBranch || (closeDayOnly ? branch : '')) : ''
+    !isAdmin ? branch : (openBranch || (closeDayOnly ? branch : ''))
   );
   
   // Date States
