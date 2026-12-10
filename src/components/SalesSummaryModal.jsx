@@ -64,13 +64,19 @@ const parseSplitDetail = (sd) => {
 const rowBranch = (r) => String(r.BranchId || (r.RecordedBy === 'Self-Order' ? '' : r.RecordedBy) || '').trim();
 const sameBranch = (r, b) => rowBranch(r).toLowerCase() === String(b || '').trim().toLowerCase();
 
-const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], categories = [], isAdmin = false, branch = '', users = [], userName = '', openTables = [], onClose }) => {
+const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], categories = [], isAdmin = false, branch = '', openBranch: openBranchProp = '', users = [], userName = '', openTables = [], onClose }) => {
   // initialMode 'closeday' = หน้าต่างย่อ "พิมพ์ใบปิดยอดวันนี้" (เมนูเพิ่มเติม) — ใช้ยอดชุดเดียวกับหน้าสรุปยอดขาย
   const closeDayOnly = initialMode === 'closeday';
   const todayStr = getThaiTodayStr();
 
   // ฟิลเตอร์สาขา: admin เลือกได้ทุกสาขา (ค่าว่าง = ทุกสาขา), สาขาทั่วไปล็อกเฉพาะของตัวเอง
-  const [branchFilter, setBranchFilter] = useState(isAdmin && !closeDayOnly ? '' : branch);
+  // สรุปรายวัน/ใบปิดยอด เปิดมาเห็นยอดของสาขาที่เปิดเครื่องอยู่ก่อน (แอดมินเปลี่ยนเป็นทุกสาขาเองได้)
+  // 'admin' / '*' ไม่ใช่สาขาจริง (แอดมินที่ยังไม่ได้เลือกสาขาของเครื่อง) → เริ่มที่ทุกสาขาเหมือนเดิม
+  const openBranch = String(openBranchProp || '').trim()
+    || (['', '*', 'admin'].includes(String(branch || '').trim().toLowerCase()) ? '' : String(branch).trim());
+  const [branchFilter, setBranchFilter] = useState(
+    !isAdmin ? branch : (closeDayOnly || initialMode === 'daily') ? (openBranch || (closeDayOnly ? branch : '')) : ''
+  );
   
   // Date States
   const [from, setFrom] = useState(() => {
@@ -155,8 +161,9 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
     const set = new Set();
     (users || []).forEach(u => { const b = branchOf(u); if (b && b !== '*') set.add(b); }); // '*' = พนักงานทุกสาขา ไม่ใช่สาขา
     (data?.orders || []).forEach(r => { const b = rowBranch(r); if (b) set.add(b); });
+    if (openBranch) set.add(openBranch); // ให้ตัวเลือกมีสาขาที่เปิดอยู่เสมอ (ค่าเริ่มต้นของสรุปรายวัน)
     return Array.from(set).sort();
-  }, [users, data]);
+  }, [users, data, openBranch]);
 
   // Group Payments by orderNumber
   const payMap = useMemo(() => {

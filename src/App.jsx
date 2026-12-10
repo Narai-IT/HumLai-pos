@@ -2266,6 +2266,8 @@ function App() {
             categories={allCategories.length > 0 ? allCategories : categories}
             isAdmin={isAdmin}
             branch={branch}
+            // สาขาที่หน้าร้านเครื่องนี้ทำงานอยู่ (รหัสเดียวกับที่บันทึกลงบิล) — สรุปรายวันเปิดมาแสดงยอดสาขานี้
+            openBranch={branchKey}
             users={users}
             userName={currentUser?.username || ''}
             // โต๊ะที่ยังไม่ชำระเงิน — หน้าพิมพ์ใบปิดยอดเตือนว่ายอดยังไม่ครบ
