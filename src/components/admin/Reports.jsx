@@ -103,7 +103,7 @@ const branchOf = (u) => String(u?.branch || u?.id || u?.username || '').trim();
 const rowBranch = (r) => String(r.BranchId || (r.RecordedBy === 'Self-Order' ? '' : r.RecordedBy) || '').trim();
 const sameBranch = (r, b) => rowBranch(r).toLowerCase() === String(b || '').trim().toLowerCase();
 
-export default function Reports({ allMenu = [], isAdmin = false, branch = '', users = [], userName = '' }) {
+export default function Reports({ allMenu = [], isAdmin = false, branch = '', openBranch: openBranchProp = '', users = [], userName = '' }) {
   const [tab,     setTab]     = useState('daily');
   const [from,    setFrom]    = useState(TODAY);
   const [to,      setTo]      = useState(TODAY);
@@ -115,12 +115,17 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', us
   const [invoiceOrder, setInvoiceOrder] = useState(null);
   const [detailSearch, setDetailSearch] = useState('');
   // ฟิลเตอร์สาขา: admin เลือกได้ทุกสาขา (ค่าว่าง=ทุกสาขา), ไม่ใช่ admin ล็อกเฉพาะสาขาตัวเอง
-  const [branchFilter, setBranchFilter] = useState(isAdmin ? '' : branch);
+  // เปิดมาเห็นยอดของสาขาที่เปิดเครื่องอยู่ก่อน (รหัสเดียวกับที่บันทึกลงบิล) — แอดมินเปลี่ยนเป็นทุกสาขาเองได้
+  // 'admin' / '*' ไม่ใช่สาขาจริง (ยังไม่ได้เลือกสาขาของเครื่อง) → เริ่มที่ทุกสาขาเหมือนเดิม
+  const openBranch = String(openBranchProp || '').trim()
+    || (['', '*', 'admin'].includes(String(branch || '').trim().toLowerCase()) ? '' : String(branch).trim());
+  const [branchFilter, setBranchFilter] = useState(isAdmin ? openBranch : branch);
   const inBranch = (r) => !branchFilter || sameBranch(r, branchFilter);
   const branchOptions = (() => {
     const set = new Set();
     (users || []).forEach(u => { const b = branchOf(u); if (b && b !== '*') set.add(b); }); // '*' = พนักงานทุกสาขา ไม่ใช่สาขา
     (data?.orders || []).forEach(r => { const b = rowBranch(r); if (b) set.add(b); });
+    if (openBranch) set.add(openBranch); // ให้ตัวเลือกมีสาขาที่เปิดอยู่เสมอ (ค่าเริ่มต้น)
     return Array.from(set).sort();
   })();
   // กรองรอบกะตามสาขา (เทียบกับพนักงานเปิด/ปิดกะ) — ค่าว่าง=ทุกสาขา

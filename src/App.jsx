@@ -2189,7 +2189,7 @@ function App() {
           <Route path="prep-items" element={can('bo.prepItems') ? <PrepItems menu={allMenu} /> : <Navigate to="/admin" replace />} />
           <Route path="prep-report" element={<PrepReport />} />
           <Route path="slip-report" element={can('bo.slipReport') ? <SlipReport /> : <Navigate to="/admin" replace />} />
-          <Route path="reports" element={can('bo.reports') ? <Reports allMenu={allMenu} isAdmin={isAdmin} branch={branch} users={users} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
+          <Route path="reports" element={can('bo.reports') ? <Reports allMenu={allMenu} isAdmin={isAdmin} branch={branch} openBranch={branchKey} users={users} userName={currentUser?.username || ''} /> : <Navigate to="/admin" replace />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/index" replace />} />
