@@ -890,7 +890,17 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
         ? { discounts: discountSummary.list, discountBills: discountSummary.bills, discountTotal: discountSummary.total } : {})
     };
   };
+  // ใบปิดยอดพิมพ์ได้เฉพาะสาขาที่เปิดเครื่องอยู่ — ยอดที่พิมพ์คือยอดที่โชว์บนจอ
+  // ถ้าแอดมินกำลังดูสาขาอื่น/ทุกสาขา → สลับกลับเป็นสาขาที่เปิดก่อน ให้ตรวจยอดแล้วกดพิมพ์อีกครั้ง
+  const closeBranchMismatch = isAdmin && !!openBranch && String(branchFilter || '').trim().toLowerCase() !== openBranch.toLowerCase();
   const handlePrintDailyClose = async () => {
+    if (closeBranchMismatch) {
+      setBranchFilter(openBranch);
+      setClosePrintStatus(lang === 'th'
+        ? `เปลี่ยนเป็นสาขา ${openBranch} แล้ว — ตรวจยอดแล้วกดพิมพ์อีกครั้ง`
+        : `Switched to branch ${openBranch} — check totals and press print again`);
+      return;
+    }
     setClosePrintStatus(lang === 'th' ? 'กำลังส่งไปเครื่องพิมพ์...' : 'Printing...');
     const res = await printDailyClose(buildDailyClose());
     setClosePrintStatus(res.success
@@ -1554,7 +1564,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
               )}
               {view === 'summary' && (
                 <button onClick={handlePrintDailyClose} title={closePrintStatus} style={{ flex: 1.5, padding: '0.7rem', background: '#0f766e', border: 'none', color: 'white', borderRadius: '10px', cursor: 'pointer', fontWeight: 700, fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', fontFamily: 'inherit', boxShadow: '0 4px 15px rgba(15,118,110,0.3)', transition: 'all 0.2s' }} onMouseEnter={e => e.currentTarget.style.background = '#115e59'} onMouseLeave={e => e.currentTarget.style.background = '#0f766e'}>
-                  <Printer size={16} /> {lang === 'th' ? 'พิมพ์ปิดยอดประจำวัน' : 'Print daily close'}
+                  <Printer size={16} /> {lang === 'th' ? 'พิมพ์ปิดยอดประจำวัน' : 'Print daily close'}{openBranch ? ` (${openBranch})` : ''}
                 </button>
               )}
               <button onClick={handleExportExcel} style={{ flex: 1.5, padding: '0.7rem', background: '#10b981', border: 'none', color: 'white', borderRadius: '10px', cursor: 'pointer', fontWeight: 700, fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', fontFamily: 'inherit', boxShadow: '0 4px 15px rgba(16,185,129,0.3)', transition: 'all 0.2s' }} onMouseEnter={e => e.currentTarget.style.background = '#059669'} onMouseLeave={e => e.currentTarget.style.background = '#10b981'}>
