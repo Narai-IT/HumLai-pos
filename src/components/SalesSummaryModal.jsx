@@ -929,7 +929,8 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
               <input type="date" value={from} max={todayStr} onChange={e => pick(e.target.value)} style={{ ...box, marginTop: 4 }} />
             </label>
             <label style={{ flex: 1, fontSize: '0.8rem', fontWeight: 700, color: '#475569' }}>สาขา
-              {isAdmin ? (
+              {/* ใบปิดยอดเป็นของสาขาที่เปิดเครื่องอยู่ — ล็อกไว้ เปลี่ยนสาขาไม่ได้ (เลือกได้เฉพาะแอดมินที่เครื่องยังไม่รู้ว่าเป็นสาขาไหน) */}
+              {isAdmin && !openBranch ? (
                 <select value={branchFilter} onChange={e => setBranchFilter(e.target.value)} style={{ ...box, marginTop: 4 }}>
                   <option value="">ทุกสาขา</option>
                   {branchOptions.map(b => <option key={b} value={b}>{b}</option>)}
