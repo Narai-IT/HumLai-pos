@@ -71,10 +71,23 @@ const qrTakeawayBillOf = (orderData) => {
   const n = /-#(\d+)$/.exec(String(orderData.orderNumber || ''));
   return n ? `บิล #${n[1]}` : '';
 };
-// บรรทัดที่สองของหัวใบ: ทานที่ร้าน = "โต๊ะ 5" / ห่อกลับบ้าน-เดลิเวอรี = ชื่อช่อง เช่น "Takehome 1", "Grab" / QR กลับบ้าน = "บิล #052"
+// ช่องห่อกลับบ้านที่พนักงานสั่ง — หน้าขายจองเลขบิลไว้ตอนส่งครัว ส่งมาใน takeawayBill (เช่น UHC-261210-#053) → "บิล #053"
+const staffTakeawayBillOf = (orderData) => {
+  const m = /(#\d+)\s*$/.exec(String(orderData.takeawayBill || ''));
+  return m ? `บิล ${m[1]}` : '';
+};
+// เลขบิลกลับบ้าน (QR หรือพนักงานสั่ง) — พิมพ์ตัวใหญ่ใต้หัวใบแทนชื่อช่อง
+const takeawayBillOf = (orderData) => qrTakeawayBillOf(orderData) || staffTakeawayBillOf(orderData);
+// ช่องที่พนักงานเปิดไว้ (Takehome 1) พิมพ์บรรทัดเล็กไว้ด้วย — ก่อนคิดเงินรายการยังอยู่ในช่องนี้ที่หน้าขาย
+const takeawaySlotOf = (orderData) => {
+  if (!staffTakeawayBillOf(orderData)) return '';
+  const table = rawTableOf(orderData);
+  return table ? `ช่อง ${table}` : '';
+};
+// บรรทัดที่สองของหัวใบ: ทานที่ร้าน = "โต๊ะ 5" / ห่อกลับบ้าน-เดลิเวอรี = ชื่อช่อง เช่น "Takehome 1", "Grab" / กลับบ้านที่มีเลขบิล = "บิล #052"
 const tableLineOf = (orderData, dining) => {
-  const qrBill = qrTakeawayBillOf(orderData);
-  if (qrBill) return qrBill;
+  const bill = takeawayBillOf(orderData);
+  if (bill) return bill;
   const table = rawTableOf(orderData);
   // หน้าลูกค้าสั่งเองแบบไม่มีเลขโต๊ะ ลงชื่อ "ทานที่ร้าน" / "Takehome" ไว้ — ไม่ใช่โต๊ะจริง
   if (!table || table === dining || /^(takehome|ทานที่ร้าน|ห่อกลับบ้าน)$/i.test(table)) return '';
@@ -537,9 +550,11 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       const info = [`Order No: ${orderData.orderNumber || '-'}`, `เวลา ${when} น.`];
       const who = String(orderData.customerDetails?.name || '').trim();
       if (who && !/^โต๊ะ/.test(who)) info.push(`ลูกค้า: ${who}`);
+      const slot = takeawaySlotOf(orderData);
+      if (slot) info.push(slot);
       const png = await renderKitchenTicket({
         banner: kitchenCopy ? 'สำเนา — ไม่ต้องทำเพิ่ม' : '',
-        dining, tableLine: tableLineOf(orderData, dining), tableLineBig: !!qrTakeawayBillOf(orderData), info,
+        dining, tableLine: tableLineOf(orderData, dining), tableLineBig: !!takeawayBillOf(orderData), info,
         rows: kitchenImageRows(orderData.items || []), footer: kitchenCopy ? '*** สำเนา ไม่ต้องทำเพิ่ม ***' : '*** END OF TICKET ***'
       }, st, paper === 58 ? 384 : 576);
       if (png) {
@@ -619,8 +634,8 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       printer.setTextDoubleHeight();
       printer.setTextDoubleWidth();
       printer.println(dining);
-      if (tableLine && qrTakeawayBillOf(orderData)) {
-        // เลขบิล QR กลับบ้าน: ใหญ่กว่าหัวใบอีกขั้น (สูง/กว้าง 3 เท่า)
+      if (tableLine && takeawayBillOf(orderData)) {
+        // เลขบิลกลับบ้าน (QR / พนักงานสั่ง): ใหญ่กว่าหัวใบอีกขั้น (สูง/กว้าง 3 เท่า)
         printer.setTextSize(2, 2);
         printer.println(tableLine);
       } else if (tableLine) printer.println(tableLine);
@@ -665,6 +680,7 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       if (orderData.customerDetails?.name && !(isKitchen && /^โต๊ะ/.test(String(orderData.customerDetails.name)))) {
         printer.println(`Customer: ${orderData.customerDetails.name}`);
       }
+      if (isKitchen && !cancel && takeawaySlotOf(orderData)) printer.println(takeawaySlotOf(orderData));
     }
     printer.println(L.sep);
 
