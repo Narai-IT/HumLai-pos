@@ -96,10 +96,13 @@ const diningForTable = (tables, tableNo) => {
   return (t && ZONE_DINING[t.zone]) || '';
 };
 
-const buildKitchenOrder = (rows, tableNo, id, timestamp, dining = '') => ({
+// takeawayBill = เลขบิลที่จองไว้ของช่องห่อกลับบ้านที่พนักงานสั่ง (เช่น UHC-261210-#053) — ใบครัวพิมพ์ "บิล #053" ตัวใหญ่
+// Print Server รุ่นเก่าไม่รู้จัก takeawayBill ก็ยังเห็นเลขบิลที่บรรทัด Order No
+const buildKitchenOrder = (rows, tableNo, id, timestamp, dining = '', takeawayBill = '') => ({
   id,
   dining,
-  orderNumber: `โต๊ะ ${tableNo}`,
+  orderNumber: takeawayBill || `โต๊ะ ${tableNo}`,
+  ...(takeawayBill ? { takeawayBill } : {}),
   customerDetails: { name: `โต๊ะ ${tableNo}`, address: `โต๊ะ ${tableNo}` },
   items: rows.map(row => {
     const qty = Number(row.Quantity) || 1;
@@ -168,6 +171,24 @@ async function postApi(body) {
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// ช่องห่อกลับบ้านที่พนักงานเปิดเอง (Takehome 1 ฯลฯ — ไม่ใช่ช่องเลขบิล QR) → จองเลขบิลตอนส่งครัว ให้ใบครัวพิมพ์เลขบิลได้
+// ใช้ตารางจองเลขเดียวกับใบแจ้งยอด: ส่งรอบสอง/ใบแจ้งยอด/ใบเสร็จตอนคิดเงินของช่องนั้นได้เลขเดียวกัน
+// จองไม่ได้ (API/ฐานข้อมูลรุ่นเก่า เน็ตสะดุด ช้าเกิน 3 วินาที) = คืน '' พิมพ์ใบครัวแบบเดิม — ใบครัวต้องออก
+const reserveTakeawayBillNo = async (branchId, tableNo, tables) => {
+  const tbl = String(tableNo || '').trim();
+  if (!tbl || isQrTakeawayTable(tbl) || priceTypeForTable(tbl, tables) !== 'Takehome') return '';
+  try {
+    const j = await Promise.race([
+      postApi({ action: 'reservePreBillNumber', branchId, tableNo: tbl }),
+      sleep(3000).then(() => null)
+    ]);
+    return j && j.success && j.orderNumber ? String(j.orderNumber) : '';
+  } catch (e) {
+    console.warn('reserve takeaway bill no skipped:', e);
+    return '';
+  }
+};
 
 // ส่งบิลค้างซ้ำเองทุก ๆ เท่านี้ — กรณีเน็ตเครื่องปกติแต่ API/ฐานข้อมูลล่ม จะไม่มี event 'online' มาปลุก
 const PENDING_RETRY_MS = 90 * 1000;
@@ -1151,7 +1172,8 @@ function App() {
     // ── พิมพ์ใบครัวหลังบันทึกสำเร็จ ──
     // แยกใบไปตามเครื่องพิมพ์ที่ตั้งไว้ในแต่ละเมนู (printerId) ไม่ได้ตั้งก็ตกไปเครื่องประเภทครัว
     if (getPrinters().length > 0) {
-      printKitchenOrder(buildKitchenOrder(newLocalItems, sentTable, sessionId, timestamp, diningForTable(kioskTables, sentTable)), allMenu)
+      reserveTakeawayBillNo(branchKey, sentTable, kioskTables)
+        .then(billNo => printKitchenOrder(buildKitchenOrder(newLocalItems, sentTable, sessionId, timestamp, diningForTable(kioskTables, sentTable), billNo), allMenu))
         .then(res => {
           logActivity({ kind: res.success ? 'kitchen_print' : 'kitchen_print_fail', branchId: branchKey, tableNo: String(sentTable || ''), sessionId, staff: currentUser?.username || '',
             items: kitchenItems(newLocalItems), detail: res.success ? `${res.printed ?? ''}/${res.total ?? ''} ใบ` : (res.error || 'ไม่ทราบสาเหตุ') });
@@ -1289,7 +1311,8 @@ function App() {
       return;
     }
     const dining = diningForTable(kioskTables, tableNumber);
-    const base = buildKitchenOrder(retryRows, tableNumber, (copy ? 'copy-' : 'retry-') + Date.now(), getThaiTimeISO(), dining);
+    const billNo = await reserveTakeawayBillNo(branchKey, tableNumber, kioskTables);
+    const base = buildKitchenOrder(retryRows, tableNumber, (copy ? 'copy-' : 'retry-') + Date.now(), getThaiTimeISO(), dining, billNo);
     // Print Server รุ่นเก่าไม่รู้จัก copy → หัวใบตัวใหญ่ (dining) ขึ้น "สำเนา ไม่ต้องทำเพิ่ม" แทน · รุ่นใหม่ใช้ copyDining
     const order = copy ? { ...base, copy: true, copyDining: dining, dining: 'สำเนา ไม่ต้องทำเพิ่ม' } : base;
     const res = await printKitchenOrder(order, allMenu);
