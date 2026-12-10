@@ -2012,8 +2012,8 @@ function App() {
             }}
           />
         } />
-        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
-        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} categories={categories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
+        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} fullMenu={allMenu} categories={categories} allCategories={allCategories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
+        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} fullMenu={allMenu} categories={categories} allCategories={allCategories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
 
         <Route path="/table-orders" element={
           !tableNumber ? <Navigate to="/index" replace /> :
