@@ -97,6 +97,19 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
   const [customNote, setCustomNote] = useState(() => init.customNote || '');
   // เมนูเพิ่มเงินในแต่ละขั้น (เช่น น้ำแข็งแก้ว ในขั้นเลือกเครื่องดื่มของเซต) — { [popupNum]: { [itemId]: qty } }
   // คิดราคาจริงของเมนู ไม่นับในจำนวนที่เลือก (ฟรี) ของขั้นนั้น ลงตะกร้าเป็นรายการของตัวเอง
+  // ป๊อปอัพที่ลูกค้ากด "ไม่รับ" เอง — ทุกป๊อปอัพต้องตอบก่อนไปต่อ (เลือกอย่างน้อย 1 หรือกดไม่รับ)
+  // ข้ามผ่านเฉย ๆ ไม่ได้ กันลืมเลือกแล้วบิล/ใบครัวออกไปไม่ครบ
+  // แก้ไขจากตะกร้าที่ไม่มีค่านี้ (ออเดอร์เก่า) = ขั้นที่ไม่ได้เลือกอะไรถือว่ากดไม่รับไว้แล้ว
+  const [skipped, setSkipped] = useState(() => {
+    if (init.skipped && typeof init.skipped === 'object') return { ...init.skipped };
+    if (!initialState) return {};
+    const out = {};
+    [1, 2, 3, 4, 5, 6].forEach(n => {
+      const q = Object.values((init.popups || {})[n] || {}).reduce((t, v) => t + (Number(v) || 0), 0);
+      if (q === 0) out[n] = true;
+    });
+    return out;
+  });
   const [extraQty, setExtraQty] = useState(() => {
     const src = init.extras && typeof init.extras === 'object' ? init.extras : {};
     const out = {};
@@ -282,6 +295,7 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
       return;
     }
     stepSetters[stepNum](prev => ({ ...prev, [item.id]: (prev[item.id] || 0) + 1 }));
+    setSkipped(prev => ({ ...prev, [stepNum]: false }));
   };
 
   // ยืนยันตัวเลือกย่อยจากป๊อปอัพซ้อน = นับเป็นการเลือกเมนูนั้น 1 ครั้ง พร้อมตัวเลือกของครั้งนั้น
@@ -289,6 +303,7 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
     if (!nestedPending) return;
     const { stepNum, item } = nestedPending;
     stepSetters[stepNum](prev => ({ ...prev, [item.id]: (prev[item.id] || 0) + 1 }));
+    setSkipped(prev => ({ ...prev, [stepNum]: false }));
     setSubOptions(prev => {
       const stepMap = { ...(prev[stepNum] || {}) };
       stepMap[item.id] = [...(stepMap[item.id] || []), details];
@@ -329,6 +344,7 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
   const clearStep = (stepNum) => {
     stepSetters[stepNum]({});
     setSubOptions(prev => ({ ...prev, [stepNum]: {} }));
+    setSkipped(prev => ({ ...prev, [stepNum]: true }));
   };
 
   // ข้ามขั้นตอนป๊อปอัพที่ไม่เหลือตัวเลือกให้เลือกแล้ว (เช่นถูกกรองออกตามประเภทการขาย)
@@ -362,23 +378,34 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
 
   if (!food) return null;
 
+  // ขั้นนี้ตอบครบหรือยัง — ขั้นที่ตั้งขั้นต่ำไว้ต้องเลือกให้ถึง · ขั้นไม่บังคับต้องเลือกอย่างน้อย 1 หรือกด "ไม่รับ"
+  // คืน null = ครบแล้ว, ไม่งั้นคืนจำนวนที่ยังขาด (0 = ยังไม่ได้เลือกหรือกดไม่รับ)
+  const stepMissing = (s) => {
+    const config = stepConfigs[s];
+    if (!config) return null; // ราคา / หมายเหตุ / การรับประทาน มีค่าเริ่มต้นเลือกไว้ให้แล้ว
+    const total = totalQty(stepQtyMaps[s]);
+    if (config.minSelect > 0) return total >= config.minSelect ? null : config.minSelect - total;
+    return (total > 0 || skipped[s]) ? null : 0;
+  };
+  const missingLabel = (n) => {
+    if (n > 0) return lang === 'th' ? `เลือกอีก ${n} รายการ` : `Select ${n} more`;
+    return lang === 'th' ? 'เลือก หรือกด "ไม่รับ"' : 'Choose or tap "No thanks"';
+  };
+  const stepDone = stepMissing(step) === null;
+  const firstIncomplete = validSteps.findIndex(s => stepMissing(s) !== null);
+
   const handleNext = () => {
-    const checkStep = (stepNum, config, selected) => {
-      if (step === stepNum && config.minSelect > 0 && totalQty(selected) < config.minSelect) {
-        alert(lang === 'th' ? `กรุณาเลือกอย่างน้อย ${config.minSelect} รายการในตัวเลือกนี้ครับ` : `Please select at least ${config.minSelect} items.`);
-        return false;
-      }
-      return true;
-    };
-
-    if (!checkStep(1, pop1Config, selectedPopup1)) return;
-    if (!checkStep(2, pop2Config, selectedPopup2)) return;
-    if (!checkStep(3, pop3Config, selectedPopup3)) return;
-    if (!checkStep(4, pop4Config, selectedPopup4)) return;
-    if (!checkStep(5, pop5Config, selectedPopup5)) return;
-    if (!checkStep(6, pop6Config, selectedPopup6)) return;
-
+    if (!stepDone) return;
     if (!isLastStep) setCurrentStepIndex(currentStepIndex + 1);
+  };
+
+  // ปุ่มยืนยัน — ยังมีป๊อปอัพไหนไม่ครบ ห้ามส่งเข้าตะกร้า/ออกบิล พากลับไปที่ขั้นนั้นแทน
+  const handleConfirm = () => {
+    if (firstIncomplete !== -1) {
+      setCurrentStepIndex(firstIncomplete);
+      return;
+    }
+    handleSubmit();
   };
 
   const handlePrev = () => {
@@ -470,6 +497,7 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
       customNote,
       extras: extraQty,
       diningId: selectedDining.id,
+      skipped,
       stepCount: validSteps.length
     });
   };
@@ -483,7 +511,7 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
     const counterColors = belowMin
       ? { background: '#fee2e2', color: '#b91c1c' }
       : atMax ? { background: '#ffedd5', color: '#c2410c' } : { background: '#f1f5f9', color: '#475569' };
-    const skipOn = total === 0;
+    const skipOn = total === 0 && !!skipped[stepNum];
     return (
       <div className="wizard-step">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.75rem' }}>
@@ -721,6 +749,41 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
             <X size={24} color="#0f172a" />
           </button>
         </div>
+        {/* ปุ่มย้อนกลับ/ถัดไปอยู่บนสุดใต้แถบขั้นตอน — เห็นทันทีไม่ต้องเลื่อนหา แม้ตัวเลือกจะยาว
+            ยังตอบขั้นนี้ไม่ครบ = ปุ่มเป็นสีเทา กดไม่ได้ และบอกว่ายังขาดอะไร */}
+        <div className="wizard-nav" style={{ borderBottom: '1px solid #e2e8f0', background: '#f8fafc' }}>
+          {(!isFirstStep || onBack) ? (
+            <button className="nav-btn prev" onClick={isFirstStep ? onBack : handlePrev} style={{ color: '#0f172a', background: '#ffffff', border: '1px solid #cbd5e1', fontWeight: '700' }}>
+              <ArrowLeft size={20} /> {lang === 'th' ? 'ย้อนกลับ' : 'Back'}
+            </button>
+          ) : <div></div>}
+
+          {!stepDone ? (
+            <button className="nav-btn" disabled aria-disabled="true" data-testid="wizard-incomplete" style={{ background: '#e2e8f0', color: '#64748b', fontWeight: '800', cursor: 'not-allowed' }}>
+              {missingLabel(stepMissing(step))}
+            </button>
+          ) : !isLastStep ? (
+            <button className="nav-btn next" onClick={handleNext} style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', fontWeight: '800' }}>
+              {(() => {
+                // ขั้นไม่บังคับที่กด "ไม่รับ" ไว้ = ปุ่มบอกชัดว่ากดแล้วคือข้าม
+                const cfg = stepConfigs[step];
+                const skipping = cfg && cfg.minSelect === 0 && totalQty(stepQtyMaps[step]) === 0 && !!skipped[step];
+                // เมนูพ่วง: โชว์เฉพาะยอดที่เพิ่มจากชุด (ตัวเลือกที่มีราคา)
+                const amt = bundleInfo ? (currentTotal() > 0 ? ` (+฿${currentTotal()})` : '') : ` (฿${currentTotal()})`;
+                if (lang === 'th') return skipping ? `ข้าม ไปต่อ${amt}` : `ถัดไป${amt}`;
+                return skipping ? `Skip${amt}` : `Next${amt}`;
+              })()} <ArrowRight size={20} />
+            </button>
+          ) : (
+            <button className="nav-btn confirm" onClick={handleConfirm} style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', fontWeight: '800' }}>
+              {bundleInfo
+                ? `${confirmLabel || (lang === 'th' ? 'ยืนยัน' : 'Confirm')}${currentTotal() > 0 ? ` (+฿${currentTotal()})` : ''}`
+                : confirmLabel
+                ? `${confirmLabel} (฿${currentTotal()})`
+                : (lang === 'th' ? `ยืนยันและเพิ่ม (฿${currentTotal()})` : `Confirm & Add (฿${currentTotal()})`)} <Check size={20} />
+            </button>
+          )}
+        </div>
         {bundleInfo && (
           <div style={{ margin: '0 1.25rem 0.25rem', background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', borderRadius: '12px', padding: '0.55rem 0.8rem', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -900,35 +963,6 @@ const OrderWizardModal = ({ food, onClose, onConfirm, lang = 'th', liveMenu = []
           )}
         </div>
 
-        <div className="wizard-footer" style={{ borderTop: '1px solid #e2e8f0', background: '#f8fafc' }}>
-          {(!isFirstStep || onBack) ? (
-            <button className="nav-btn prev" onClick={isFirstStep ? onBack : handlePrev} style={{ color: '#0f172a', background: '#ffffff', border: '1px solid #cbd5e1', fontWeight: '700' }}>
-              <ArrowLeft size={20} /> {lang === 'th' ? 'ย้อนกลับ' : 'Back'}
-            </button>
-          ) : <div></div>}
-
-          {!isLastStep ? (
-            <button className="nav-btn next" onClick={handleNext} style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', fontWeight: '800' }}>
-              {(() => {
-                // ขั้นไม่บังคับที่ยังไม่เลือกอะไร = ปุ่มบอกชัดว่ากดแล้วคือข้าม
-                const cfg = stepConfigs[step];
-                const skipping = cfg && cfg.minSelect === 0 && cfg.items.length > 0 && totalQty(stepQtyMaps[step]) === 0;
-                // เมนูพ่วง: โชว์เฉพาะยอดที่เพิ่มจากชุด (ตัวเลือกที่มีราคา)
-                const amt = bundleInfo ? (currentTotal() > 0 ? ` (+฿${currentTotal()})` : '') : ` (฿${currentTotal()})`;
-                if (lang === 'th') return skipping ? `ข้าม ไปต่อ${amt}` : `ถัดไป${amt}`;
-                return skipping ? `Skip${amt}` : `Next${amt}`;
-              })()} <ArrowRight size={20} />
-            </button>
-          ) : (
-            <button className="nav-btn confirm" onClick={handleSubmit} style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', fontWeight: '800' }}>
-              {bundleInfo
-                ? `${confirmLabel || (lang === 'th' ? 'ยืนยัน' : 'Confirm')}${currentTotal() > 0 ? ` (+฿${currentTotal()})` : ''}`
-                : confirmLabel
-                ? `${confirmLabel} (฿${currentTotal()})`
-                : (lang === 'th' ? `ยืนยันและเพิ่ม (฿${currentTotal()})` : `Confirm & Add (฿${currentTotal()})`)} <Check size={20} />
-            </button>
-          )}
-        </div>
       </div>
     </div>
 
