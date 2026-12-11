@@ -70,7 +70,7 @@ export const ACTION_PERMS = {
   savePrepItem: ['bo.prepItems'], addPrepItems: ['bo.prepItems'], deletePrepItem: ['bo.prepItems'], sortPrepItems: ['bo.prepItems'],
   saveOrderPar: ['bo.prepItems'], savePrepSource: ['bo.prepItems'], getPrepOffice: ['bo.prepItems'],
   getPrepReport: ['bo.prepReport'],
-  getBOM: ['bo.bom'],
+  getBOM: ['bo.bom'], getBomOffice: ['bo.bom'],
   savePrinters: ['bo.printers'], getPrintAgentKey: ['bo.printers']
 };
 

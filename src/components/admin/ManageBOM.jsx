@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import {
   FlaskConical, Save, Plus, Trash2, Search,
-  Package, RefreshCw, Upload, ChevronRight, Edit2, X
+  Package, RefreshCw, Upload, ChevronRight, Edit2, X, Link2
 } from 'lucide-react';
 import { API_URL } from '../../utils/api';
+import BomOfficeLink from './BomOfficeLink';
 
 // ─── Helper: derive current BOM rows for selectedMenuId from bomConfig ───────
 const getBomRows = (bomConfig, menuId) =>
@@ -12,12 +13,15 @@ const getBomRows = (bomConfig, menuId) =>
 const ManageBOM = () => {
 
   // ─── Tabs ────────────────────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = useState('bom'); // 'bom' | 'ingredients'
+  const [activeTab, setActiveTab] = useState('bom'); // 'bom' | 'ingredients' | 'office'
 
   // ─── Data ────────────────────────────────────────────────────────────────
   const [menuItems, setMenuItems]     = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [bomConfig, setBomConfig]     = useState({}); // { [menuId]: [{ingId,ingName,qty,unit,costPerUnit}] }
+  // เมนูที่ผูกกับ Office: { [menuId]: { code, syncedAt } } + สูตรที่ดึงมาแล้ว { [menuId]: rows } — อ่านอย่างเดียว
+  const [officeLinks, setOfficeLinks] = useState({});
+  const [officeBom, setOfficeBom]     = useState({});
 
   // ─── BOM tab state ───────────────────────────────────────────────────────
   const [selectedMenuId, setSelectedMenuId] = useState(null);
@@ -45,14 +49,41 @@ const ManageBOM = () => {
         if (Array.isArray(data.menu)) setMenuItems(data.menu);
       }
     } catch(e) {}
-    // BOM config
+    // BOM config (สูตรที่ตั้งเองในเครื่องนี้)
+    let hasLocal = false;
     try {
       const stored = localStorage.getItem('bom_config');
-      if (stored) setBomConfig(JSON.parse(stored));
+      if (stored) { setBomConfig(JSON.parse(stored)); hasLocal = true; }
     } catch(e) {}
+    // สูตรในเซิร์ฟเวอร์: สูตรจาก Office + (เครื่องที่ยังไม่เคยตั้งสูตร) สูตรที่ตั้งไว้แล้ว
+    // ไม่งั้นกด Sync จากเครื่องใหม่จะส่งตารางว่างไปทับสูตรของร้านทั้งหมด
+    await loadServerBom(!hasLocal);
     // Ingredients
     await fetchIngredients(false);
     setLoading(false);
+  };
+
+  const loadServerBom = async (seedLocal = false) => {
+    try {
+      const resp = await fetch(API_URL + '?action=getBOM');
+      const data = await resp.json();
+      if (!data || !data.success || !Array.isArray(data.rows)) return;
+      const office = {}, own = {};
+      data.rows.forEach(r => {
+        const key = String(r.menuId);
+        const target = r.source === 'office' ? office : own;
+        (target[key] = target[key] || []).push({
+          ingId: r.ingId || '', ingName: r.ingName || '', qty: r.qty ?? '', unit: r.unit || '',
+          costPerUnit: r.costPerUnit ?? '', noDeduct: !!r.noDeduct, note: r.note || ''
+        });
+      });
+      setOfficeBom(office);
+      setOfficeLinks(data.links || {});
+      if (seedLocal && Object.keys(own).length > 0) {
+        setBomConfig(own);
+        localStorage.setItem('bom_config', JSON.stringify(own));
+      }
+    } catch(e) { /* เซิร์ฟเวอร์ยังไม่มี getBOM — ใช้สูตรในเครื่องอย่างเดียว */ }
   };
 
   const fetchIngredients = async (forceRefresh = false) => {
@@ -74,14 +105,18 @@ const ManageBOM = () => {
 
   // ─── Derived ─────────────────────────────────────────────────────────────
   const selectedMenu = menuItems.find(m => String(m.id) === String(selectedMenuId));
-  const currentBom   = getBomRows(bomConfig, selectedMenuId);
+  const officeLink   = selectedMenuId ? officeLinks[String(selectedMenuId)] : null;
+  const currentBom   = officeLink ? (officeBom[String(selectedMenuId)] || []) : getBomRows(bomConfig, selectedMenuId);
 
   const totalCost  = currentBom.reduce((s, r) => s + (parseFloat(r.qty) || 0) * (parseFloat(r.costPerUnit) || 0), 0);
   const menuPrice  = selectedMenu ? (parseFloat(selectedMenu.price) || 0) : 0;
   const grossProfit = menuPrice - totalCost;
   const margin      = menuPrice > 0 ? (grossProfit / menuPrice) * 100 : 0;
 
-  const bomMenuCount = Object.keys(bomConfig).filter(k => (bomConfig[k] || []).length > 0).length;
+  const bomMenuCount = menuItems.filter(m => {
+    const k = String(m.id);
+    return officeLinks[k] ? (officeBom[k] || []).length > 0 : (bomConfig[k] || []).length > 0;
+  }).length;
 
   const filteredMenu = menuItems.filter(m => {
     const s = searchTerm.toLowerCase();
@@ -136,6 +171,7 @@ const ManageBOM = () => {
     setSyncStatus('syncing');
     const rows = [];
     menuItems.forEach(m => {
+      if (officeLinks[String(m.id)]) return;   // สูตรจาก Office — เซิร์ฟเวอร์เก็บไว้ให้เอง ไม่ส่งทับ
       (bomConfig[String(m.id)] || []).forEach(row => {
         if (row.ingId || row.ingName) {
           rows.push({
@@ -258,6 +294,10 @@ const ManageBOM = () => {
           <><Package size={15} /> วัตถุดิบ</>,
           ingredients.length
         )}
+        {TAB_BTN('office',
+          <><Link2 size={15} /> เชื่อม Office</>,
+          Object.keys(officeLinks).length
+        )}
       </div>
 
       {/* ══════════════════════ TAB: BOM ══════════════════════════════════ */}
@@ -282,7 +322,8 @@ const ManageBOM = () => {
               <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center', padding: '1rem 0' }}>ไม่พบเมนู</p>
             ) : (
               filteredMenu.map(m => {
-                const bom = bomConfig[String(m.id)];
+                const linkedOffice = officeLinks[String(m.id)];
+                const bom = linkedOffice ? officeBom[String(m.id)] : bomConfig[String(m.id)];
                 const hasBom = bom && bom.length > 0;
                 const isSelected = String(selectedMenuId) === String(m.id);
                 return (
@@ -306,6 +347,11 @@ const ManageBOM = () => {
                       <div style={{ fontWeight: 600, fontSize: '0.85rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.name}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>฿{m.price}</div>
                     </div>
+                    {linkedOffice && (
+                      <span title={`สูตรจาก Office ${linkedOffice.code}`} style={{ fontSize: '0.66rem', background: 'rgba(59,130,246,0.15)', color: '#3b82f6', padding: '0.15rem 0.4rem', borderRadius: 4, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        Office
+                      </span>
+                    )}
                     {hasBom ? (
                       <span style={{ fontSize: '0.68rem', background: 'rgba(34,197,94,0.15)', color: '#22c55e', padding: '0.15rem 0.45rem', borderRadius: 4, whiteSpace: 'nowrap', flexShrink: 0 }}>
                         {bom.length} ชนิด
@@ -337,6 +383,7 @@ const ManageBOM = () => {
                     </div>
                   </div>
                 </div>
+                {!officeLink && (
                 <button
                   className="admin-btn"
                   onClick={saveBomForMenu}
@@ -344,7 +391,18 @@ const ManageBOM = () => {
                 >
                   <Save size={16} /> {saved ? 'บันทึกแล้ว ✓' : 'บันทึก BOM'}
                 </button>
+                )}
               </div>
+
+              {officeLink && (
+                <div data-testid="bom-office-banner" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 10, padding: '0.7rem 0.9rem', marginBottom: '1.1rem', fontSize: '0.84rem', lineHeight: 1.6 }}>
+                  <strong style={{ color: '#3b82f6' }}>สูตรนี้ดึงจาก Office › QC/RD › เมนู (รหัส {officeLink.code})</strong>
+                  <div style={{ color: 'var(--text-muted)' }}>
+                    {officeLink.syncedAt ? `ดึงล่าสุด ${new Date(officeLink.syncedAt).toLocaleString('th-TH')} · ` : 'ยังไม่ได้ดึงสูตร · '}
+                    แก้สูตรที่ Office แล้วกด "ดึงสูตรจาก Office" ในแท็บเชื่อม Office
+                  </div>
+                </div>
+              )}
 
               {/* Cost summary cards */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '1.25rem' }}>
@@ -365,7 +423,45 @@ const ManageBOM = () => {
               </div>
 
               {/* Ingredient table */}
-              {currentBom.length > 0 ? (
+              {officeLink ? (
+                currentBom.length > 0 ? (
+                  <div style={{ overflowX: 'auto', marginBottom: '0.85rem' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                          {[['วัตถุดิบ', 'left'], ['ปริมาณ', 'right'], ['หน่วย', 'center'], ['ราคา/หน่วย', 'right'], ['ต้นทุน', 'right']].map(([h, align]) => (
+                            <th key={h} style={{ textAlign: align, padding: '0.45rem 0.5rem', fontSize: '0.77rem', color: 'var(--text-muted)', fontWeight: 600 }}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {currentBom.map((row, idx) => (
+                          <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.045)' }}>
+                            <td style={{ padding: '0.45rem 0.5rem' }}>
+                              {row.ingName}
+                              {row.noDeduct && <span style={{ marginLeft: 6, fontSize: '0.7rem', color: '#d84518' }}>ไม่ตัดสต็อก</span>}
+                            </td>
+                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>{Number(row.qty).toLocaleString('th-TH', { maximumFractionDigits: 4 })}</td>
+                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>{row.unit}</td>
+                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>{(parseFloat(row.costPerUnit) || 0).toFixed(4)}</td>
+                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 700, color: '#ef4444' }}>฿{((parseFloat(row.qty) || 0) * (parseFloat(row.costPerUnit) || 0)).toFixed(2)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr style={{ borderTop: '2px solid rgba(255,255,255,0.12)' }}>
+                          <td colSpan={4} style={{ padding: '0.5rem', textAlign: 'right', fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-muted)' }}>รวมต้นทุนต่อจาน</td>
+                          <td style={{ padding: '0.5rem', textAlign: 'right', fontWeight: 700, color: '#ef4444' }}>฿{totalCost.toFixed(2)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.02)', borderRadius: 12, marginBottom: '1rem' }}>
+                    ผูกกับ Office แล้วแต่ยังไม่มีสูตร — กด "ดึงสูตรจาก Office" ในแท็บเชื่อม Office
+                  </div>
+                )
+              ) : currentBom.length > 0 ? (
                 <div style={{ overflowX: 'auto', marginBottom: '0.85rem' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
                     <thead>
@@ -464,6 +560,7 @@ const ManageBOM = () => {
                 </div>
               )}
 
+              {!officeLink && (<>
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '1.1rem' }}>
                 <button className="admin-btn secondary" onClick={addBomRow}>
                   <Plus size={16} /> เพิ่มวัตถุดิบ
@@ -481,6 +578,7 @@ const ManageBOM = () => {
                 💡 <strong>วิธีใช้:</strong> บันทึก BOM ทุกเมนูที่ต้องการ แล้วกด <strong>"Sync ไปยัง GAS"</strong> เพื่อส่งข้อมูลไปชีท BOM
                 — ระบบจะตัดสต็อกอัตโนมัติเมื่อมีออเดอร์ผ่าน GAS action <code>deductStock</code>
               </div>
+              </>)}
             </div>
           ) : (
             <div className="admin-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 360, color: 'var(--text-muted)' }}>
@@ -489,6 +587,11 @@ const ManageBOM = () => {
             </div>
           )}
         </div>
+      )}
+
+      {/* ══════════════════════ TAB: OFFICE ═════════════════════════════ */}
+      {activeTab === 'office' && (
+        <BomOfficeLink onSynced={() => { loadServerBom(false); fetchIngredients(true); }} />
       )}
 
       {/* ══════════════════════ TAB: INGREDIENTS ════════════════════════ */}
