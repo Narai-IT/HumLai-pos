@@ -365,9 +365,15 @@ export async function getIngredientsList() {
   return { success: true, ingredients };
 }
 
+// links = เมนูที่ผูกกับ Office { menuId: รหัสเมนู Office } — หน้า BOM แสดงสูตรของเมนูพวกนี้แบบอ่านอย่างเดียว
 export async function getBomRows() {
-  const res = await query(`SELECT menuId, menuName, menuNameEn, ingId, ingName, qty, unit, costPerUnit, note FROM dbo.Bom ORDER BY RowId ASC`);
-  return { success: true, rows: res.recordset };
+  const base = 'menuId, menuName, menuNameEn, ingId, ingName, qty, unit, costPerUnit, note';
+  const res = await query(`SELECT ${base}, source, noDeduct FROM dbo.Bom ORDER BY RowId ASC`)
+    .catch(() => query(`SELECT ${base} FROM dbo.Bom ORDER BY RowId ASC`));   // ยังไม่ได้รัน sql:init
+  const links = {};
+  const linkRes = await query(`SELECT menuId, qcrdCode, syncedAt FROM dbo.MenuQcrdLink`).catch(() => ({ recordset: [] }));
+  for (const l of linkRes.recordset) links[String(l.menuId)] = { code: String(l.qcrdCode), syncedAt: l.syncedAt ? new Date(l.syncedAt).toISOString() : '' };
+  return { success: true, rows: res.recordset.map(r => ({ ...r, noDeduct: !!r.noDeduct, source: r.source || '' })), links };
 }
 
 // ── สรุปยอดขายรวม (เหมือน generateSalesReport เดิม) ──

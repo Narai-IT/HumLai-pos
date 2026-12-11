@@ -8,6 +8,7 @@ import * as admin from './admin.js';
 import { saveRoles } from './roles.js';
 import { setKioskClosed, kioskClosedReason } from './kioskClosed.js';
 import { deductStock, recordStockIn, saveBOM, upsertIngredient, deleteIngredient } from './stock.js';
+import { getBomOffice, saveBomOfficeLinks, syncBomOffice } from './bomOffice.js';
 import { getPool, query, explainConnectError } from './db.js';
 import { nextIds } from './ids.js';
 import { login, authorize, clearEnforceCache } from './auth.js';
@@ -176,6 +177,9 @@ const POST_ACTIONS = {
   deductStock,
   stockIn:                 recordStockIn,
   saveBOM:                 saveBOM,
+  // สูตร BOM จาก Office (bomOffice.js)
+  saveBomOfficeLinks,
+  syncBomOffice,
   upsertIngredient,
   deleteIngredient,
 
@@ -263,6 +267,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getWasteOptions':   return await getWasteOptions(params);
     case 'getPrepReport':     return await getPrepReport(params);
     case 'getPrepOffice':     return await getPrepOffice(params);
+    case 'getBomOffice':      return await getBomOffice(params);
     case 'getPrepPlans':      return await getPrepPlans(params);
     // resetAllSheetData / clearSalesData ไม่รับทาง GET แล้ว — ลิงก์เดียว (หรือตัวพรีวิวลิงก์ใน LINE) ไม่ควรลบข้อมูลได้ · ใช้ POST + แอดมินสำนักงานใหญ่
     // ของเดิมมี initSheets ไว้สร้างชีทที่ขาด — ตอนนี้โครงตารางสร้างด้วย db/schema.sql

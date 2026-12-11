@@ -10,6 +10,7 @@
 //   Categories : slug, popupNCategory, popupNItems, popupNItemsMax (คีย์)
 //   Menu       : id, category, categories[], bundledItems[], popupConfig{popupNCategory,popupNItems,popupNItemsMax}
 //   Bom        : menuId
+//   MenuQcrdLink : menuId (เมนูที่ผูกกับสูตร Office)
 //   StockOut   : menuId
 //   Discounts  : categories[]
 //
@@ -155,7 +156,8 @@ const run = async () => {
     await insertRows('Menu', MENU_COLS, menuRows, runner);
 
     // ตารางที่อ้างถึงรหัสเมนู — อัปเดตเฉพาะแถวที่รหัสเปลี่ยนจริง
-    for (const [table, column] of [['Bom', 'menuId'], ['StockOut', 'menuId']]) {
+    const hasLink = (await runner(`SELECT OBJECT_ID('dbo.MenuQcrdLink', 'U') AS t`)).recordset[0].t;
+    for (const [table, column] of [['Bom', 'menuId'], ['StockOut', 'menuId'], ...(hasLink ? [['MenuQcrdLink', 'menuId']] : [])]) {
       let touched = 0;
       for (const [oldId, newId] of menuMap) {
         if (oldId === newId) continue;

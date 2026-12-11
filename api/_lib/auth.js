@@ -163,14 +163,14 @@ const HQ_ONLY = new Set([
   'saveRoles', 'saveBranches', 'saveBranchAliases', 'getCrmKeys', 'saveCrmKey', 'testCrmKey', 'deleteCrmKey', 'getEasySlipConfig', 'saveEasySlipConfig', 'testEasySlip', 'getHrLink', 'saveHrLink', 'saveUsers', 'getUsers', 'saveSettings', 'saveReceiptSettings', 'saveMemberMenuSettings', 'resetAllSheetData', 'clearSalesData',
   'upsertMenu', 'deleteMenu', 'saveMenu', 'saveMenuOrder', 'upsertCategory', 'deleteCategory', 'saveCategories',
   'upsertPromotion', 'deletePromotion', 'savePromotions', 'saveDiscounts', 'uploadImage', 'uploadMenuImageHost',
-  'saveBOM', 'upsertIngredient', 'deleteIngredient'
+  'saveBOM', 'upsertIngredient', 'deleteIngredient', 'saveBomOfficeLinks', 'syncBomOffice'
 ]);
 
 // แอดมิน (รวมผู้จัดการสาขา) — ตั้งค่าของสาขาตัวเอง
 const ADMIN = new Set(['voidBill', 'getActivityLog', 'getPrintAgentKey', 'crmSyncMenu', 'cancelTaxInvoice', 'deleteTaxCustomer', 'savePrinters', 'saveMenuBranch', 'getMenuBranch', 'getBOM', 'nextId', 'getSalesReport', 'initSheets',
   // หลังบ้าน: พนักงาน/ตารางงาน/ปิดยอดสิ้นเดือน (ผู้จัดการสาขาขึ้นไป)
   'getEmployees', 'saveEmployee', 'saveSchedule', 'saveShiftPresets', 'getMonthClose', 'saveMonthClose',
-  'savePrepItem', 'addPrepItems', 'deletePrepItem', 'sortPrepItems', 'saveOrderPar', 'savePrepSource', 'getPrepOffice']);
+  'savePrepItem', 'addPrepItems', 'deletePrepItem', 'sortPrepItems', 'saveOrderPar', 'savePrepSource', 'getPrepOffice', 'getBomOffice']);
 
 // แคชเชียร์ขึ้นไป — หน้าหลังบ้านที่แคชเชียร์เข้าได้
 const BACKOFFICE = new Set(['editBill', 'getVoidableBills', 'getDiscountReport', 'getTaxInvoices', 'issueTaxInvoice', 'reissueTaxInvoice', 'getTaxCustomers', 'saveTaxCustomer', 'saveBranchTables', 'stockIn', 'getStock', 'getIngredients',

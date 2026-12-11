@@ -1179,3 +1179,24 @@ GO
 IF COL_LENGTH('dbo.KioskPayments', 'holdUntil') IS NULL
   ALTER TABLE dbo.KioskPayments ADD holdUntil DATETIME2 NULL;
 GO
+
+-- ─────────────────────────────────────────
+-- สูตร BOM จาก Office (QC/RD › เมนู) — เมนู POS ผูกกับรหัสเมนู Office แล้วดึงสูตรมาเขียนลง Bom
+-- แก้สูตรที่ Office ที่เดียว แล้วกด "ดึงสูตรจาก Office" ในหน้าสูตรอาหาร (BOM)
+-- Bom.source = 'office' : แถวที่ดึงมา (หน้า BOM แก้/ลบทับไม่ได้) · Bom.noDeduct = แถวที่ Office ติ๊ก "ไม่ตัด BOM"
+-- วัตถุดิบในสูตรสร้างใน Ingredients ด้วยรหัส OF-<รหัสวัตถุดิบ Office> ชื่อ/หน่วย/ต้นทุนตาม Office
+-- ─────────────────────────────────────────
+IF OBJECT_ID('dbo.MenuQcrdLink', 'U') IS NULL
+CREATE TABLE dbo.MenuQcrdLink (
+  menuId    NVARCHAR(60) NOT NULL PRIMARY KEY,
+  qcrdCode  NVARCHAR(50) NOT NULL,
+  linkedAt  DATETIME2(0) NOT NULL DEFAULT SYSUTCDATETIME(),
+  syncedAt  DATETIME2(0) NULL
+);
+GO
+IF COL_LENGTH('dbo.Bom', 'source') IS NULL
+  ALTER TABLE dbo.Bom ADD source NVARCHAR(20) NULL;
+GO
+IF COL_LENGTH('dbo.Bom', 'noDeduct') IS NULL
+  ALTER TABLE dbo.Bom ADD noDeduct BIT NULL;
+GO

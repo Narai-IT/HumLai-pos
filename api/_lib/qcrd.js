@@ -52,7 +52,7 @@ export async function loadQcrd({ fresh = false } = {}) {
   const [g, m, b] = await Promise.all([
     p.request().query(`SELECT group_code, group_name, sort_order FROM dbo.qcrd_menu_group ORDER BY sort_order, group_code`),
     p.request().query(`SELECT menu_code, menu_name, group_code, cost, status, yield_qty, yield_unit, sort_order FROM dbo.qcrd_menu ORDER BY sort_order, menu_code`),
-    p.request().query(`SELECT b.menu_code, b.seq, b.item_code, COALESCE(si.item_name, b.item_name) AS item_name, b.qty, b.converter,
+    p.request().query(`SELECT b.menu_code, b.seq, b.item_code, b.item_key, COALESCE(si.item_name, b.item_name) AS item_name, b.qty, b.converter,
                               b.unit_cost, b.line_cost, b.no_deduct, si.use_unit, si.unit
                          FROM dbo.qcrd_bom b LEFT JOIN dbo.stock_item si ON si.item_key = b.item_key
                         ORDER BY b.menu_code, b.seq`)
@@ -74,7 +74,10 @@ export async function loadQcrd({ fresh = false } = {}) {
       code: str(r.item_code), name: str(r.item_name), qty,
       // หน่วยเล็กของสูตร (หน่วยใช้ในทะเบียน) · ไม่มี = เดาจากตัวแปลง (1000 = กรัม)
       unit: str(r.use_unit) || ((Number(r.converter) || 1000) === 1000 ? 'กรัม' : str(r.unit)),
-      converter: Number(r.converter) || 1000, cost: num(r.line_cost), noDeduct: !!r.no_deduct
+      converter: Number(r.converter) || 1000, cost: num(r.line_cost), noDeduct: !!r.no_deduct,
+      // ใช้ตอนดึงสูตรมาเป็น BOM ของ POS: รหัสที่ normalize แล้ว · ต้นทุนต่อหน่วยใช้ · หน่วยซื้อ
+      key: str(r.item_key) || str(r.item_code).replace(/\.0+$/, '').replace(/^0+/, '').toLowerCase(),
+      unitCost: num(r.unit_cost), purchaseUnit: str(r.unit)
     });
   }
   cache = { at: Date.now(), data: { groups, menus } };

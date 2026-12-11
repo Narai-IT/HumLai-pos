@@ -16,14 +16,17 @@ export async function deductStock(data) {
 
   const params = {};
   const menuIds = items.map((item, i) => { params[`m${i}`] = String(item.menuId); return `@m${i}`; });
-  const bomRes = await query(
+  const bomSql = (skipNoDeduct) =>
     `SELECT b.menuId, b.ingId, b.ingName, b.qty, b.unit, ISNULL(i.costPerUnit, 0) AS costPerUnit
        FROM dbo.Bom b
        LEFT JOIN dbo.Ingredients i ON i.id = b.ingId
-      WHERE b.menuId IN (${menuIds.join(', ')})
-      ORDER BY b.RowId ASC`,
-    params
-  );
+      WHERE b.menuId IN (${menuIds.join(', ')})${skipNoDeduct ? ' AND ISNULL(b.noDeduct, 0) = 0' : ''}
+      ORDER BY b.RowId ASC`;
+  // แถวที่ Office ติ๊ก "ไม่ตัด BOM" ไม่ตัดสต็อก · ฐานที่ยังไม่ได้รัน sql:init (ไม่มีคอลัมน์ noDeduct) ใช้แบบเดิม
+  const bomRes = await query(bomSql(true), params).catch(err => {
+    if (/noDeduct/i.test(String(err && err.message))) return query(bomSql(false), params);
+    throw err;
+  });
 
   const byMenu = new Map();
   for (const line of bomRes.recordset) {
@@ -95,17 +98,25 @@ export async function recordStockIn(data) {
   return { success: true, recorded: rows.length };
 }
 
-// บันทึกสูตรทั้งชุด (หน้าจัดการ BOM ส่งมาทั้งตาราง) — เขียนทับของเดิมทั้งหมดเหมือนเดิม
+// บันทึกสูตรทั้งชุด (หน้าจัดการ BOM ส่งมาทั้งตาราง) — เขียนทับสูตรที่ตั้งเองใน POS ทั้งหมด
+// ยกเว้นสูตรที่ดึงจาก Office (source = 'office') และเมนูที่ผูกกับ Office แล้ว — แก้ที่ Office เท่านั้น (ดู bomOffice.js)
 export async function saveBOM(data) {
-  const rows = (data.rows || []).map(r => ([
+  const linked = new Set((await query('SELECT menuId FROM dbo.MenuQcrdLink').catch(() => ({ recordset: [] })))
+    .recordset.map(r => String(r.menuId)));
+  const rows = (data.rows || []).filter(r => !linked.has(toText(r.menuId))).map(r => ([
     toText(r.menuId), toText(r.menuName), toText(r.menuNameEn), toText(r.ingId), toText(r.ingName),
     Number(r.qty) || 0, toText(r.unit), Number(r.costPerUnit) || 0, toText(r.note)
   ]));
   await withTransaction(async (runner) => {
-    await runner('DELETE FROM dbo.Bom');
+    try {
+      await runner(`DELETE FROM dbo.Bom WHERE ISNULL(source, '') <> 'office'`);
+    } catch (err) {
+      if (!/source/i.test(String(err && err.message))) throw err;
+      await runner('DELETE FROM dbo.Bom');   // ฐานที่ยังไม่ได้รัน sql:init — ยังไม่มีสูตรจาก Office
+    }
     await insertRows('Bom', BOM_COLS, rows, runner);
   });
-  return { success: true, saved: rows.length };
+  return { success: true, saved: rows.length, skippedOffice: linked.size };
 }
 
 export async function upsertIngredient(data) {
