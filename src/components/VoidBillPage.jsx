@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, RefreshCw, Search, Ban, AlertTriangle, Pencil, Trash2, Minus, Plus, RotateCcw, Printer } from 'lucide-react';
+import { X, RefreshCw, Search, Ban, AlertTriangle, Pencil, Trash2, Minus, Plus, RotateCcw, Printer, Eye } from 'lucide-react';
 import { API_URL } from '../utils/api';
 import { menuCategoryLookup, discountAmount as calcDiscount } from '../utils/discount';
 
@@ -42,6 +42,7 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
   const [formError, setFormError] = useState('');
   const [done, setDone] = useState(null);          // ผลการยกเลิกล่าสุด
   const [editing, setEditing] = useState(null);    // บิลที่กำลังแก้ไข (หน้าตัวอย่าง)
+  const [viewing, setViewing] = useState(null);    // บิลที่กดดู (ดูอย่างเดียว ไม่พิมพ์)
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -215,12 +216,22 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
                   <Printer size={15} /> ใบยกเลิก
                 </button>
               )}
-              {!b.cancelled && onPrintPreBill && (
-                <button onClick={() => printStatement(b)} disabled={printing === b.orderNumber} title="พิมพ์ใบแจ้งยอด (QR ยอดปัจจุบัน)"
-                  style={{ ...btn('#fff', '#334155', '#cbd5e1'), padding: '0.55rem 0.65rem', opacity: printing === b.orderNumber ? 0.5 : 1 }}>
-                  <Printer size={15} />
-                </button>
-              )}
+              <button onClick={() => setViewing(b)} title="ดูบิล"
+                style={{ ...btn('#fff', '#334155', '#cbd5e1'), padding: '0.55rem 0.65rem' }}>
+                <Eye size={15} />
+              </button>
+              {!b.cancelled && onPrintPreBill && (() => {
+                // พิมพ์ใบแจ้งยอดซ้ำได้เฉพาะบิลที่แก้ไขแล้ว (กรณีพิมพ์ใบใหม่หลังแก้ไขไม่ออก) · บิลปกติดูได้ด้วยปุ่มลูกตา
+                const canReprint = !!(b.edits && b.edits.length);
+                const off = !canReprint || printing === b.orderNumber;
+                return (
+                  <button onClick={() => canReprint && printStatement(b)} disabled={off}
+                    title={canReprint ? 'พิมพ์ใบแจ้งยอดใหม่ (QR ยอดหลังแก้ไข)' : 'พิมพ์ซ้ำได้เฉพาะบิลที่แก้ไขแล้ว · กดลูกตาเพื่อดูบิล'}
+                    style={{ ...btn(canReprint ? '#fff' : '#f1f5f9', canReprint ? '#334155' : '#cbd5e1', canReprint ? '#cbd5e1' : '#e2e8f0'), padding: '0.55rem 0.65rem', cursor: canReprint ? 'pointer' : 'not-allowed', opacity: printing === b.orderNumber ? 0.5 : 1 }}>
+                    <Printer size={15} />
+                  </button>
+                );
+              })()}
               {!b.cancelled && (
                 <button onClick={() => setEditing(b)} disabled={!!b.taxInvoiceNo}
                   title={b.taxInvoiceNo ? 'ยกเลิกใบกำกับภาษีก่อน' : (b.editBlocked || '')}
@@ -239,6 +250,8 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
           ))}
         </div>
       </div>
+
+      {viewing && <BillViewModal bill={viewing} onClose={() => setViewing(null)} />}
 
       {editing && <EditBillModal bill={editing} discounts={discounts} settings={settings} menu={menu} branchId={branchId} onPrintPreBill={onPrintPreBill} canDiscount={canDiscount}
         onClose={() => setEditing(null)} onDone={(r) => { setEditing(null); setDone({ ...r, edited: true, total: r.newTotal }); load(); }} />}
@@ -456,6 +469,73 @@ function EditBillModal({ bill, discounts = [], settings = {}, menu = [], branchI
           </button>
         </div>
         </>)}
+      </div>
+    </div>
+  );
+}
+
+// ── ดูบิล (อ่านอย่างเดียว ไม่พิมพ์) ──
+function BillViewModal({ bill: b, onClose }) {
+  const row = (k, v, style = {}) => <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', ...style }}><span style={{ color: '#64748b' }}>{k}</span><span style={{ textAlign: 'right' }}>{v}</span></div>;
+  const itemsTotal = b.items.reduce((t, i) => t + (Number(i.price) || 0), 0);
+  const extra = Math.round((Number(b.total) - itemsTotal + (b.discount ? Number(b.discount.amount) || 0 : 0)) * 100) / 100;
+  return (
+    <div style={{ ...overlay, zIndex: 950, alignItems: 'center' }} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <div style={{ ...panel, maxWidth: 440, padding: 0, overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.9rem 1.1rem', borderBottom: '1px solid #e2e8f0' }}>
+          <Eye size={20} color="#334155" />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, textDecoration: b.cancelled ? 'line-through' : 'none' }}>บิล {b.orderNumber}</div>
+            <div style={{ fontSize: '0.78rem', color: '#64748b' }}>ดูอย่างเดียว · ไม่พิมพ์</div>
+          </div>
+          {b.cancelled && <span style={badge('#991b1b', '#fee2e2')}>ยกเลิกแล้ว</span>}
+          {!b.cancelled && b.edits && b.edits.length > 0 && <span style={badge('#0369a1', '#e0f2fe')}>แก้ไข {b.edits.length} ครั้ง</span>}
+          <button onClick={onClose} title="ปิด" style={{ ...btn('#fff', '#334155', '#cbd5e1'), padding: '0.4rem 0.55rem' }}><X size={16} /></button>
+        </div>
+
+        <div style={{ padding: '0.8rem 1.1rem', fontSize: '0.86rem', lineHeight: 1.7 }}>
+          {row('เวลา', <b>{timeOf(b.timestamp)}</b>)}
+          {b.tableNo ? row('โต๊ะ', <b>{b.tableNo}</b>) : null}
+          {row('ชำระด้วย', <b>{b.paymentMethod || '—'}</b>)}
+          {b.staff ? row('พนักงาน', b.staff) : null}
+          {b.memberId ? row('สมาชิก', <>{b.memberId}{b.points ? ` · +${b.points} แต้ม` : ''}</>) : null}
+          {b.taxInvoiceNo ? row('ใบกำกับภาษี', b.taxInvoiceNo) : null}
+
+          <div style={{ borderTop: '1px dashed #cbd5e1', margin: '0.55rem 0', paddingTop: '0.5rem' }}>
+            {b.items.length === 0 && <div style={{ color: '#94a3b8' }}>—</div>}
+            {b.items.map((i, k) => (
+              <div key={k} style={{ padding: '0.15rem 0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem' }}>
+                  <span style={{ fontWeight: 600 }}>{i.name}{i.qty > 1 ? <span style={{ color: '#64748b', fontWeight: 500 }}> ×{i.qty}</span> : null}</span>
+                  <span>{baht(i.price)}</span>
+                </div>
+                {i.options && i.options.length > 0 && <div style={{ fontSize: '0.76rem', color: '#64748b', lineHeight: 1.45 }}>↳ {i.options.join(', ')}</div>}
+              </div>
+            ))}
+          </div>
+
+          <div style={{ borderTop: '1px dashed #cbd5e1', paddingTop: '0.45rem' }}>
+            {row('รวมรายการ', baht(itemsTotal))}
+            {b.discount ? row(`ส่วนลด ${b.discount.name}`, <span style={{ color: '#16a34a' }}>-{baht(b.discount.amount)}</span>) : null}
+            {Math.abs(extra) > 0.005 ? row('เซอร์วิสชาร์จ / VAT', `${extra > 0 ? '+' : ''}${baht(extra)}`) : null}
+            {row(<b style={{ color: '#0f172a' }}>ยอดชำระ</b>, <b style={{ fontSize: '1.15rem', color: b.cancelled ? '#94a3b8' : '#0f172a' }}>฿{baht(b.total)}</b>, { marginTop: '0.2rem' })}
+          </div>
+
+          {b.edits && b.edits.length > 0 && (
+            <div style={{ marginTop: '0.6rem', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e3a8a', borderRadius: 10, padding: '0.5rem 0.7rem', fontSize: '0.78rem', lineHeight: 1.55 }}>
+              {b.edits.map(e => <div key={e.no}>แก้ไขครั้งที่ {e.no} · {timeOf(e.at)} โดย {e.by || '—'} · ฿{baht(e.oldTotal)} → ฿{baht(e.newTotal)} · {e.reason}</div>)}
+            </div>
+          )}
+          {b.cancelled && b.void && (
+            <div style={{ marginTop: '0.6rem', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 10, padding: '0.5rem 0.7rem', fontSize: '0.78rem', lineHeight: 1.55 }}>
+              ยกเลิก {timeOf(b.void.at)} โดย {b.void.by || '—'} · หมายเหตุ: <b>{b.void.reason}</b>
+            </div>
+          )}
+        </div>
+
+        <div style={{ padding: '0 1.1rem 1rem' }}>
+          <button onClick={onClose} style={{ ...btn('#fff', '#334155', '#cbd5e1'), width: '100%', justifyContent: 'center' }}>ปิด</button>
+        </div>
       </div>
     </div>
   );
