@@ -123,3 +123,9 @@
 .bo-table tr.bo-wdsub td { background: #fffbeb; font-size: 0.8rem; color: #475569; }
 .bo-wdchip { display: inline-block; background: #fff; border: 1px solid #fed7aa; border-radius: 7px; padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 0.78rem; white-space: nowrap; }
 .bo-wdchip b { color: #c2410c; }
+.bo-table th.bo-usecol { width: 1%; white-space: nowrap; color: #0f766e; background: #f0fdfa; border-top: 3px solid #14b8a6; }
+.bo-table th.bo-usecol small { display: block; font-size: 0.7rem; font-weight: 600; }
+.bo-table td.bo-usecol { background: #f0fdfa; white-space: nowrap; }
+.bo-table td.bo-usecol b { font-size: 0.95rem; color: #0f766e; }
+.bo-table td.bo-usecol b.neg { color: #dc2626; }
+.bo-table td.bo-usecol small { display: block; color: #94a3b8; font-size: 0.72rem; line-height: 1.2; }

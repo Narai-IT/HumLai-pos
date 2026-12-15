@@ -100,8 +100,31 @@ export function useWithdrawQty(branch, items) {
 
   const toggle = (code) => setOpen(o => (o === code ? '' : code));
   const head = (
-    <th className="r bo-wdcol">📦 เบิกจริง{linked && <small>{ddmm(data.from)} – {ddmm(data.to)}</small>}</th>
+    <>
+      <th className="r bo-wdcol">📦 เบิกจริง{linked && <small>{ddmm(data.from)} – {ddmm(data.to)}</small>}</th>
+      <th className="r bo-usecol">🧾 สรุปใช้<small>คงเหลือ − เบิก</small></th>
+    </>
   );
+  // ยอดเบิกในหน่วยเดียวกับรายการนับ (ใบเบิกคนละหน่วย = ลบกันไม่ได้)
+  const wdQtyOf = (item) => {
+    const g = byCode.get(String(item.code));
+    if (!g) return 0;
+    const u = g.units.find(x => x.unit === item.unit) || (g.units.length === 1 && !item.unit ? g.units[0] : null);
+    return u ? u.qty : null;
+  };
+  // ช่อง "สรุปใช้" = คงเหลือปัจจุบัน (กรอกวันนี้ · ไม่กรอก = นับครั้งก่อน) − ยอดเบิกในช่วงที่ดึง
+  const useCell = (item, have, haveLabel) => {
+    if (!linked || have === null || have === undefined) return <td className="r bo-usecol"><span className="bo-mut">-</span></td>;
+    const w = wdQtyOf(item);
+    if (w === null) return <td className="r bo-usecol"><span className="bo-mut" title="หน่วยในใบเบิกไม่ตรงกับหน่วยที่นับ">หน่วยไม่ตรง</span></td>;
+    const v = Math.round((have - w) * 1000) / 1000;
+    return (
+      <td className="r bo-usecol">
+        <b className={v < 0 ? 'neg' : ''}>{qtyFmt(v)}</b>
+        <small>{qtyFmt(have)} {haveLabel} − เบิก {qtyFmt(w)}</small>
+      </td>
+    );
+  };
   const cell = (item) => {
     const g = byCode.get(String(item.code));
     if (!linked) return <td className="r bo-wdcol"><span className="bo-mut">-</span></td>;
@@ -123,12 +146,12 @@ export function useWithdrawQty(branch, items) {
     return (
       <tr className="bo-wdsub">
         <td /><td colSpan={before - 1}>↳ เบิกจริงตามใบเบิก ({ddmm(data.from)} – {ddmm(data.to)}) · มูลค่า ฿{money(g.amount)}</td>
-        <td colSpan={after + 1}>
+        <td colSpan={after + 2}>
           {g.rows.map((r, n) => <span key={n} className="bo-wdchip">{ddmm(r.date)} · #{r.invNo} <b>{qtyFmt(r.qty)}</b>{multiUnit ? ` ${r.unit}` : ''}</span>)}
         </td>
       </tr>
     );
   };
 
-  return { bar, head, cell, subRow, linked, has: (code) => byCode.has(String(code)), countInList: inList };
+  return { bar, head, cell, useCell, subRow, linked, has: (code) => byCode.has(String(code)), countInList: inList };
 }
