@@ -2110,6 +2110,7 @@ function App() {
           <WasteRecord
             key="waste"
             mode="waste"
+            branches={branches}
             currentUser={currentUser}
             lang={lang}
             branch={branch}

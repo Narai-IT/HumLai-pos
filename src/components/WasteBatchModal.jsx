@@ -4,7 +4,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, X, Save, Plus, ChevronDown, Search } from 'lucide-react';
 import { API_URL } from '../utils/api';
-import { WASTE_REASONS, WASTE_TYPES } from './wasteTypes';
+import { WASTE_REASONS, WASTE_TYPES, WASTE_ACTIONS } from './wasteTypes';
 
 const MENU_UNITS = ['จาน', 'แก้ว', 'ชิ้น', 'ถ้วย', 'ที่', 'ขวด', 'ถุง', 'กล่อง'];
 const BACKDATE_DAYS = 7;
@@ -77,7 +77,15 @@ function Pick({ groups, value, placeholder, onPick, testId }) {
   );
 }
 
-export default function WasteBatchModal({ menu = [], categories = [], branch, setBranch, currentUser, defaultDate, onClose, onSaved }) {
+export default function WasteBatchModal({ menu = [], categories = [], branches = [], branch, setBranch, currentUser, defaultDate, defaultAction = 'waste', onClose, onSaved }) {
+  // ทิ้ง / โอนไปสาขาอื่น / เหลือ — ใช้กับทุกบรรทัดในรอบนี้
+  const [action, setAction] = useState(WASTE_ACTIONS[defaultAction] ? defaultAction : 'waste');
+  const [toBranch, setToBranch] = useState('');
+  const A = WASTE_ACTIONS[action];
+  // สาขาปลายทางที่โอนไปได้ = สาขาอื่นในรายการสาขา (ไม่รวมสาขาของเครื่องนี้)
+  const otherBranches = useMemo(() => (branches || [])
+    .map(b => ({ id: String(b.id || '').trim(), name: String(b.name || b.id || '').trim() }))
+    .filter(b => b.id && b.id.toLowerCase() !== String(branch || '').trim().toLowerCase()), [branches, branch]);
   const [date, setDate] = useState(defaultDate && defaultDate <= thaiToday() ? defaultDate : thaiToday());
   const [time, setTime] = useState('');
   const [reason, setReason] = useState(WASTE_REASONS[0]);
@@ -150,6 +158,7 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
   const save = async () => {
     if (!String(branch || '').trim()) { setMsg('กรุณากรอกสาขา'); return; }
     if (!ready.length) { setMsg('กรุณาเลือกรายการและกรอกจำนวนอย่างน้อย 1 รายการ'); return; }
+    if (action === 'transfer' && !toBranch) { setMsg('กรุณาเลือกสาขาที่โอนไป'); return; }
     const minDay = addDays(thaiToday(), -BACKDATE_DAYS);
     if (!date || date > thaiToday() || date < minDay) { setMsg(`เลือกวันที่ได้ไม่เกิน ${BACKDATE_DAYS} วันย้อนหลัง`); return; }
     const isToday = date === thaiToday();
@@ -161,6 +170,8 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
       try { localStorage.setItem('waste_branch', String(branch).trim()); } catch { /* ignore */ }
       const body = {
         action: 'saveWasteBatch', branch: String(branch).trim(), timestamp, note: note.trim(), staff: currentUser?.username || 'ไม่ระบุ',
+        // ประเภทการบันทึก — ชื่อคีย์ action ใช้แล้ว (ชื่อคำสั่ง API) จึงส่งเป็น wasteAction แล้วฝั่ง API อ่านเป็น action
+        wasteAction: action, toBranch: action === 'transfer' ? toBranch : '',
         items: ready.map(l => ({ itemType: l.type, id: l.item.id, name: l.item.label, category: l.item.category || '', qty: Number(l.qty), unit: l.unit, reason: l.reason || reason }))
       };
       const json = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => null);
@@ -169,7 +180,7 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
           : `❌ บันทึกไม่สำเร็จ${json && json.error ? `: ${json.error}` : ''}`);
         setSaving(false); return;
       }
-      setMsg(`✅ บันทึก ${json.saved} รายการ${json.stockDeducted ? ` · ตัดสต๊อก ${json.stockDeducted} รายการ` : ''}`);
+      setMsg(`✅ ${A.save} ${json.saved} รายการ${action === 'transfer' ? ` → ${toBranch}` : ''}${json.stockDeducted ? ` · ตัดสต๊อก ${json.stockDeducted} รายการ` : ''}${json.stockReceived ? ` · ${toBranch} รับเข้าสต๊อก ${json.stockReceived} รายการ` : ''}`);
       onSaved(date);
       setTimeout(onClose, 900);
     } catch { setMsg('❌ บันทึกไม่สำเร็จ ตรวจสอบการเชื่อมต่อ'); }
@@ -179,15 +190,24 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
   const PH = { menu: '— เลือกเมนูขาย —', prep: '— เลือกเมนูเตรียม —', ingredient: '— เลือกวัตถุดิบ —' };
   return (
     <div className="wr-back-drop" onClick={() => !saving && onClose()}>
-      <div className="wr-modal wb-modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="บันทึกการทิ้ง">
+      <div className="wr-modal wb-modal" onClick={e => e.stopPropagation()} role="dialog" aria-label={A.title}>
         <div className="wr-modal-head">
-          <h2><Trash2 size={20} /> บันทึกการทิ้ง {ready.length > 0 && <span className="wb-count">{ready.length} รายการ</span>}</h2>
+          <h2><Trash2 size={20} /> {A.title} {ready.length > 0 && <span className="wb-count">{ready.length} รายการ</span>}</h2>
           <button type="button" onClick={onClose} aria-label="ปิด"><X size={22} /></button>
+        </div>
+
+        <div className="wb-actions" role="tablist" aria-label="ประเภทการบันทึก">
+          {Object.entries(WASTE_ACTIONS).map(([k, a]) => (
+            <button key={k} type="button" role="tab" aria-selected={action === k} data-testid={`waste-action-${k}`}
+              className={`wb-action ${k}${action === k ? ' on' : ''}`} onClick={() => { setAction(k); setMsg(''); }}>
+              <b>{a.label}</b><small>{a.hint}</small>
+            </button>
+          ))}
         </div>
 
         <div className="wb-top">
           <div>
-            <label className="wr-lbl">📅 วันที่ทิ้ง *</label>
+            <label className="wr-lbl">📅 วันที่{action === 'leftover' ? 'นับของเหลือ' : action === 'transfer' ? 'โอน' : 'ทิ้ง'} *</label>
             <div className="wb-date">
               <div className="wr-quick">
                 {[['วันนี้', thaiToday()], ['เมื่อวาน', addDays(thaiToday(), -1)]].map(([l, d]) => (
@@ -198,12 +218,29 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
               <input type="time" className="wr-input wb-time" value={time} onChange={e => setTime(e.target.value)} aria-label="เวลา" />
             </div>
           </div>
-          <div>
-            <label className="wr-lbl">สาเหตุ (ใช้กับทุกรายการ · แก้รายบรรทัดได้)</label>
-            <select className="wr-input" value={reason} onChange={e => setReason(e.target.value)} aria-label="สาเหตุหลัก">
-              {WASTE_REASONS.map(r => <option key={r}>{r}</option>)}
-            </select>
-          </div>
+          {action === 'waste' && (
+            <div>
+              <label className="wr-lbl">สาเหตุ (ใช้กับทุกรายการ · แก้รายบรรทัดได้)</label>
+              <select className="wr-input" value={reason} onChange={e => setReason(e.target.value)} aria-label="สาเหตุหลัก">
+                {WASTE_REASONS.map(r => <option key={r}>{r}</option>)}
+              </select>
+            </div>
+          )}
+          {action === 'transfer' && (
+            <div>
+              <label className="wr-lbl">🔁 โอนไปสาขา *</label>
+              <select className="wr-input wb-to" value={toBranch} onChange={e => setToBranch(e.target.value)} aria-label="โอนไปสาขา" data-testid="waste-to-branch">
+                <option value="">— เลือกสาขาปลายทาง —</option>
+                {otherBranches.map(b => <option key={b.id} value={b.id}>{b.name === b.id ? b.id : `${b.name} (${b.id})`}</option>)}
+              </select>
+            </div>
+          )}
+          {action === 'leftover' && (
+            <div>
+              <label className="wr-lbl">📦 ของเหลือ</label>
+              <div className="wr-input wb-note-box">ใส่จำนวนที่ยังเหลืออยู่ · ไม่ตัดสต๊อก</div>
+            </div>
+          )}
           <div>
             <label className="wr-lbl">สาขา *</label>
             <input className="wr-input" value={branch} onChange={e => setBranch(e.target.value)} onBlur={() => loadOptions(branch)} placeholder="รหัสสาขา เช่น UHC" aria-label="สาขา" />
@@ -215,8 +252,8 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
           <div className="wr-msg">สาขา "{branch}" ไม่มีในรายการสาขา — ทิ้งวัตถุดิบ (ตัดสต๊อก) ไม่ได้ แก้ช่องสาขาให้ตรงรหัสสาขา</div>
         )}
 
-        <label className="wr-lbl">รายการที่ทิ้ง *</label>
-        <div className="wb-head"><span>ประเภท</span><span>รายการ</span><span>จำนวน</span><span>หน่วย</span><span>สาเหตุ</span><span className="r">มูลค่า</span><span /></div>
+        <label className="wr-lbl">รายการที่{action === 'leftover' ? 'เหลือ' : action === 'transfer' ? 'โอน' : 'ทิ้ง'} *</label>
+        <div className="wb-head"><span>ประเภท</span><span>รายการ</span><span>{action === 'leftover' ? 'เหลือ' : 'จำนวน'}</span><span>หน่วย</span><span>{action === 'waste' ? 'สาเหตุ' : action === 'transfer' ? 'โอนไป' : ''}</span><span className="r">มูลค่า</span><span /></div>
         {lines.map((l, idx) => {
           const v = valueOf(l);
           const it = l.item;
@@ -236,9 +273,13 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
                 {!unitsOf(l).length && <option value="">—</option>}
                 {unitsOf(l).map(u => <option key={u}>{u}</option>)}
               </select>
-              <select className="wr-input wb-reason" value={l.reason || reason} onChange={e => setLine(l.key, { reason: e.target.value === reason ? '' : e.target.value })} aria-label="สาเหตุ">
-                {WASTE_REASONS.map(r => <option key={r}>{r}</option>)}
-              </select>
+              {action === 'waste' ? (
+                <select className="wr-input wb-reason" value={l.reason || reason} onChange={e => setLine(l.key, { reason: e.target.value === reason ? '' : e.target.value })} aria-label="สาเหตุ">
+                  {WASTE_REASONS.map(r => <option key={r}>{r}</option>)}
+                </select>
+              ) : (
+                <span className={`wb-reason wb-tag ${action}`}>{action === 'transfer' ? `→ ${toBranch || 'เลือกสาขา'}` : '📦 เหลือ'}</span>
+              )}
               <span className={`wb-val${v == null ? ' none' : ''}`}>{v == null ? '—' : baht(v)}</span>
               <button type="button" className="wb-del" onClick={() => removeLine(l.key)} aria-label="ลบบรรทัด"><X size={16} /></button>
               {it && l.type === 'ingredient' && fromOrder && (
@@ -246,10 +287,14 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
                   {it.cost != null ? `ราคา ${baht(it.cost)}/${it.unit} · ` : 'ไม่มีราคาในระบบเบิกของ · '}{it.stock != null ? `นับล่าสุด ${fmt(it.stock)} ${it.unit}${it.stockAt ? ` (${it.stockAt})` : ''} · ` : ''}ไม่ตัดสต๊อก (ยอดคงเหลือมาจากการนับ)
                 </div>
               )}
-              {it && l.type === 'ingredient' && !fromOrder && it.stock != null && Number(l.qty) > 0 && (
+              {it && l.type === 'ingredient' && !fromOrder && it.stock != null && Number(l.qty) > 0 && action !== 'leftover' && (
                 <div className="wb-info">
                   คงเหลือ {fmt(it.stock)} {it.unit} · <b className="cut">ตัดสต๊อก −{fmt(l.unit === it.useUnit && it.useUnit !== it.unit ? Number(l.qty) / (it.factor || 1) : Number(l.qty))} {it.unit}</b>
+                  {action === 'transfer' && toBranch && <> · <b className="add">{toBranch} รับเข้า +{fmt(l.unit === it.useUnit && it.useUnit !== it.unit ? Number(l.qty) / (it.factor || 1) : Number(l.qty))} {it.unit}</b></>}
                 </div>
+              )}
+              {it && l.type === 'ingredient' && !fromOrder && it.stock != null && Number(l.qty) > 0 && action === 'leftover' && (
+                <div className="wb-info">ในระบบคงเหลือ {fmt(it.stock)} {it.unit} · นับได้ {fmt(Number(l.qty))} {l.unit} · ไม่ตัดสต๊อก</div>
               )}
               {it && l.type === 'menu' && it.cost == null && <div className="wb-info">เมนูนี้ยังไม่ได้ตั้งสูตร (BOM) — บันทึกได้แต่ไม่มีมูลค่า</div>}
               {it && l.type !== 'ingredient' && Number(l.qty) > 0 && ((l.type === 'menu' ? it.lines : it.recipe) || []).length > 0 && (
@@ -264,14 +309,16 @@ export default function WasteBatchModal({ menu = [], categories = [], branch, se
           ))}
         </div>
 
-        <div className="wb-total">💸 รวมมูลค่าที่ทิ้ง {ready.length} รายการ{pending > 0 && ready.length > 0 ? ` (ยังไม่ครบ ${pending})` : ''}<span>{baht(total)}</span></div>
+        <div className={`wb-total ${action}`}>💸 {A.total} {ready.length} รายการ{pending > 0 && ready.length > 0 ? ` (ยังไม่ครบ ${pending})` : ''}<span>{baht(total)}</span></div>
         <label className="wr-lbl">หมายเหตุ (ถ้ามี)</label>
         <input className="wr-input" value={note} onChange={e => setNote(e.target.value)} placeholder="เช่น ไฟดับช่วงบ่าย ตู้เย็นไม่เย็น" />
-        <p className="wr-hint">พนักงาน: <b className="wr-staff">{currentUser?.username || 'ไม่ระบุ'}</b> · {fromOrder ? `วัตถุดิบ = สินค้าในระบบเบิกของ${opt.shopCode ? ` (${opt.shopCode})` : ''} · บันทึกเป็นมูลค่าที่เสีย ไม่ตัดสต๊อก` : 'ตัดสต๊อกเฉพาะบรรทัดวัตถุดิบ · เมนูขาย/เมนูเตรียมเก็บเป็นมูลค่าที่เสีย'}</p>
+        <p className="wr-hint">พนักงาน: <b className="wr-staff">{currentUser?.username || 'ไม่ระบุ'}</b> · {action === 'leftover' ? 'ของเหลือเก็บเป็นจำนวน/มูลค่าที่เหลือ ไม่ตัดสต๊อก ไม่นับเป็นของเสีย'
+          : action === 'transfer' ? (fromOrder ? 'โอนวัตถุดิบ = บันทึกการโอน ไม่ตัดสต๊อก (ยอดคงเหลือมาจากการนับ)' : 'โอนวัตถุดิบ: ตัดสต๊อกสาขานี้ แล้วรับเข้าสต๊อกสาขาปลายทาง · เมนูขาย/เมนูเตรียมเก็บเป็นบันทึกการโอน · ไม่นับเป็นของเสีย')
+          : fromOrder ? `วัตถุดิบ = สินค้าในระบบเบิกของ${opt.shopCode ? ` (${opt.shopCode})` : ''} · บันทึกเป็นมูลค่าที่เสีย ไม่ตัดสต๊อก` : 'ตัดสต๊อกเฉพาะบรรทัดวัตถุดิบ · เมนูขาย/เมนูเตรียมเก็บเป็นมูลค่าที่เสีย'}</p>
 
         {msg && <div className={`wr-msg${msg.startsWith('✅') ? ' ok' : ''}`}>{msg}</div>}
         <button type="button" className="wr-btn wr-save" onClick={save} disabled={saving || !ready.length}>
-          <Save size={18} /> {saving ? 'กำลังบันทึก...' : `บันทึกการทิ้ง ${ready.length} รายการ · ${baht(total)}`}
+          <Save size={18} /> {saving ? 'กำลังบันทึก...' : `${A.save} ${ready.length} รายการ${action === 'transfer' && toBranch ? ` → ${toBranch}` : ''} · ${baht(total)}`}
         </button>
       </div>
     </div>

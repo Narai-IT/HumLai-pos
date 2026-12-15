@@ -202,17 +202,19 @@ export async function handleGet(action, params) {
       return { success: true, records: await lastRows('LiquorStorage', LIQUOR_COLS, mapLiquor) };
 
     // ?kind=prep → บันทึกการเตรียม / ?kind=count → บันทึกการนับสต็อก / ไม่ส่ง = บันทึกการทิ้ง (แถวเดิมที่ kind ว่างนับเป็นการทิ้ง)
+    // หน้าบันทึกการทิ้งได้ทั้ง ทิ้ง + โอนไปสาขาอื่น (transfer) + ของเหลือ (leftover) — แยกด้วย kind ของแต่ละแถว
     case 'getWasteRecords': {
       const kind = ['prep', 'count'].includes(String(params.kind || '')) ? String(params.kind) : 'waste';
       const prep = kind !== 'waste';
+      const kindSql = prep ? `ISNULL(kind, 'waste') = @kind` : `ISNULL(kind, 'waste') IN ('waste', 'transfer', 'leftover')`;
       try {
         // CreatedAt = เวลาที่กดบันทึกจริง (หน้าเว็บบอกว่ารายการไหนลงย้อนหลัง) · ยังไม่ได้รัน sql:init = ไม่มีคอลัมน์นี้
         const sel = (extra) => query(
           `SELECT RowId, ${WASTE_COLS_KIND}${extra} FROM (SELECT TOP (1000) RowId, ${WASTE_COLS_KIND}${extra} FROM dbo.Waste
-             WHERE ISNULL(kind, 'waste') = @kind ORDER BY RowId DESC) t ORDER BY RowId ASC`,
+             WHERE ${kindSql} ORDER BY RowId DESC) t ORDER BY RowId ASC`,
           { kind });
-        const res = await sel(', CreatedAt, [Value]').catch(() => sel(', CreatedAt')).catch(() => sel(''));
-        return { success: true, records: res.recordset.map(r => ({ ...mapWaste(r), id: r.RowId, createdAt: r.CreatedAt instanceof Date ? r.CreatedAt.toISOString() : '',
+        const res = await sel(', CreatedAt, [Value], ToBranch').catch(() => sel(', CreatedAt, [Value]')).catch(() => sel(', CreatedAt')).catch(() => sel(''));
+        return { success: true, records: res.recordset.map(r => ({ ...mapWaste(r), kind: r.kind || 'waste', toBranch: r.ToBranch || '', id: r.RowId, createdAt: r.CreatedAt instanceof Date ? r.CreatedAt.toISOString() : '',
           value: r.Value === null || r.Value === undefined ? null : Number(r.Value) })) };
       } catch {
         // ยังไม่ได้รัน sql:init (ไม่มีคอลัมน์ kind) → ทุกแถวคือการทิ้ง

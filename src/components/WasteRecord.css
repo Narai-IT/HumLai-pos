@@ -146,7 +146,30 @@
 .wb-total { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 10px 14px; background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 12px; font-weight: 800; color: #b91c1c; }
 .wb-total span { margin-left: auto; font-size: 1.2rem; }
 .wr-val { font-size: 0.76rem; color: #b91c1c; font-weight: 800; }
+/* ประเภทการบันทึก: ทิ้ง / โอนไปสาขาอื่น / เหลือ */
+.wb-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 6px; }
+.wb-action { text-align: left; border: 2px solid #e2e8f0; border-radius: 12px; padding: 8px 12px; background: #fff; font: inherit; cursor: pointer; color: #1f2937; }
+.wb-action b { display: block; font-size: 0.95rem; }
+.wb-action small { display: block; font-weight: 600; color: #64748b; font-size: 0.72rem; }
+.wb-action.waste.on { border-color: #ef4444; background: #fef2f2; color: #b91c1c; }
+.wb-action.transfer.on { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; }
+.wb-action.leftover.on { border-color: #16a34a; background: #f0fdf4; color: #15803d; }
+.wb-to { border-color: #93c5fd; }
+.wb-note-box { display: flex; align-items: center; background: #f0fdf4; border-color: #bbf7d0; color: #15803d; font-weight: 700; font-size: 0.85rem; }
+.wb-tag { display: inline-flex; align-items: center; justify-content: center; height: 36px; border-radius: 8px; font-weight: 800; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
+.wb-tag.transfer { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+.wb-tag.leftover { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+.wb-info .add { color: #1d4ed8; }
+.wb-total.transfer { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.wb-total.leftover { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+.wr-kind { display: inline-block; border-radius: 6px; font-size: 0.72rem; font-weight: 800; padding: 1px 7px; margin-right: 4px; white-space: nowrap; }
+.wr-kind.waste { background: #fef2f2; color: #b91c1c; }
+.wr-kind.transfer { background: #eff6ff; color: #1d4ed8; }
+.wr-kind.leftover { background: #f0fdf4; color: #15803d; }
 @media (max-width: 760px) {
+  .wb-actions { grid-template-columns: 1fr 1fr 1fr; }
+  .wb-action { padding: 7px 8px; }
+  .wb-action small { display: none; }
   .wb-top { grid-template-columns: 1fr; }
   .wb-date { flex-wrap: wrap; }
   .wb-date .wr-quick { flex-basis: 100%; }

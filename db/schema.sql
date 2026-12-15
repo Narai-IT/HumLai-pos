@@ -1096,6 +1096,10 @@ GO
 IF COL_LENGTH('dbo.Waste', 'Value') IS NULL
   ALTER TABLE dbo.Waste ADD [Value] DECIMAL(18,2) NULL;
 GO
+-- หน้าบันทึกการทิ้ง: kind = transfer (โอนไปสาขาอื่น) เก็บสาขาปลายทางไว้ที่นี่ · kind = leftover = ของเหลือ
+IF COL_LENGTH('dbo.Waste', 'ToBranch') IS NULL
+  ALTER TABLE dbo.Waste ADD ToBranch NVARCHAR(120) NULL;
+GO
 
 -- ─────────────────────────────────────────
 -- แผนเตรียมล่วงหน้า (หน้าบันทึกการเตรียม · api/_lib/prep.js)

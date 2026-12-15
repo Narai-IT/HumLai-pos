@@ -71,11 +71,22 @@ export async function getWasteOptions(params = {}) {
   };
 }
 
+// action: waste = ทิ้ง · transfer = โอนไปสาขาอื่น (ต้องมีสาขาปลายทาง) · leftover = ของเหลือ (บันทึกจำนวนที่เหลือ ไม่ตัดสต๊อก)
+// เก็บในตาราง Waste คนละ kind — รายงานการทิ้งเดิมนับเฉพาะ kind = waste
+export const WASTE_ACTIONS = ['waste', 'transfer', 'leftover'];
+
 export async function saveWasteBatch(data) {
   const staff = str(data.staff).slice(0, 120) || 'ไม่ระบุ';
   // พนักงานที่ผูกสาขา: auth.js ใส่ branchId ของ token มาให้ (กันลงสาขาอื่น)
   const branch = str(data.branchId || data.branch).slice(0, 120);
   if (!branch) return fail('กรุณากรอกสาขา');
+  const action = WASTE_ACTIONS.includes(data.wasteAction) ? data.wasteAction : 'waste';   // data.action = ชื่อคำสั่ง API (saveWasteBatch)
+  const toBranch = action === 'transfer' ? str(data.toBranch).slice(0, 120) : '';
+  if (action === 'transfer') {
+    if (!toBranch) return fail('กรุณาเลือกสาขาที่โอนไป');
+    if (toBranch.toLowerCase() === branch.toLowerCase()) return fail('สาขาที่โอนไปต้องไม่ใช่สาขาเดียวกัน');
+    if (!(await isKnownBranch(toBranch))) return fail(`สาขา "${toBranch}" ไม่มีในรายการสาขา`);
+  }
   const ts = str(data.timestamp) || thaiTimeISO();
   const at = new Date(ts).getTime();
   if (!Number.isFinite(at)) return fail('วันเวลาไม่ถูกต้อง');
@@ -89,23 +100,29 @@ export async function saveWasteBatch(data) {
   if (list.length > MAX_LINES) return fail(`บันทึกได้ครั้งละไม่เกิน ${MAX_LINES} รายการ`);
 
   // ตัดสต๊อกต้องรู้สาขาจริง — ช่องสาขาพิมพ์เองได้ ไม่ตรงรายการสาขา = ไม่ตัดผิดสาขา
-  const ingLines = list.filter(i => i.itemType === 'ingredient');
+  // ของเหลือไม่ยุ่งกับสต๊อก (แค่บันทึกว่าเหลือเท่าไหร่)
+  const ingLines = action === 'leftover' ? [] : list.filter(i => i.itemType === 'ingredient');
+  const ingAll = list.filter(i => i.itemType === 'ingredient');
   // วัตถุดิบจากระบบเบิกของ: ราคาจากรายการล่าสุดของระบบเบิกของ · ไม่ตัดสต๊อก
   let order = null;
-  if (ingLines.length) {
+  if (ingAll.length) {
     const sheet = await getOrderSheet({ branch }).catch((e) => ({ success: false, linked: true, error: e.message }));
     if (sheet.linked) {
       if (sheet.success === false) return fail(`โหลดรายการจากระบบเบิกของไม่ได้: ${sheet.error || ''}`);
       order = new Map((sheet.items || []).map(it => [it.code, it]));
     }
   }
-  let stockBranch = null;
+  let stockBranch = null; let toStockBranch = null;
   if (ingLines.length && !order && await isKnownBranch(branch)) {
     const all = (await query(`SELECT id FROM dbo.Branches`)).recordset.map(r => String(r.id).trim());
     stockBranch = all.find(id => id.toLowerCase() === branch.toLowerCase()) || null;
+    if (toBranch) toStockBranch = all.find(id => id.toLowerCase() === toBranch.toLowerCase()) || null;
   }
   if (ingLines.length && !order && !stockBranch) {
     return fail(`สาขา "${branch}" ไม่มีในรายการสาขา — ตัดสต๊อกวัตถุดิบไม่ได้ แก้ช่องสาขาให้ตรงรหัสสาขา (เช่น UHC)`);
+  }
+  if (action === 'transfer' && ingLines.length && !order && !toStockBranch) {
+    return fail(`สาขา "${toBranch}" ไม่มีในรายการสาขา — โอนวัตถุดิบเข้าสต๊อกสาขาปลายทางไม่ได้`);
   }
 
   const [menu, prep] = await Promise.all([
@@ -114,18 +131,18 @@ export async function saveWasteBatch(data) {
   ]);
   const prepBy = new Map((prep.items || []).map(it => [it.name, it]));
   const ings = new Map();
-  if (ingLines.length && !order) {
-    const p = {}; const ids = [...new Set(ingLines.map(i => str(i.id)))].map((id, k) => { p[`i${k}`] = id; return `@i${k}`; });
+  if (ingAll.length && !order) {
+    const p = {}; const ids = [...new Set(ingAll.map(i => str(i.id)))].map((id, k) => { p[`i${k}`] = id; return `@i${k}`; });
     const r = await query(`SELECT id, name, unit, category, costPerUnit, purchaseUnit, unitsPerPurchase FROM dbo.Ingredients WHERE id IN (${ids.join(',')})`, p);
     for (const x of r.recordset) ings.set(String(x.id), x);
   }
 
   const local = toThaiClock(ts);
   const extra = str(data.note).slice(0, 300);
-  const wasteRows = []; const stockRows = [];
+  const wasteRows = []; const stockRows = []; const inRows = [];
   let total = 0;
   for (const i of list) {
-    const reason = (str(i.reason) || 'อื่น ๆ').slice(0, 100);
+    const reason = (action === 'transfer' ? `โอนไป ${toBranch}` : action === 'leftover' ? 'เหลือ' : (str(i.reason) || 'อื่น ๆ')).slice(0, 100);
     const note = extra ? `${reason} · ${extra}` : reason;
     let value = null; let unit = str(i.unit).slice(0, 40); let category = str(i.category).slice(0, 100); let code = '';
     if (i.itemType === 'menu') {
@@ -149,20 +166,29 @@ export async function saveWasteBatch(data) {
       const usage = round(unit && unit === str(ing.unit) && unit !== countUnit ? i.qty : i.qty * factor, 4);
       unit = unit || countUnit; category = category || str(ing.category);
       value = round(usage * num(ing.costPerUnit));
-      // tableNo = ผู้บันทึก · menuName = สาเหตุ (แบบเดียวกับหลังบ้าน > WASTE วัตถุดิบ)
-      stockRows.push([local, 'WASTE', staff.slice(0, 50), null, reason, null, String(ing.id), ing.name || '', usage, ing.unit || '', round(usage * num(ing.costPerUnit), 4), stockBranch]);
+      if (action !== 'leftover') {
+        // tableNo = ผู้บันทึก · menuName = สาเหตุ (แบบเดียวกับหลังบ้าน > WASTE วัตถุดิบ)
+        stockRows.push([local, action === 'transfer' ? 'TRANSFER' : 'WASTE', staff.slice(0, 50), null, reason, null, String(ing.id), ing.name || '', usage, ing.unit || '', round(usage * num(ing.costPerUnit), 4), stockBranch]);
+        // โอน: สาขาปลายทางรับเข้าสต๊อกเท่ากัน ราคาทุนเดิม
+        if (action === 'transfer' && toStockBranch) {
+          inRows.push([local, String(ing.id), ing.name || '', usage, ing.unit || '', num(ing.costPerUnit), round(usage * num(ing.costPerUnit), 2), staff,
+            `รับโอนจาก ${branch}${extra ? ` · ${extra}` : ''}`.slice(0, 300), round(usage / factor, 4), str(ing.purchaseUnit) || str(ing.unit), round(num(ing.costPerUnit) * factor, 4), toStockBranch]);
+        }
+      }
     }
     if (value != null) total += value;
-    wasteRows.push({ row: [ts, branch, i.name.slice(0, 300), category, round(i.qty, 3), unit, note, staff, local, 'waste', i.itemType], code, value });
+    wasteRows.push({ row: [ts, branch, i.name.slice(0, 300), category, round(i.qty, 3), unit, note, staff, local, action, i.itemType], code, value });
   }
 
   const cols = ['timestamp', 'branch', 'itemName', 'category', 'qty', 'unit', 'note', 'staff', 'TsLocal', 'kind', 'itemType'];
-  const hasCols = (await query(`SELECT COL_LENGTH('dbo.Waste', 'SourceCode') AS sc, COL_LENGTH('dbo.Waste', 'Value') AS v`)).recordset[0];
-  const full = [...cols, ...(hasCols.sc ? ['SourceCode'] : []), ...(hasCols.v ? ['Value'] : [])];
-  const rows = wasteRows.map(w => [...w.row, ...(hasCols.sc ? [w.code || null] : []), ...(hasCols.v ? [w.value] : [])]);
+  const hasCols = (await query(`SELECT COL_LENGTH('dbo.Waste', 'SourceCode') AS sc, COL_LENGTH('dbo.Waste', 'Value') AS v, COL_LENGTH('dbo.Waste', 'ToBranch') AS tb`)).recordset[0];
+  // ToBranch = สาขาที่โอนไป (ยังไม่ได้รัน sql:init = ยังมีชื่อสาขาอยู่ในหมายเหตุ "โอนไป …")
+  const full = [...cols, ...(hasCols.sc ? ['SourceCode'] : []), ...(hasCols.v ? ['Value'] : []), ...(hasCols.tb ? ['ToBranch'] : [])];
+  const rows = wasteRows.map(w => [...w.row, ...(hasCols.sc ? [w.code || null] : []), ...(hasCols.v ? [w.value] : []), ...(hasCols.tb ? [toBranch || null] : [])]);
   await withTransaction(async (run) => {
     await insertRows('Waste', full, rows, run);
     if (stockRows.length) await insertRows('StockOut', ['ts', 'orderNumber', 'tableNo', 'menuId', 'menuName', 'menuQty', 'ingId', 'ingName', 'deductQty', 'unit', 'cost', 'BranchId'], stockRows, run);
+    if (inRows.length) await insertRows('StockIn', ['ts', 'ingId', 'ingName', 'usageQty', 'usageUnit', 'costPerUsageUnit', 'total', 'staff', 'note', 'purchaseQty', 'purchaseUnit', 'pricePerPurchase', 'BranchId'], inRows, run);
   }, { isolation: 'READ_COMMITTED' });
-  return { success: true, saved: rows.length, stockDeducted: stockRows.length, total: round(total) };
+  return { success: true, action, saved: rows.length, stockDeducted: stockRows.length, stockReceived: inRows.length, total: round(total) };
 }
