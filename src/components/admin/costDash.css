@@ -1,4 +1,4 @@
-/* แดชบอร์ด: ต้นทุนใบเบิก + รายงานสรุปรายวัน + นับสต๊อก › รายการเบิกแยกไอเทม */
+/* แดชบอร์ด: ต้นทุนใบเบิก + รายงานสรุปรายวัน + นับสต๊อก › คอลัมน์ "เบิกจริง" */
 .cd-grid { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(0, 1.2fr); gap: 12px; align-items: start; }
 .cd-grid > * { min-width: 0; }
 @media (max-width: 1150px) { .cd-grid { grid-template-columns: 1fr; } }
@@ -17,13 +17,9 @@
 .cd-hi { color: #dc2626; font-weight: 800; } .cd-ok { color: #15803d; font-weight: 800; }
 .cd-table td, .cd-table th { font-variant-numeric: tabular-nums; }
 .cd-table tr.sel td { background: #fefce8; }
-.cd-table tr.sub td { background: #fafafa; font-size: 0.8rem; color: #475569; }
 .cd-dow { color: #94a3b8; font-size: 0.72rem; font-weight: 600; margin-left: 4px; }
 .cd-range { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-weight: 700; font-size: 0.86rem; }
 .cd-range .bo-input { width: 150px; }
-.cd-tabs { display: flex; gap: 6px; padding: 8px; }
-.cd-tabs button { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 999px; padding: 7px 14px; font: inherit; font-weight: 800; font-size: 0.9rem; cursor: pointer; color: #475569; }
-.cd-tabs button.on { background: #0f172a; color: #fff; border-color: #0f172a; }
 .cd-modal { width: min(1000px, 100%) !important; padding: 20px 22px !important; }
 .cd-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
 .cd-modal-head h3 { margin: 0 !important; }

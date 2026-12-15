@@ -129,7 +129,7 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
               </button>
             )}
             <div className="cd-cat total"><b>รวมต้นทุนจากใบเบิก</b><b className="cd-red">฿{money(totalWd)}</b><b style={{ textAlign: 'right' }}>{pct(totalWd, totalNet).toFixed(2)}%</b></div>
-            <div className="bo-note">เรียงตามมูลค่าที่เบิก · ดูรายวันของแต่ละไอเทมได้ที่ นับสต๊อกและขอเบิก › รายการเบิกแยกไอเทม</div>
+            <div className="bo-note">เรียงตามมูลค่าที่เบิก · ดูจำนวนเบิกต่อสินค้าได้ที่ นับสต๊อกและขอเบิก › คอลัมน์ "เบิกจริง"</div>
           </>}
         </div>
 

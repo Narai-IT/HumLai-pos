@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageHead, Notice, NumInput } from './shared';
 import { apiGet, apiPost, fmt, thaiToday, addDays, thDate } from './util';
+import { useWithdrawQty } from './WithdrawQty';
 
 const VEG = /ผัก/;   // ผัก/ห้องผักแยกเป็นใบของตัวเอง (กติกาเดียวกับเว็บเบิกของ)
 const roundUp = (q, step) => (step > 0 ? Math.ceil(Math.round(q / step * 1e6) / 1e6) * step : q);
@@ -24,6 +25,7 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
   const [parDraft, setParDraft] = useState({});
 
   const items = sheet.items;
+  const wd = useWithdrawQty(branch, items);   // คอลัมน์ "เบิกจริง" จากใบเบิกที่คลังโอนให้ (เลือกช่วงวันที่เบิก)
   const parCount = items.filter(i => i.par > 0).length;
   const cats = useMemo(() => {
     const m = new Map();
@@ -32,7 +34,7 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
   }, [items]);
   const filled = (id) => counts[id] !== undefined && counts[id] !== '';
   const shown = items.filter(i => (cat === '__filled' ? filled(i.code) || Number(reqs[i.code]) > 0
-    : cat === '__par' ? i.par > 0 : cat === '__need' ? Number(reqs[i.code]) > 0 : !cat || i.category === cat)
+    : cat === '__par' ? i.par > 0 : cat === '__wd' ? wd.has(i.code) : cat === '__need' ? Number(reqs[i.code]) > 0 : !cat || i.category === cat)
     && (!search || (i.code + i.name).toLowerCase().includes(search.toLowerCase())));
   const reqLines = items.filter(i => Number(reqs[i.code]) > 0).map(i => ({ ...i, qty: roundUp(Number(reqs[i.code]), i.requestUnit) }));
   const vegCount = reqLines.filter(i => VEG.test(i.category)).length;
@@ -165,9 +167,12 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
           <button type="button" className={cat === '__par' ? 'on' : ''} onClick={() => setCat('__par')}>มีค่าเติมเต็ม {parCount}</button>
           <button type="button" className={cat === '__need' ? 'on' : ''} onClick={() => setCat('__need')}>ต้องเบิก {reqLines.length}</button>
           <button type="button" className={cat === '__filled' ? 'on' : ''} onClick={() => setCat('__filled')}>กรอกแล้ว {new Set([...Object.keys(counts).filter(filled), ...reqLines.map(i => i.code)]).size}</button>
+          {wd.linked && <button type="button" className={`bo-wdtab ${cat === '__wd' ? 'on' : ''}`} onClick={() => setCat('__wd')}>📦 มีเบิกในช่วงนี้ {wd.countInList}</button>}
           {cats.map(([c, n]) => <button key={c} type="button" className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c} {n}</button>)}
         </div>
       </div>
+
+      {wd.bar}
 
       <div className="bo-card bo-calc">
         <div className="bo-row">
@@ -182,12 +187,13 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
       <div className="bo-card" style={{ padding: 6 }}>
         {!items.length ? <div className="bo-empty">ระบบเบิกของยังไม่มีสินค้าที่ร้านนี้เบิกได้ — ติดต่อผู้ดูแลระบบเบิกของ</div> : (
           <div className="bo-table-wrap"><table className="bo-table">
-            <thead><tr><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th>หน่วย</th><th className="c">เบิกทีละ</th><th className="c">ค่าเติมเต็ม</th><th className="r">นับครั้งก่อน</th><th className="c">กรอกคงเหลือ</th><th className="c">ขอเบิก</th></tr></thead>
+            <thead><tr><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th>หน่วย</th><th className="c">เบิกทีละ</th><th className="c">ค่าเติมเต็ม</th><th className="r">นับครั้งก่อน</th>{wd.head}<th className="c">กรอกคงเหลือ</th><th className="c">ขอเบิก</th></tr></thead>
             <tbody>{shown.map(i => {
               const q = Number(reqs[i.code]);
               const rounded = q > 0 ? roundUp(q, i.requestUnit) : 0;
               return (
-                <tr key={i.code} style={q > 0 ? { background: '#fefce8' } : undefined}>
+                <React.Fragment key={i.code}>
+                <tr style={q > 0 ? { background: '#fefce8' } : undefined}>
                   <td>{i.code}</td><td><b>{i.name}</b></td><td>{i.category || '-'}</td><td>{i.unit}</td>
                   <td className="c">{i.requestUnit > 1 ? fmt(i.requestUnit) : '1'}</td>
                   <td className="c">{parEdit
@@ -197,6 +203,7 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
                       ? <button type="button" className="bo-par-cell" title="แตะเพื่อตั้งค่าเติมเต็ม" onClick={startParEdit}>{i.par > 0 ? <span className="bo-par">{fmt(i.par)}</span> : <span className="bo-mut">ตั้งค่า</span>}</button>
                       : i.par > 0 ? <span className="bo-par">{fmt(i.par)}</span> : <span className="bo-mut">-</span>}</td>
                   <td className="r">{i.lastCount ? <>{fmt(i.lastCount.qty)}<span className="bo-mut">{ddmm(i.lastCount.at)} · {i.lastCount.staff}</span></> : '-'}</td>
+                  {wd.cell(i)}
                   <td className="c"><NumInput value={counts[i.code] ?? ''} placeholder="จำนวน" className={filled(i.code) ? 'filled' : ''}
                     onChange={v => setCounts(c => ({ ...c, [i.code]: v }))} aria-label={`คงเหลือ ${i.name}`} /></td>
                   <td className="c"><NumInput value={reqs[i.code] ?? ''} placeholder="-" className={`req ${q > 0 ? 'filled' : ''}`}
@@ -204,6 +211,8 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
                     {rounded !== q && q > 0 && <span className="bo-mut">ส่ง {fmt(rounded)}</span>}
                     {info[i.code] && <span className="bo-mut" style={info[i.code].warn ? { color: '#b45309', fontWeight: 800 } : undefined}>{info[i.code].text}</span>}</td>
                 </tr>
+                {wd.subRow(i, 7, 2)}
+                </React.Fragment>
               );
             })}</tbody>
           </table></div>

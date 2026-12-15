@@ -105,3 +105,21 @@
 .bo-order-done { border: 2px solid #6ee7b7; background: #ecfdf5; border-radius: 12px; padding: 10px; text-align: center; color: #047857; display: flex; flex-direction: column; gap: 2px; }
 .bo-order-done b { font-size: 1.5rem; font-family: ui-monospace, monospace; letter-spacing: 1px; }
 .bo-order-modal .bo-modal-actions { padding: 10px 18px 14px; margin: 0; border-top: 1px solid #f1f5f9; }
+
+/* นับสต๊อก › ยอดเบิกจริงจากใบเบิก (คอลัมน์ "เบิกจริง") */
+.bo-wdbar { background: #fff7ed; border-color: #fed7aa; }
+.bo-wdsum { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 0.85rem; color: #475569; }
+.bo-wdsum b { color: var(--text-main); }
+.bo-tabs button.bo-wdtab { color: #c2410c; }
+.bo-tabs button.bo-wdtab.on { color: #fff; }
+.bo-table th.bo-wdcol { width: 1%; white-space: nowrap; color: #c2410c; background: #fff7ed; border-top: 3px solid #f97316; }
+.bo-table th.bo-wdcol small { display: block; font-size: 0.7rem; font-weight: 600; }
+.bo-table td.bo-wdcol { background: #fff7ed; }
+.bo-wdbtn { border: none; background: none; font: inherit; color: inherit; cursor: pointer; padding: 2px 0; text-align: right; }
+.bo-wdbtn .q { display: block; white-space: nowrap; }
+.bo-wdbtn .q b { font-size: 0.95rem; }
+.bo-wdbtn small { display: block; color: #94a3b8; font-size: 0.72rem; line-height: 1.2; white-space: nowrap; }
+.bo-wdbtn:hover .q b { color: #c2410c; text-decoration: underline; }
+.bo-table tr.bo-wdsub td { background: #fffbeb; font-size: 0.8rem; color: #475569; }
+.bo-wdchip { display: inline-block; background: #fff; border: 1px solid #fed7aa; border-radius: 7px; padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 0.78rem; white-space: nowrap; }
+.bo-wdchip b { color: #c2410c; }

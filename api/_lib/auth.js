@@ -149,7 +149,7 @@ const ALWAYS_LOGIN = new Set(['setMenuSoldOut', 'setKioskClosed', 'voidBill', 'e
   'getEmployees', 'saveEmployee', 'saveSchedule',
   // ส่งใบเบิกเข้าระบบเบิกของในนามร้าน — คนนอกยิงผ่าน Tunnel ไม่ได้แม้ร้านไม่ได้เปิดบังคับล็อกอิน
   'getOrderSheet', 'saveOrderCount', 'getOrderHistory', 'saveOrderPar',
-  // ต้นทุนใบเบิก (ราคาสินค้าจากคลัง) — แดชบอร์ด / นับสต๊อก › รายการเบิกแยกไอเทม
+  // ต้นทุนใบเบิก (ราคาสินค้าจากคลัง) — แดชบอร์ด / นับสต๊อก › คอลัมน์ "เบิกจริง"
   'getWithdrawCost',
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
   'getWasteOptions',
