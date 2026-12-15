@@ -299,6 +299,12 @@ const printDailyClose = (printer, r, L = layout()) => {
   if (Number(r.card)) row('บัตรเครดิต', money2(r.card));
   if (Number(r.voucher)) row('Voucher', money2(r.voucher));
   rule();
+  // แยกตามประเภทโต๊ะ: ทานที่ร้าน / ห่อกลับบ้าน / เดลิเวอรี่ (หน้าเว็บรุ่นเก่าไม่ส่งมา = ไม่พิมพ์หัวข้อนี้)
+  if (Array.isArray(r.zones) && r.zones.length) {
+    printer.println('แยกตามประเภทโต๊ะ');
+    r.zones.forEach(z => row(printable(`${z.label} (${Number(z.count) || 0} บิล)`), money2(z.amount)));
+    rule();
+  }
   // การใช้ส่วนลด: ส่วนลดร้าน / คูปองสมาชิก แยกตามชื่อ · จำนวนครั้ง + ยอด
   if (Array.isArray(r.discounts) && r.discounts.length) {
     printer.println('การใช้ส่วนลด');
