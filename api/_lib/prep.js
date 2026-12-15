@@ -230,11 +230,22 @@ export async function getPrepPlans(params = {}) {
 }
 
 // วาง/แก้แผน (สาขา × วัน × รายการ × หน่วย เดิม = ทับ) · qty 0 = ลบแผน
+// หน่วยของรายการเตรียมล็อกตามที่ตั้งในหลังบ้าน (PrepItems) — หน้าเตรียมเปลี่ยนหน่วยเองไม่ได้
+// ไม่มีในรายการ (รายการเก่า/ยังไม่ได้รัน sql:init) = ใช้หน่วยที่ส่งมาเหมือนเดิม
+export async function lockedPrepUnit(name, unit) {
+  const n = str(name);
+  if (!n) return str(unit);
+  try {
+    const r = (await query(`SELECT TOP 1 Unit FROM dbo.PrepItems WHERE IsActive = 1 AND Name = @n ORDER BY Sort, Id`, { n })).recordset[0];
+    return r && str(r.Unit) ? str(r.Unit) : str(unit);
+  } catch { return str(unit); }
+}
+
 export async function savePrepPlan(data) {
   const date = str(data.date);
   const today = thaiToday();
   if (!YMD.test(date) || date < today || date > addDaysYmd(today, PLAN_AHEAD_DAYS)) return fail(`วางแผนได้ตั้งแต่วันนี้ถึงล่วงหน้า ${PLAN_AHEAD_DAYS} วัน`);
-  const name = str(data.itemName).slice(0, 200); const unit = str(data.unit).slice(0, 40);
+  const name = str(data.itemName).slice(0, 200); const unit = (await lockedPrepUnit(name, data.unit)).slice(0, 40);
   if (!name || !unit) return fail('กรุณาเลือกรายการและหน่วย');
   const qty = Math.round((Number(data.qty) || 0) * 1000) / 1000;
   const p = { branch: str(data.branch).slice(0, 120), date: new Date(`${date}T00:00:00Z`), name, unit };

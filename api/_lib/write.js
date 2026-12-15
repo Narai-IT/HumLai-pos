@@ -757,5 +757,12 @@ async function saveKitchenLog(data, kind) {
 }
 
 export const saveWasteRecord = (data) => saveKitchenLog(data, 'waste');
-export const savePrepRecord = (data) => saveKitchenLog(data, 'prep');
+// รายการเตรียมจากหลังบ้าน: หน่วยล็อกตาม PrepItems เสมอ (กันพนักงานเปลี่ยนหน่วยแล้วขึ้นเป็นการ์ดนอกแผนซ้ำ)
+export const savePrepRecord = async (data) => {
+  if (data && data.itemType === 'prep') {
+    const { lockedPrepUnit } = await import('./prep.js');
+    data = { ...data, unit: await lockedPrepUnit(data.itemName, data.unit) };
+  }
+  return saveKitchenLog(data, 'prep');
+};
 export const saveStockCount = (data) => saveKitchenLog(data, 'count');
