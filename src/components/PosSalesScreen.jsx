@@ -40,7 +40,7 @@ const PosSalesScreen = ({
   // can(key) = ตำแหน่งของผู้ใช้มีสิทธิ์เมนูนั้นไหม (หลังบ้าน › ตำแหน่งและสิทธิ์)
   can = () => true,
   onLogout, onRefresh, isRefreshing,
-  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onDecreaseQuantity, onMenuSoldOut, branchName,
+  onOpenBill, onOpenAdmin, onOpenWaste, onOpenSummary, onOpenKiosk, onOpenTaxInvoice, onOpenVoidBill, onOpenSlipStatus, onCompleteTakeaway, onOpenPrep, onOpenStockCount, onOpenReceiveNoPo, onDecreaseQuantity, onMenuSoldOut, branchName,
   kioskClosed = null, qrTables = [], onKioskClosedChanged
 }) => {
   const t = (th, en) => (lang === 'th' ? th : en);
@@ -796,6 +796,7 @@ const PosSalesScreen = ({
                 {can('pos.records') && <button onClick={() => { setMoreOpen(false); onOpenWaste(); }}>🗑️ {t('บันทึกการทิ้ง', 'Waste')}</button>}
                 {onOpenPrep && can('pos.records') && <button onClick={() => { setMoreOpen(false); onOpenPrep(); }}>🧑‍🍳 {t('บันทึกการเตรียม', 'Prep')}</button>}
                 {onOpenStockCount && can('pos.records') && <button onClick={() => { setMoreOpen(false); onOpenStockCount(); }}>📋 {t('บันทึกการนับสต็อก', 'Stock count')}</button>}
+                {onOpenReceiveNoPo && can('pos.records') && <button data-testid="more-receive-nopo" onClick={() => { setMoreOpen(false); onOpenReceiveNoPo(); }}>📥 {t('รับของ (ไม่มี PO)', 'Receive (no PO)')}</button>}
                 {can('pos.kiosk') && <button onClick={() => { setMoreOpen(false); onOpenKiosk(); }}>📱 {t('หน้าลูกค้าสั่งเอง', 'Customer kiosk')}</button>}
                 <button onClick={() => { setMoreOpen(false); setLang(lang === 'th' ? 'en' : 'th'); }}>
                   <Globe size={15} /> {lang === 'th' ? 'English' : 'ภาษาไทย'}
