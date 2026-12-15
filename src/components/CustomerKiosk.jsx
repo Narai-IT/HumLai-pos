@@ -338,6 +338,9 @@ const shrinkSlip = (file) => new Promise((resolve, reject) => {
 // เลขบิลแบบสั้นสำหรับเรียกรับ: UHC-261206-#052 → #052
 const shortBillNo = (no) => { const m = /-(#\d+)$/.exec(String(no || '')); return m ? m[1] : String(no || ''); };
 
+// ชั่วคราว: เมนูภาษาอังกฤษยังไม่เปิดให้สั่งเอง — ขึ้นหน้าให้ลูกค้าไปสั่งที่เคาน์เตอร์แทน
+const EN_ORDER_AT_COUNTER = true;
+
 const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, categories = [], allCategories = null, settings = {}, onRequestPayment, onCancelPayment, onCheckPayment, onVerifySlip, lang: initialLang = 'th', tables = [], branchId = '', shopName = '', kioskClosed = null }) => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -1807,6 +1810,35 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
           <button onClick={() => { setServerClosed(false); window.location.reload(); }}
             style={{ marginTop: '0.6rem', background: '#f97316', color: '#fff', border: 'none', borderRadius: 14, padding: '0.85rem 1.6rem', fontWeight: 800, fontSize: '1rem', cursor: 'pointer', fontFamily: 'inherit' }}>
             {lang === 'th' ? 'ลองอีกครั้ง' : 'Try again'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── ชั่วคราว: ลูกค้าสลับเป็นภาษาอังกฤษ → ให้ไปสั่งที่เคาน์เตอร์ (ยังไม่เปิดสั่ง QR เป็นภาษาอังกฤษ) ──
+  // ปิดได้โดยตั้ง EN_ORDER_AT_COUNTER = false · ลูกค้าที่อยู่ระหว่างจ่ายเงินยังจ่ายต่อได้
+  if (EN_ORDER_AT_COUNTER && lang === 'en' && !payStage && !(screen === 'pay' && qrLive)) {
+    return (
+      <div data-testid="kiosk-en-counter" style={{ minHeight: '100dvh', background: '#ffffff', width: '100%', maxWidth: 480, margin: '0 auto', padding: '1rem 1.25rem 2rem', boxSizing: 'border-box', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', color: '#0f172a', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button onClick={() => setLang('th')}
+            style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 20, padding: '0.35rem 0.6rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, color: '#0f172a', fontFamily: 'inherit' }}>
+            <Globe size={13} /> EN
+          </button>
+        </div>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: '0.9rem', paddingBottom: '3rem' }}>
+          <img src="/logo.png" alt="" style={{ width: 92, height: 92, objectFit: 'contain' }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+          {shopName && <div style={{ fontWeight: 800, color: '#64748b', fontSize: '0.95rem' }}>{shopName}</div>}
+          <div style={{ fontSize: '3rem', lineHeight: 1 }} aria-hidden="true">🙋</div>
+          <div style={{ fontSize: '1.35rem', fontWeight: 900, lineHeight: 1.35 }}>Please order at the counter</div>
+          <div style={{ fontSize: '1rem', color: '#475569', lineHeight: 1.5 }}>
+            Ordering in English is not available on this QR menu yet. Our staff at the counter will be happy to take your order. Thank you!
+          </div>
+          <button onClick={() => setLang('th')}
+            style={{ marginTop: '0.6rem', background: '#f97316', color: '#fff', border: 'none', borderRadius: 14, padding: '0.85rem 1.6rem', fontWeight: 800, fontSize: '1rem', cursor: 'pointer', fontFamily: 'inherit' }}>
+            Back to Thai menu
+            <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, opacity: 0.9 }}>กลับไปเมนูภาษาไทย</span>
           </button>
         </div>
       </div>
