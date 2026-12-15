@@ -6,6 +6,9 @@ import { getReceiptHeader } from '../utils/printServer';
 import { printDailyClose, billRanges, vatSplit } from '../utils/dailyClosePrint';
 import { downloadCloseReceiptPdf, tableZoneResolver, sortByBillNo, zoneSummary } from '../utils/dailyCloseReceiptPdf';
 
+// ไอคอนของแต่ละประเภทโต๊ะในกล่องสรุปใบปิดยอด
+const ZONE_ICON = { DineIn: '🍽️', Takehome: '🛍️', Delivery: '🛵', Other: '🧾' };
+
 // Time helpers in Thai Timezone
 const getThaiTodayStr = () => {
   const d = new Date();
@@ -890,7 +893,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
       cash: totalCash,
       transfer: totalXfer,
       // แยกตามประเภทโต๊ะ (Print Server 1.23.0 ขึ้นไป · รุ่นเก่าไม่พิมพ์หัวข้อนี้)
-      zones: zones.map(z => ({ label: z.label, count: z.count, amount: z.amount })),
+      zones: zones.map(z => ({ key: z.key, label: z.label, count: z.count, amount: z.amount })),
       card: totalCard,
       voucher: totalVoucher,
       ranges,
@@ -1059,6 +1062,21 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
               {cell('บิลยกเลิก', `${r.cancelCount} บิล`)}
               {cell('บิลแรก – สุดท้าย', range ? `${range.first} – ${String(range.last).replace(/^.*-#/, '#')}` : '-')}
               {cell('รายการเมนู', `${menuMain.length} เมนู · ${menuMain.reduce((a, m) => a + m.qty, 0)} จาน`)}
+              {/* แยกตามประเภทโต๊ะ — ยอดเงิน + จำนวนบิล (ชุดเดียวกับที่พิมพ์ในใบปิดยอด) */}
+              {Array.isArray(r.zones) && r.zones.length > 0 && (
+                <div data-testid="close-zones" style={{ gridColumn: '1 / -1', borderTop: '1px dashed #cbd5e1', marginTop: 4, paddingTop: 8 }}>
+                  <div style={{ color: '#475569', fontWeight: 700, fontSize: '0.82rem', marginBottom: 6 }}>แยกตามประเภทโต๊ะ</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${r.zones.length}, 1fr)`, gap: 8 }}>
+                    {r.zones.map(z => (
+                      <div key={z.key || z.label} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '0.45rem 0.55rem' }}>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap' }}>{ZONE_ICON[z.key] || '🧾'} {z.label}</div>
+                        <div style={{ fontWeight: 900, fontSize: '1rem', color: '#0f172a', marginTop: 2 }}>{money(z.amount)}</div>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b' }}>{Number(z.count) || 0} บิล</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {from === todayStr && openTables.length > 0 && (
