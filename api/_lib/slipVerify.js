@@ -363,10 +363,8 @@ async function settle({ id, row, r, base, cfg, total, checkId, recheck }) {
     return { success: true, status: 'pending', slip: { result: 'failed', reason, checks: { ...j.checks, fresh: false } } };
   }
   // พักใบครัวไว้ก่อนออกบิล — เครื่อง POS พิมพ์ใบเสร็จที่แคชเชียร์ก่อนแล้วปล่อย (releaseSlipKitchen) · ไม่มีเครื่องไหนเปิด = ปล่อยเองเมื่อครบเวลา
-  // QR กลับบ้าน = ไม่มีใบเสร็จตอนนี้ (พิมพ์ตอนพนักงานกดชำระเรียบร้อย) → ใบครัวออกทันที ไม่ต้องพัก
-  const takeawayQr = /"takeawayQr":true/.test(String((row && row.payloadJson) || ''));
-  // พนักงานกดยืนยันไปก่อนแล้ว (approved) → ไม่ต้องพักใบครัวของบิลนั้น
-  if (!takeawayQr) await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id AND [status] IN ('pending', 'awaiting')`, { id }).catch(() => {});
+  // QR กลับบ้านเหมือนกัน (ใบเสร็จพิมพ์ตอนจ่าย) · พนักงานกดยืนยันไปก่อนแล้ว (approved) → ไม่ต้องพักใบครัวของบิลนั้น
+  await query(`UPDATE dbo.KioskPayments SET holdUntil = DATEADD(second, ${HOLD_KITCHEN_SEC}, SYSUTCDATETIME()) WHERE id = @id AND [status] IN ('pending', 'awaiting')`, { id }).catch(() => {});
   const done = await approveKioskPayment(id, AUTO_BY, 'เงินโอน (ตรวจสลิปอัตโนมัติ)', { skipTable: true });
   if (!done.success) {
     // ออกบิลไม่สำเร็จ → ปล่อยเลขอ้างอิงคืน (แนบสลิปเดิมใหม่ได้) และให้พนักงานกดยืนยันเอง

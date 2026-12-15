@@ -232,9 +232,10 @@ async function saveKioskDiscount(runner, orderNo, data) {
 }
 
 // ── QR สั่งกลับบ้าน (ลิงก์ /kiosk?mode=takeaway) ──
-// จ่ายสำเร็จ = ได้เลขบิล + ส่งครัวทันที แต่ "ยังไม่นับยอดขาย" จนพนักงานกด ชำระเรียบร้อย ตอนลูกค้ามารับ (completeTakeawayOrder)
-//   Orders ติดป้าย Address = TAKEAWAY_QR_ADDR · ยังไม่มีแถว PaymentSummary → รายงานยอดขายตัดบิลนี้ออก (TAKEAWAY_OPEN_SQL)
-//   ช่องที่หน้าพนักงาน = แถว TableOrders สถานะ paid ที่ TableNumber = เลขบิลเต็ม (ไม่ซ้ำข้ามวัน) → หน้าขายโชว์ #052 ในโซนห่อกลับบ้าน
+// จ่ายสำเร็จ = ได้เลขบิล + ส่งครัว + บันทึกยอดขายทันที จบในตัว (ไม่มีช่องเลขบิลรอรับที่หน้าขายแล้ว)
+//   Orders ติดป้าย Address = TAKEAWAY_QR_ADDR (ใช้แยกประเภทบิล)
+//   บิลรุ่นก่อน: ยอดนับตอนพนักงานกด ชำระเรียบร้อย ที่ช่องเลขบิล (completeTakeawayOrder) — บิลที่ยังค้างช่องอยู่ยังปิดได้ตามเดิม
+//   ยังไม่มีแถว PaymentSummary → รายงานยอดขายตัดบิลนี้ออก (TAKEAWAY_OPEN_SQL)
 export const TAKEAWAY_QR_ADDR = 'QR กลับบ้าน';
 // เงื่อนไข SQL: แถว Orders (alias o) ของบิล QR กลับบ้านที่พนักงานยังไม่กดชำระเรียบร้อย
 export const TAKEAWAY_OPEN_SQL = (o = 'o') => `(ISNULL(${o}.Address, '') = N'${TAKEAWAY_QR_ADDR}' AND NOT EXISTS (SELECT 1 FROM dbo.PaymentSummary tq WHERE tq.orderNumber = ${o}.OrderNumber))`;
@@ -282,11 +283,10 @@ export async function handleKioskPaidOrder(data) {
     }
     await insertRows('Orders', ORDER_INSERT_COLS, orderRows, runner);
 
-    // 2) ยอดชำระ — ผูกกับกะที่เปิดอยู่ ให้สรุปกะและรายงานนับยอดจากคีออสด้วย
-    //    QR กลับบ้าน: ยังไม่บันทึก — บันทึกตอนพนักงานกดชำระเรียบร้อย (completeTakeawayOrder)
-    if (!takeaway) {
+    // 2) ยอดชำระ — ผูกกับกะที่เปิดอยู่ ให้สรุปกะและรายงานนับยอดจากคีออสด้วย (QR กลับบ้านด้วย: นับยอดตอนจ่าย)
+    {
       const shiftId = await openShiftId(runner);
-      const payRow = [time, orderNo, table, method, total, by, shiftId, null, branchId];
+      const payRow = [time, orderNo, takeaway ? `กลับบ้าน ${shortBill(orderNo)}` : table, method, total, by, shiftId, null, branchId];
       if (await hasClientRef()) await insertRows('PaymentSummary', [...PAYMENT_COLS, 'ClientRef'], [[...payRow, kioskRef(session)]], runner);
       else await insertRows('PaymentSummary', PAYMENT_COLS, [payRow], runner);
       await saveKioskDiscount(runner, orderNo, data);
@@ -294,11 +294,11 @@ export async function handleKioskPaidOrder(data) {
 
     // 3) รายการรายโต๊ะ สถานะ paid — โต๊ะยังโชว์ว่ามีลูกค้า แต่ระบบไม่เก็บเงินซ้ำ
     //    สลิปผ่านการตรวจอัตโนมัติ (skipTable) = จบในตัว ไม่ขึ้นที่โต๊ะหน้าพนักงาน — Print Server พิมพ์ใบเสร็จ + ใบครัวเอง
-    //    QR กลับบ้าน = ขึ้นช่องเลขบิลเสมอ (รอพนักงานกดชำระเรียบร้อย)
-    const tableRows = data.skipTable && !takeaway ? [] : items.map(item => {
+    //    QR กลับบ้าน = จบในตัวเสมอ ไม่ขึ้นช่องเลขบิลรอรับ
+    const tableRows = data.skipTable || takeaway ? [] : items.map(item => {
       const opt = itemOptionText(item);
       const paidNote = '💳 ชำระแล้ว ' + orderNo;
-      return [takeaway ? orderNo : table, session, (item.food && item.food.name) || '', (item.food && item.food.nameEn) || '',
+      return [table, session, (item.food && item.food.name) || '', (item.food && item.food.nameEn) || '',
         Number(item.food && item.food.price) || 0, Number(item.quantity) || 1,
         opt ? `${opt} | ${paidNote}` : paidNote, time, 'paid', by, branchId];
     });
@@ -315,8 +315,8 @@ export async function handleKioskPaidOrder(data) {
   }, { isolation: 'READ_COMMITTED' });
   if (result.success && !result.duplicate) {
     sendBillNow(branchId, result.orderNumber).then(() => flushCrmQueue()).catch(() => {});
-    await logActivity({ kind: takeaway ? 'order' : 'pay', branchId, tableNo: takeaway ? shortBill(result.orderNumber) : table, orderNumber: result.orderNumber, sessionId: session, amount: total,
-      detail: method + (takeaway ? ' · QR กลับบ้าน (รอพนักงานกดชำระเรียบร้อย)' : ' · ลูกค้าสั่งและจ่ายเอง') + (data.memberId ? ' · สมาชิก ' + data.memberId : ''), staff: { name: 'ลูกค้าสั่งเอง' },
+    await logActivity({ kind: 'pay', branchId, tableNo: takeaway ? shortBill(result.orderNumber) : table, orderNumber: result.orderNumber, sessionId: session, amount: total,
+      detail: method + (takeaway ? ' · QR กลับบ้าน' : ' · ลูกค้าสั่งและจ่ายเอง') + (data.memberId ? ' · สมาชิก ' + data.memberId : ''), staff: { name: 'ลูกค้าสั่งเอง' },
       items: items.map(item => ({ name: (item.food && item.food.name) || '', qty: Number(item.quantity) || 1, price: (Number(item.food && item.food.price) || 0) * (Number(item.quantity) || 1) })) });
   }
 
