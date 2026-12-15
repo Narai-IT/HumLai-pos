@@ -83,7 +83,7 @@ async function printQrStickers(list, branchId, branchName = '') {
 
 // ── QR สั่งกลับบ้าน (ใบเดียวใช้ได้ทุกคน วางที่เคาน์เตอร์) ──
 // ลูกค้าสแกน → เมนูราคากลับบ้าน ไม่ต้องเลือกโต๊ะ → จ่ายแล้วได้เลขบิล + ส่งครัว
-// หน้าพนักงานขึ้นช่องเลขบิลในโซนห่อกลับบ้าน ยอดนับตอนพนักงานกด "ชำระเรียบร้อย" ตอนลูกค้ามารับ
+// จ่ายแล้วจบบิลทันที: นับยอดขาย + พิมพ์ใบเสร็จ/ใบครัว (ไม่ขึ้นช่องเลขบิลรอรับที่หน้าพนักงาน)
 const takeawayLinkFor = (branchId) =>
   `${window.location.protocol}//${window.location.host}/kiosk?mode=takeaway${branchId ? `&b=${encodeURIComponent(branchId)}` : ''}`;
 
@@ -333,7 +333,7 @@ const ManageTables = ({ branchId = '', branches = [] }) => {
           <div style={{ fontWeight: 900, fontSize: '1.05rem', color: '#9a3412' }}>🛍️ {lang === 'th' ? 'QR สั่งกลับบ้าน (วางที่เคาน์เตอร์)' : 'Take-away QR (counter)'}</div>
           <div style={{ fontSize: '0.85rem', color: '#7c2d12', marginTop: 4, lineHeight: 1.6 }}>
             {lang === 'th'
-              ? <>ลูกค้าสแกน → สั่ง (ราคากลับบ้าน) + แนบสลิป → ได้<b>เลขที่บิล</b> และส่งใบครัวทันที · หน้าพนักงานขึ้นช่อง <b>#เลขบิล</b> ในโซนห่อกลับบ้าน · ยอดนับเมื่อพนักงานกด <b>"ชำระเรียบร้อย"</b> ตอนลูกค้ามารับ</>
+              ? <>ลูกค้าสแกน → สั่ง (ราคากลับบ้าน) + แนบสลิป → ได้<b>เลขที่บิล</b> และส่งใบครัวทันที · <b>นับยอดขายทันทีตอนจ่าย</b> พิมพ์ใบเสร็จให้อัตโนมัติ (ไม่ขึ้นช่องรอรับที่หน้าพนักงาน)</>
               : <>Customers order at take-away prices and pay; the bill number appears as a tile in the Takehome zone. Sales count when staff press "Paid · print bill".</>}
           </div>
           <div style={{ fontSize: '0.75rem', color: '#9a3412', marginTop: 4, wordBreak: 'break-all', fontFamily: 'monospace' }}>{takeawayLinkFor(branchId)}</div>

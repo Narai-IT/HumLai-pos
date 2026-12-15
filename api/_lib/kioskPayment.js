@@ -339,7 +339,7 @@ async function approveKioskPaymentNow(id, by, paymentMethod, opts) {
     await query(`UPDATE dbo.KioskPayments SET [status] = 'pending', respondedAt = NULL, respondedBy = NULL WHERE id = @id`, { id });
     return { success: false, error: (result && result.error) || 'บันทึกบิลไม่สำเร็จ' };
   }
-  // QR กลับบ้าน: จำวิธีชำระไว้ใช้ตอนพนักงานกดชำระเรียบร้อย (บันทึกยอดตอนนั้น)
+  // QR กลับบ้าน: จำวิธีชำระไว้ (บิลรุ่นก่อนที่ยังค้างช่องรอรับ ใช้ตอนพนักงานกดชำระเรียบร้อย)
   const savedPayload = payload.takeawayQr ? { ...payload, paidMethod: paymentMethod } : null;
   await query(`UPDATE dbo.KioskPayments SET [status] = 'approved', orderNumber = @no${savedPayload ? ', payloadJson = @pj' : ''} WHERE id = @id`,
     { id, no: result.orderNumber || '', ...(savedPayload ? { pj: JSON.stringify(savedPayload) } : {}) });
@@ -382,7 +382,6 @@ export async function claimSlipReceipts(branchIds, by) {
       `UPDATE dbo.KioskPayments SET kitchenBy = @by, holdUntil = NULL
          OUTPUT ${COLS.split(', ').map(c => 'inserted.' + c).join(', ')}
         WHERE [status] = 'approved' AND respondedBy = @auto AND kitchenBy IS NULL AND respondedAt >= @autoCutoff
-          AND ISNULL(payloadJson, '') NOT LIKE '%"takeawayQr":true%'   -- QR กลับบ้าน: ใบเสร็จพิมพ์ตอนพนักงานกดชำระเรียบร้อย (ใบครัวมาจากคิวตามปกติ)
           AND branchId IN (${ids.map((_, i) => '@b' + i).join(', ')})`, params);
     return res.recordset.map(mapRow).sort((a, b) => String(a.respondedAt).localeCompare(String(b.respondedAt)));
   } catch (err) {

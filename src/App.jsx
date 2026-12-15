@@ -1448,12 +1448,7 @@ function App() {
     // รอบการสั่ง (sessionId) ที่อยู่ในบิลนี้ — ล้างเฉพาะพวกนี้ + รายการที่ลูกค้าจ่ายเองแล้ว
     // รายการที่เครื่องอื่นสั่งเพิ่มเข้ามาระหว่างเปิดหน้าชำระเงินยังไม่ถูกคิดเงิน ต้องค้างอยู่ในโต๊ะ
     const billedSessions = [...new Set(checkoutItems.map(i => String(i.SessionId ?? '')))];
-    // ห่อกลับบ้านที่พนักงานคีย์ (โต๊ะโซนห่อกลับบ้าน เช่น Takehome 1) → ชำระแล้วขึ้นช่องเลขบิลรอลูกค้ามารับ
-    // ในโซนห่อกลับบ้าน (เหมือนช่อง QR กลับบ้าน) จนพนักงานกด "ลูกค้ารับแล้ว"
-    const pickupItems = tableNumber && !isQrTakeawayTable(tableNumber) && priceTypeForTable(tableNumber, kioskTables) === 'Takehome'
-      ? checkoutItems.map(i => ({ name: i.ItemName, nameEn: i.ItemNameEn || '', price: Number(i.ItemPrice) || 0, qty: Number(i.Quantity) || 1,
-          options: String(i.Options || '').split(' | ').filter(x => !/^💳/.test(x)).join(' | ') }))
-      : null;
+    // ห่อกลับบ้านที่พนักงานคีย์: ชำระแล้วจบบิลเลย ไม่ขึ้นช่องเลขบิลรอลูกค้ามารับ (เดิมส่ง pickupTile)
     const billedSet = new Set(billedSessions);
     setTableOrders(prev => prev.filter(o => !(String(o.TableNumber) === String(tableNumber) && (o.Status === 'paid' || billedSet.has(String(o.SessionId ?? ''))))));
     setOrders(prev => [...prev, newOrder]);
@@ -1491,7 +1486,6 @@ function App() {
       couponDiscount: printInfo.crmCoupon ? printInfo.crmCoupon.discount : undefined,
       // Voucher ที่ใช้จ่ายบิลนี้ (ใช้แทนเงิน) → ระบบสมาชิกตัดเป็นใช้แล้วตอนบันทึกบิล
       vouchers: printInfo.vouchers && printInfo.vouchers.list.length ? printInfo.vouchers.list : undefined,
-      pickupTile: pickupItems ? { items: pickupItems } : undefined,
       voucherRef: printInfo.vouchers && printInfo.vouchers.list.length ? printInfo.vouchers.ref : undefined,
       payment: {
         orderNumber: newOrderNumber,
@@ -1524,16 +1518,6 @@ function App() {
     if (Array.isArray(printInfo.memberSkipped) && printInfo.memberSkipped.length) {
       logActivity({ kind: 'member_skip', branchId: branchKey, tableNo: String(tableNumber || ''), orderNumber: finalNo || newOrderNumber, amount: finalTotal,
         staff: currentUser?.username || '', detail: `เมนูสมาชิก: ${printInfo.memberSkipped.join(', ')}` });
-    }
-
-    // ห่อกลับบ้าน: ขึ้นช่องเลขบิลทันที (เซิร์ฟเวอร์สร้างไว้แล้ว ดึงข้อมูลรอบถัดไปจะตรงกัน) + บอกเลขบิลให้เรียกลูกค้า
-    if (pickupItems && finalNo) {
-      const now = getThaiTimeISO();
-      setTableOrders(prev => [...prev, ...pickupItems.map(it => ({ TableNumber: finalNo, SessionId: 'pickup-' + finalNo, ItemName: it.name, ItemNameEn: it.nameEn,
-        ItemPrice: it.price, Quantity: it.qty, Options: it.options ? `${it.options} | 💳 ชำระแล้ว ${finalNo}` : `💳 ชำระแล้ว ${finalNo}`, Timestamp: now, Status: 'paid', RecordedBy: currentUser?.username || 'พนักงาน' }))]);
-      const shortNo = (/-(#\d+)$/.exec(finalNo) || [])[1] || finalNo;
-      setSaveAlert({ type: 'success', msg: `🛍️ บิล ${shortNo} ชำระแล้ว — รอลูกค้ามารับ (ช่อง ${shortNo} อยู่ในโซนห่อกลับบ้าน · มารับแล้วกด "ลูกค้ารับแล้ว")` });
-      setTimeout(() => setSaveAlert(cur => (cur && cur.type === 'success' ? null : cur)), 8000);
     }
 
     // เลขจริงจากเซิร์ฟเวอร์ → แก้เลขชั่วคราวบนจอ
