@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { X, RefreshCw, Download, Calendar, TrendingUp, BarChart2, CheckCircle, Search, ArrowLeft, ChevronRight, Receipt, CreditCard, FileSpreadsheet, Printer } from 'lucide-react';
+import { X, RefreshCw, Download, Calendar, TrendingUp, BarChart2, CheckCircle, Search, ArrowLeft, ChevronRight, Receipt, CreditCard, FileSpreadsheet, Printer, FileDown } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import { API_URL } from '../utils/api';
 import { getReceiptHeader } from '../utils/printServer';
 import { printDailyClose, billRanges, vatSplit } from '../utils/dailyClosePrint';
+import { downloadCloseReceiptPdf, tableZoneResolver, sortByBillNo } from '../utils/dailyCloseReceiptPdf';
 
 // Time helpers in Thai Timezone
 const getThaiTodayStr = () => {
@@ -908,6 +909,96 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
       : `❌ ${lang === 'th' ? 'พิมพ์ไม่สำเร็จ' : 'Print failed'}: ${res.error || ''}`);
   };
 
+  // ── ใบปิดยอดแบบใบเสร็จยาว (PDF) — ทุกบิลเรียงตามเลขบิล รวมบิลยกเลิก · ยอดชุดเดียวกับใบปิดยอดที่พิมพ์ ──
+  const [pdfStatus, setPdfStatus] = useState('');
+  const buildCloseReceipt = async () => {
+    const base = buildDailyClose();
+    const zoneOf = tableZoneResolver();
+    const timeOf = (ts) => { try { return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }); } catch { return ''; } };
+    const tableOf = (no, customerName) => {
+      const p = payMap[no];
+      if (p && String(p.tableNo || '').trim()) return String(p.tableNo).trim();
+      const m = /โต๊ะ\s*([^()·]+?)\s*(?:\(|·|$)/.exec(String(customerName || ''));
+      return m ? m[1].trim() : '';
+    };
+    const options = (subItems = []) => subItems.map(x => String(x).replace(/^\s*↳\s*/, '').trim()).filter(Boolean);
+
+    // บิลยกเลิก = ทุกแถวของบิลเป็น cancelled (นิยามเดียวกับจำนวนบิลยกเลิกในใบปิดยอด)
+    const groups = new Map();
+    (data?.orders || []).forEach(r => {
+      if (!r.OrderNumber) return;
+      if (branchFilter && !sameBranch(r, branchFilter)) return;
+      if (!groups.has(r.OrderNumber)) groups.set(r.OrderNumber, []);
+      groups.get(r.OrderNumber).push(r);
+    });
+    const cancelledBills = [];
+    groups.forEach((rows, no) => {
+      if (!rows.every(r => r.Status === 'cancelled')) return;
+      const items = [];
+      rows.forEach(r => {
+        const detail = String(r.ItemDetail || '').trim();
+        if (!detail) return;
+        if (detail.startsWith('↳')) { if (items.length) items[items.length - 1].subItems.push(detail); return; }
+        const parsed = parseItemQty(detail);
+        const q = parseInt(r.Quantity, 10);
+        items.push({ name: parsed.name, qty: q > 0 ? q : parsed.qty, price: Number(r.Price) || 0, subItems: [] });
+      });
+      cancelledBills.push({ orderNumber: no, timestamp: rows[0].Timestamp, customerName: rows[0].CustomerName, items,
+        total: Number(rows.find(r => !String(r.ItemDetail || '').trim().startsWith('↳'))?.TotalAmount ?? rows[0].TotalAmount) || 0,
+        paymentMethod: payMap[no]?.paymentMethod || '', cancelled: true });
+    });
+
+    // หมายเหตุยกเลิก / ประวัติแก้ไข: มีเฉพาะบิลของวันนี้ (หน้ายกเลิกบิล) · โหลดไม่ได้ = ไม่ใส่
+    const voids = new Map(); const edits = new Map();
+    if (from === todayStr && to === todayStr) {
+      try {
+        const res = await fetch(`${API_URL}?action=getVoidableBills&branch=${encodeURIComponent(branchFilter || '')}`);
+        const j = await res.json();
+        (j && j.success ? j.bills || [] : []).forEach(b => {
+          if (b.void) voids.set(b.orderNumber, { at: timeOf(b.void.at), by: b.void.by || '', reason: b.void.reason || '' });
+          if (b.edits && b.edits.length) edits.set(b.orderNumber, b.edits);
+        });
+      } catch { /* ไม่มีสิทธิ์/ออฟไลน์ — ใบยังออกได้ แค่ไม่มีหมายเหตุ */ }
+    }
+
+    const toReceipt = (b) => {
+      const tableNo = tableOf(b.orderNumber, b.customerName);
+      const items = b.items.map(it => ({ name: it.name, qty: it.qty, price: it.price, options: options(it.subItems) }));
+      return { orderNumber: b.orderNumber, time: timeOf(b.timestamp), tableNo, zone: zoneOf(tableNo), paymentMethod: b.paymentMethod === 'ไม่ระบุ' ? '' : b.paymentMethod,
+        items, subtotal: Math.round(items.reduce((s, it) => s + it.price, 0) * 100) / 100, total: b.total,
+        cancelled: !!b.cancelled, cancel: b.cancelled ? (voids.get(b.orderNumber) || null) : null, edits: edits.get(b.orderNumber) || [] };
+    };
+    const list = sortByBillNo([...bills.map(toReceipt), ...cancelledBills.map(toReceipt)]);
+
+    // ยอดขายแยกรายการอาหาร ตามหมวด (เรียงหมวดตามหลังบ้าน · เมนูขายดีขึ้นก่อน) — ไม่นับบิลยกเลิก
+    const catOrder = (categories || []).map(c => (lang === 'th' ? c.name : c.nameEn) || c.name || c.slug);
+    const cats = new Map();
+    list.filter(b => !b.cancelled).forEach(b => b.items.forEach(it => {
+      const cat = getMenuCategoryName(it.name);
+      const c = cats.get(cat) || new Map();
+      const m = c.get(it.name) || { name: it.name, qty: 0, revenue: 0 };
+      m.qty += it.qty; m.revenue += it.price; c.set(it.name, m); cats.set(cat, c);
+    }));
+    const rank = (n) => { const i = catOrder.indexOf(n); return i < 0 ? 999 : i; };
+    const categoryRows = [...cats.entries()].sort((a, b) => rank(a[0]) - rank(b[0]))
+      .map(([name, m]) => ({ name: name === '—' ? 'อื่น ๆ' : name, items: [...m.values()].sort((a, b) => b.qty - a.qty) }));
+
+    return { ...base, bills: list, categories: categoryRows };
+  };
+  const handleSavePdf = async () => {
+    setPdfStatus('กำลังสร้างไฟล์ PDF…');
+    try {
+      const report = await buildCloseReceipt();
+      // ชื่อไฟล์ภาษาอังกฤษล้วน — Chrome ทิ้งชื่อที่มีภาษาไทยแล้วตั้งเป็น "download" แทน
+      const branchSlug = String(branchFilter || 'all').replace(/[^A-Za-z0-9-]+/g, '') || 'branch';
+      const name = `daily-close_${branchSlug}_${from}${from !== to ? `_to_${to}` : ''}.pdf`;
+      const res = await downloadCloseReceiptPdf(report, name);
+      setPdfStatus(res.success ? `📄 บันทึกไฟล์ ${name} แล้ว (${report.bills.length} บิล)` : `❌ สร้าง PDF ไม่สำเร็จ: ${res.error || ''}`);
+    } catch (e) {
+      setPdfStatus(`❌ สร้าง PDF ไม่สำเร็จ: ${e.message || e}`);
+    }
+  };
+
   const formatTimeThai = (ts) => {
     if (!ts) return '—';
     try {
@@ -976,8 +1067,13 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
             <input type="checkbox" checked={printMenu} onChange={e => setPrintMenu(e.target.checked)} /> พิมพ์รายการเมนูที่ขายได้ (ยอดขายตามเมนู)
           </label>
           {closePrintStatus && <div role="status" style={{ marginTop: 10, fontWeight: 700, color: closePrintStatus.startsWith('❌') ? '#b91c1c' : '#166534' }}>{closePrintStatus}</div>}
+          {pdfStatus && <div role="status" style={{ marginTop: 6, fontWeight: 700, color: pdfStatus.startsWith('❌') ? '#b91c1c' : '#166534' }}>{pdfStatus}</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
             <button onClick={onClose} style={{ flex: 0.5, padding: '0.75rem', borderRadius: 12, border: 'none', background: '#f1f5f9', color: '#334155', fontWeight: 800, fontFamily: 'inherit', cursor: 'pointer' }}>ปิด</button>
+            <button onClick={handleSavePdf} disabled={!r || loading || pdfStatus.startsWith('กำลัง')} title="ใบปิดยอดแบบใบเสร็จยาว: ทุกบิลเรียงตามเลขบิล รวมบิลยกเลิก · แยกประเภทโต๊ะ · แยกรายการอาหาร"
+              style={{ flex: 0.9, padding: '0.75rem', borderRadius: 12, border: '1.5px solid #0f172a', background: '#fff', color: '#0f172a', fontWeight: 800, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: !r || loading ? 0.5 : 1 }}>
+              <FileDown size={18} /> บันทึกเป็น PDF
+            </button>
             <button onClick={handlePrintDailyClose} disabled={!r || loading} style={{ flex: 1, padding: '0.75rem', borderRadius: 12, border: 'none', background: '#0f172a', color: '#fff', fontWeight: 800, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: !r || loading ? 0.5 : 1 }}>
               <Printer size={18} /> พิมพ์ใบปิดยอด
             </button>
