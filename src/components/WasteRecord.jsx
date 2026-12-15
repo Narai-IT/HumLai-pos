@@ -170,7 +170,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     setSaving(true); setSaveMsg('');
     try {
       const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({
-        action: 'savePrepPlan', branch: branch.trim(), date: form.date, itemName: form.itemName.trim(), unit: form.unit,
+        action: 'savePrepPlan', branch: branch.trim(), date: form.date, itemName: form.itemName.trim(), unit: (selPrep && selPrep.unit) || form.unit,
         category: findCategoryName(form.itemName), sourceCode: form.sourceCode || undefined, qty: Number(form.qty), note: form.note.trim(),
         staff: currentUser?.username || 'ไม่ระบุ' }) });
       const json = await res.json().catch(() => null);
@@ -211,7 +211,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     try {
       const body = {
         action: M.action, itemType: form.itemType, timestamp, branch: branch.trim(), itemName: form.itemName.trim(), category, sourceCode: form.sourceCode || undefined,
-        qty: Number(form.qty), unit: form.unit, note: form.note.trim(), staff: currentUser?.username || 'ไม่ระบุ'
+        qty: Number(form.qty), unit: (selPrep && selPrep.unit) || form.unit, note: form.note.trim(), staff: currentUser?.username || 'ไม่ระบุ'
       };
       const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
       const json = await res.json().catch(() => null);
@@ -448,11 +448,20 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
             <label className="wr-lbl">{mode === 'count' ? 'จำนวนที่นับได้ (คงเหลือ) *' : `จำนวนที่${M.verb} *`}</label>
             <div className="wr-two">
               <input type="number" min="0" step="any" className="wr-input" placeholder="0" value={form.qty} onChange={e => setForm(f => ({ ...f, qty: e.target.value }))} aria-label="จำนวน" />
-              <select className="wr-input wr-time" value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))} aria-label="หน่วย">
-                <option value="">— หน่วย —</option>
-                {(form.unit && !WASTE_UNITS.includes(form.unit) ? [form.unit, ...WASTE_UNITS] : WASTE_UNITS).map(u => <option key={u} value={u}>{u}</option>)}
-              </select>
+              {usePrepList ? (
+                // หน่วยของรายการเตรียมล็อกตามหลังบ้าน › รายการเตรียม — เปลี่ยนที่นี่ไม่ได้
+                <div className="wr-input wr-time" data-testid="prep-unit-locked" title="หน่วยล็อกตามที่ตั้งในหลังบ้าน › รายการเตรียม"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#f1f5f9', color: form.unit ? '#0f172a' : '#94a3b8', fontWeight: 700, cursor: 'not-allowed' }}>
+                  <span aria-hidden="true">🔒</span>{form.unit || 'หน่วย'}
+                </div>
+              ) : (
+                <select className="wr-input wr-time" value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))} aria-label="หน่วย">
+                  <option value="">— หน่วย —</option>
+                  {(form.unit && !WASTE_UNITS.includes(form.unit) ? [form.unit, ...WASTE_UNITS] : WASTE_UNITS).map(u => <option key={u} value={u}>{u}</option>)}
+                </select>
+              )}
             </div>
+            {usePrepList && <p className="wr-hint">🔒 หน่วยล็อกตามรายการเตรียม · ต้องการเปลี่ยนหน่วย ให้แก้ที่ หลังบ้าน › รายการเตรียม</p>}
 
             {selPrep && (selPrep.batchSize || selPrep.cost != null) && (
               <p className="wr-yield">
