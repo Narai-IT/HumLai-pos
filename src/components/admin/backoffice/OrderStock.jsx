@@ -5,9 +5,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageHead, Notice, NumInput } from './shared';
 import { apiGet, apiPost, fmt, thaiToday, addDays, thDate } from './util';
 import { useWithdrawQty } from './WithdrawQty';
+import { downloadXlsx } from '../../../utils/xlsx';
+import { ddmmyyyy } from './withdraw';
 
 const VEG = /ผัก/;   // ผัก/ห้องผักแยกเป็นใบของตัวเอง (กติกาเดียวกับเว็บเบิกของ)
 const roundUp = (q, step) => (step > 0 ? Math.ceil(Math.round(q / step * 1e6) / 1e6) * step : q);
+const numOrBlank = (v) => (v === undefined || v === null || v === '' ? '' : Number.isFinite(Number(v)) ? Number(v) : v);
 const ddmm = (ts) => (ts ? ts.slice(5, 10).split('-').reverse().join('/') : '');
 
 export function OrderStockCount({ sheet, branchName, picker, userName, onReload, canEditPar = false, branch = '' }) {
@@ -61,6 +64,19 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
     if (!parCount) { setMsg('❌ ยังไม่ได้ตั้งค่าเติมเต็มเลย — กด "ตั้งค่าเติมเต็ม" ก่อน'); return; }
     setMsg(`คำนวณยอดเบิก ${filledN} รายการ · พอแล้ว ${enough}` + (never ? ` · ข้าม ${never} รายการที่ยังไม่เคยนับ` : '') + (usedLast ? ` · ใช้ยอดนับครั้งก่อน ${usedLast} รายการ` : '') + ' — แก้ได้ก่อนส่ง');
     if (filledN) setCat('__need');
+  };
+  // ส่งออก Excel: ตารางนับสต๊อกตามที่กรอง/ค้นหาอยู่ (รวมยอดที่กรอกค้างไว้ + เบิกจริง/สรุปใช้ ถ้าดึงยอดเบิกแล้ว)
+  const exportTable = () => {
+    const head = ['รหัส', 'ชื่อสินค้า', 'หมวด', 'หน่วย', 'เบิกทีละ', 'ค่าเติมเต็ม', 'นับครั้งก่อน', 'วันที่นับครั้งก่อน', 'ผู้นับครั้งก่อน',
+      ...wd.exportHead, 'กรอกคงเหลือ', 'ขอเบิก'];
+    const rows = shown.map(i => {
+      const have = filled(i.code) ? Number(counts[i.code]) : i.lastCount ? i.lastCount.qty : null;
+      return [i.code, i.name, i.category || '', i.unit, i.requestUnit > 1 ? i.requestUnit : 1, i.par > 0 ? i.par : '',
+        i.lastCount ? i.lastCount.qty : '', i.lastCount && i.lastCount.at ? ddmmyyyy(String(i.lastCount.at).slice(0, 10)) : '', i.lastCount ? i.lastCount.staff || '' : '',
+        ...wd.exportCols(i, have), numOrBlank(counts[i.code]), numOrBlank(reqs[i.code])];
+    });
+    downloadXlsx([{ name: 'นับสต๊อก', headers: head, rows, widths: [11, 44, 16, 9, 8, 10, 11, 12, 14, 14, 10, 14, 11, 9] }],
+      `นับสต๊อก_${sheet.shopCode || branch}_${thaiToday()}`);
   };
   const clearReqs = () => { setReqs({}); setInfo({}); setMsg(''); };
 
@@ -161,6 +177,7 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
           <button type="button" className="bo-btn sky" onClick={openOrder} disabled={saving || parEdit}>📤 ส่งใบเบิก{reqLines.length ? ` (${reqLines.length})` : ''}</button>
           <span style={{ flex: 1 }} />
           <input className="bo-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 ค้นหารหัส / ชื่อสินค้า" />
+          <button type="button" className="bo-btn green" onClick={exportTable} disabled={!shown.length} title="ส่งออกตารางตามที่กรอง/ค้นหาอยู่">⬇️ Excel{shown.length !== items.length ? ` (${shown.length})` : ''}</button>
         </div>
         <div className="bo-tabs" style={{ marginTop: 10 }}>
           <button type="button" className={!cat ? 'on' : ''} onClick={() => setCat('')}>ทั้งหมด {items.length}</button>

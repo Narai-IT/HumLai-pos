@@ -153,5 +153,17 @@ export function useWithdrawQty(branch, items) {
     );
   };
 
-  return { bar, head, cell, useCell, subRow, linked, has: (code) => byCode.has(String(code)), countInList: inList };
+  // ส่งออก Excel ตารางนับสต๊อก: คอลัมน์ "เบิกจริง" + "สรุปใช้" (ยังไม่ดึงยอดเบิก = ว่าง)
+  const exportHead = linked ? [`เบิกจริง ${ddmm(data.from)}-${ddmm(data.to)}`, 'หน่วยเบิก', 'สรุปใช้ (เบิก − คงเหลือ)'] : ['เบิกจริง', 'หน่วยเบิก', 'สรุปใช้ (เบิก − คงเหลือ)'];
+  const exportCols = (item, have) => {
+    if (!linked) return ['', '', ''];
+    const g = byCode.get(String(item.code));
+    const w = wdQtyOf(item);
+    const qty = !g ? 0 : w !== null ? w : g.units.map(u => `${qtyFmt(u.qty)} ${u.unit}`).join(' / ');
+    const unit = !g ? '' : w !== null ? item.unit : 'หน่วยไม่ตรง';
+    const use = have === null || have === undefined || w === null ? '' : Math.round((w - have) * 1000) / 1000;
+    return [qty, unit, use];
+  };
+
+  return { bar, head, cell, useCell, exportHead, exportCols, subRow, linked, has: (code) => byCode.has(String(code)), countInList: inList };
 }
