@@ -1,0 +1,31 @@
+/* แดชบอร์ด: ต้นทุนใบเบิก + รายงานสรุปรายวัน + นับสต๊อก › รายการเบิกแยกไอเทม */
+.cd-grid { display: grid; grid-template-columns: 320px 1fr; gap: 12px; align-items: start; }
+.cd-grid > * { min-width: 0; }
+@media (max-width: 1700px) { .cd-grid { grid-template-columns: 1fr; } }
+.cd-h3 { font-size: 1rem; font-weight: 800; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cd-h3 small { font-size: 0.75rem; color: #64748b; font-weight: 600; }
+.cd-cat { display: grid; grid-template-columns: 1fr auto 56px; gap: 8px; align-items: center; padding: 7px 2px; border-bottom: 1px solid #f1f5f9; font-size: 0.88rem; }
+.cd-cat .pct { text-align: right; color: #94a3b8; font-size: 0.75rem; font-weight: 600; }
+.cd-cat.total { border: none; font-size: 0.95rem; }
+.cd-bar { grid-column: 1 / 4; height: 6px; background: #f1f5f9; border-radius: 9px; overflow: hidden; margin-top: -3px; }
+.cd-bar i { display: block; height: 100%; border-radius: 9px; }
+.cd-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.cd-stat b { font-size: 1.4rem; }
+.cd-red { color: #e11d48; } .cd-amber { color: #b45309; }
+.cd-hi { color: #dc2626; font-weight: 800; } .cd-ok { color: #15803d; font-weight: 800; }
+.cd-table td, .cd-table th { font-variant-numeric: tabular-nums; }
+.cd-table tr.sel td { background: #fefce8; }
+.cd-table tr.sub td { background: #fafafa; font-size: 0.8rem; color: #475569; }
+.cd-table tr.group td { background: #f8fafc; font-size: 0.82rem; }
+.cd-dow { color: #94a3b8; font-size: 0.72rem; font-weight: 600; margin-left: 4px; }
+.cd-range { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-weight: 700; font-size: 0.86rem; }
+.cd-range .bo-input { width: 150px; }
+.cd-tabs { display: flex; gap: 6px; padding: 8px; }
+.cd-tabs button { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 999px; padding: 7px 14px; font: inherit; font-weight: 800; font-size: 0.9rem; cursor: pointer; color: #475569; }
+.cd-tabs button.on { background: #0f172a; color: #fff; border-color: #0f172a; }
+.cd-modal { width: min(1000px, 100%) !important; padding: 20px 22px !important; }
+.cd-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.cd-modal-head h3 { margin: 0 !important; }
+.cd-modal-grid { display: grid; grid-template-columns: 300px 1fr; gap: 12px; margin-top: 12px; align-items: start; }
+.cd-modal-grid > * { min-width: 0; }
+@media (max-width: 860px) { .cd-modal-grid { grid-template-columns: 1fr; } }

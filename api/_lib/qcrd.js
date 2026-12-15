@@ -13,6 +13,7 @@ const TTL_MS = 5 * 60 * 1000;   // เมนู/สูตรแทบไม่�
 export const qcrdConfigured = () => !!(process.env.QCRD_DB_USER && process.env.QCRD_DB_PASSWORD);
 
 const KEY = Symbol.for('humlai.qcrd.pool');
+export async function qcrdPool() { return pool(); }
 async function pool() {
   const cur = globalThis[KEY];
   if (cur && cur.connected) return cur;

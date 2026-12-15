@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHead, Notice, NumInput } from './shared';
 import { OrderStockCount } from './OrderStock';
+import WithdrawItems from './WithdrawItems';
 import { apiGet, apiPost, useBranch, STATUS, fmt, thaiToday, addDays, thDate } from './util';
 import { hrCall } from './hr';
 
@@ -150,8 +151,29 @@ function PosStockCount({ branchId, branches, canPickBranch, userName = '' }) {
   );
 }
 
+// แท็บบนสุด: นับสต๊อก/ขอเบิก (เดิม) · รายการเบิกแยกไอเทม (ใบเบิกที่คลังโอนให้จริง จากฐานเดียวกับ Office)
 export default function StockCount(props) {
+  const [tab, setTab] = useState('count');
   const { branch, branchName, picker } = useBranch(props.branchId, props.branches, props.canPickBranch);
+  const tabs = (
+    <div className="bo-card cd-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected={tab === 'count'} className={tab === 'count' ? 'on' : ''} onClick={() => setTab('count')}>📝 นับสต๊อก / ขอเบิก</button>
+      <button type="button" role="tab" aria-selected={tab === 'items'} className={tab === 'items' ? 'on' : ''} onClick={() => setTab('items')}>📊 รายการเบิกแยกไอเทม</button>
+    </div>
+  );
+  if (tab === 'items') {
+    return (
+      <div className="bo-page">
+        {tabs}
+        <PageHead icon="📊" title="รายการเบิกแยกไอเทม" sub={`สาขา: ${branchName || '-'} · ใบเบิกที่คลังโอนให้สาขา ตามวันที่ในใบเบิก`}>{picker}</PageHead>
+        <WithdrawItems key={branch} branch={branch} />
+      </div>
+    );
+  }
+  return <div className="bo-page">{tabs}<StockCountMain {...props} branch={branch} branchName={branchName} picker={picker} /></div>;
+}
+
+function StockCountMain({ branch, branchName, picker, ...props }) {
   const [sheet, setSheet] = useState(null);
   const [err, setErr] = useState('');
   const load = useCallback(async () => {

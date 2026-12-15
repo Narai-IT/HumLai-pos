@@ -1,173 +1,190 @@
-import React, { useState, useEffect } from 'react';
-import { DollarSign, ShoppingBag, Clock, TrendingUp } from 'lucide-react';
-import { useOutletContext } from 'react-router-dom';
+// หลังบ้าน › แดชบอร์ด — ยอดขาย + ต้นทุนใบเบิกของสาขาตัวเอง (ชุดเดียวกับหน้า "ต้นทุนใบเบิกสาขา" ของ NARAI OFFICE)
+//   ยอดขาย: getReportData (กติกาเดียวกับหน้าสรุปยอดขาย) · ต้นทุนใบเบิก: getWithdrawCost (ใบเบิกที่คลังโอนให้สาขาจริง + ราคา)
+//   ตารางรายวัน → กด "สรุปวันนี้" เปิดรายงานสรุปรายวัน (DailyCostReport)
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { API_URL } from '../../utils/api';
+import { getReceiptHeader } from '../../utils/printServer';
+import { salesByDay, beforeVat } from '../../utils/salesCalc';
+import { PageHead } from './backoffice/shared';
+import { useBranch, thaiToday, addDays } from './backoffice/util';
+import { CAT_COLORS, money, ddmm, ddmmyyyy, loadWithdraw, withdrawByDay, withdrawByCat, downloadCSV } from './backoffice/withdraw';
+import DailyCostReport from './DailyCostReport';
+import './costDash.css';
 
-const Dashboard = () => {
-  const { lang } = useOutletContext();
-  const [stats, setStats] = useState({
-    totalRevenue: 0,
-    totalOrders: 0,
-    pendingOrders: 0,
-    recentOrders: []
-  });
+const DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const dowOf = (ymd) => DOW[new Date(ymd + 'T00:00:00Z').getUTCDay()];
+const monthStart = (ymd) => ymd.slice(0, 8) + '01';
+const PRESETS = [
+  { key: 'today', label: 'วันนี้', range: (t) => [t, t] },
+  { key: '7d', label: '7 วัน', range: (t) => [addDays(t, -6), t] },
+  { key: 'month', label: 'เดือนนี้', range: (t) => [monthStart(t), t] },
+  { key: 'prev', label: 'เดือนก่อน', range: (t) => { const end = addDays(monthStart(t), -1); return [monthStart(end), end]; } },
+];
+const daysOf = (from, to) => {
+  const out = [];
+  for (let d = from; d <= to && out.length < 120; d = addDays(d, 1)) out.push(d);
+  return out;
+};
 
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
+export default function Dashboard({ branchId = '', branches = [], canPickBranch = false }) {
+  const { branch, branchName, picker } = useBranch(branchId, branches, canPickBranch);
+  const today = thaiToday();
+  const [preset, setPreset] = useState('month');
+  const [from, setFrom] = useState(monthStart(today));
+  const [to, setTo] = useState(today);
+  const [sales, setSales] = useState(null);
+  const [wd, setWd] = useState(null);         // ผล getWithdrawCost
+  const [wdErr, setWdErr] = useState('');
+  const [salesErr, setSalesErr] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [openDay, setOpenDay] = useState('');
+  const vatRate = (getReceiptHeader() || {}).vatRate;
 
-  const processDashboardData = (data) => {
-    const orders = data.orders;
-    const orderGroups = {};
-    orders.forEach(line => {
-       if (!orderGroups[line.OrderNumber]) {
-           orderGroups[line.OrderNumber] = {
-               totalAmount: line.TotalAmount,
-               status: line.Status,
-               timestamp: line.Timestamp,
-               customer: line.CustomerName
-           };
-       }
+  const load = useCallback(async () => {
+    if (!from || !to || from > to) return;
+    setLoading(true); setSalesErr(''); setWdErr('');
+    const [s, w] = await Promise.allSettled([
+      fetch(`${API_URL}?action=getReportData&from=${from}&to=${to}`).then(r => r.json()),
+      loadWithdraw(branch, from, to),
+    ]);
+    if (s.status === 'fulfilled' && s.value && s.value.success !== false) setSales(s.value);
+    else { setSales(null); setSalesErr((s.value && s.value.error) || (s.reason && s.reason.message) || 'โหลดยอดขายไม่สำเร็จ'); }
+    if (w.status === 'fulfilled') setWd(w.value);
+    else { setWd(null); setWdErr(w.reason.message); }
+    setLoading(false);
+  }, [branch, from, to]);
+  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
+
+  const pick = (p) => { const [f, t] = p.range(today); setPreset(p.key); setFrom(f); setTo(t); };
+
+  const salesDays = useMemo(() => salesByDay(sales, branch), [sales, branch]);
+  const linked = !!(wd && wd.linked);
+  const lines = useMemo(() => (linked ? wd.lines : []), [wd, linked]);
+  const cats = (wd && wd.cats) || [];
+  const wdDays = useMemo(() => withdrawByDay(lines), [lines]);
+  const catTotals = useMemo(() => withdrawByCat(lines), [lines]);
+  const days = useMemo(() => daysOf(from, to), [from, to]);
+
+  const salesNet = (d) => beforeVat((salesDays[d] && salesDays[d].total) || 0, vatRate);
+  const totalSales = days.reduce((s, d) => s + ((salesDays[d] && salesDays[d].total) || 0), 0);
+  const totalBills = days.reduce((s, d) => s + ((salesDays[d] && salesDays[d].bills) || 0), 0);
+  const totalNet = beforeVat(totalSales, vatRate);
+  const totalWd = Object.values(catTotals).reduce((s, v) => s + v, 0);
+  const docCount = new Set(lines.map(l => l.invNo)).size;
+  const wdDayCount = Object.keys(wdDays).length;
+  const lastDay = Object.keys(wdDays).sort().pop() || '';
+  const pct = (a, b) => (b > 0 ? (a / b) * 100 : 0);
+  const pctCls = (p) => (p > 70 ? 'cd-hi' : p > 0 && p < 50 ? 'cd-ok' : '');
+
+  const exportDaily = () => {
+    const rows = days.map(d => {
+      const w = wdDays[d]; const n = salesNet(d);
+      return [d, w ? w.docs.length : 0, ...cats.map(c => (w && w.cats[c.key]) || 0), w ? w.total : 0, n, w && n ? (w.total / n * 100).toFixed(2) : ''];
     });
-
-    let revenue = 0;
-    let pending = 0;
-    let totalCount = 0;
-    const uniqueOrdersList = Object.keys(orderGroups).map(k => ({ id: k, ...orderGroups[k] }));
-    
-    uniqueOrdersList.forEach(o => {
-        totalCount++;
-        revenue += parseFloat(o.totalAmount || 0);
-        if (o.status && o.status.toLowerCase() !== 'success') {
-            pending++;
-        }
-    });
-
-    const recent = uniqueOrdersList.sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp)).slice(0, 5);
-
-    setStats({
-      totalRevenue: revenue,
-      totalOrders: totalCount,
-      pendingOrders: pending,
-      recentOrders: recent
-    });
-  };
-
-  const fetchDashboardData = async () => {
-    const cached = localStorage.getItem('gas_all_data');
-    if (cached) {
-      try {
-        const data = JSON.parse(cached);
-        if (data && data.orders) processDashboardData(data);
-      } catch(e) {}
-    }
-
-    try {
-      const resp = await fetch(API_URL + '?action=getAllData');
-      const data = await resp.json();
-      if (data && data.orders) {
-        localStorage.setItem('gas_all_data', JSON.stringify(data));
-        processDashboardData(data);
-      }
-    } catch(e) {
-      console.error('Failed to load dashboard data:', e);
-    }
+    downloadCSV(['วันที่', 'ใบเบิก', ...cats.map(c => c.label), 'รวมเบิก', 'ยอดขายก่อน VAT', '% ต้นทุนเบิก'], rows, `ต้นทุนใบเบิกรายวัน_${wd && wd.code ? wd.code : branch}_${from}_${to}`);
   };
 
   return (
-    <div>
-      <div className="admin-header">
-        <h1>{lang === 'th' ? 'ภาพรวมแดชบอร์ด' : 'Dashboard Overview'}</h1>
-        <p>{lang === 'th' ? 'อัปเดตผลการดำเนินงานของร้านตามเวลาจริง' : 'Real-time updates on your store\'s performance.'}</p>
+    <div className="bo-page">
+      <PageHead icon="📊" title="ภาพรวมแดชบอร์ด" sub={`สาขา: ${branchName || '-'}${linked ? ` · ต้นทุนใบเบิกดึงจากระบบเบิกของ (Office) ในนาม ${wd.code}` : ''}`}>
+        {picker}
+        <div className="bo-tabs">{PRESETS.map(p => <button key={p.key} type="button" className={preset === p.key ? 'on' : ''} onClick={() => pick(p)}>{p.label}</button>)}</div>
+        <div className="cd-range">
+          <input type="date" className="bo-input" value={from} max={to} onChange={e => { setPreset(''); setFrom(e.target.value); }} aria-label="ตั้งแต่วันที่" />
+          –
+          <input type="date" className="bo-input" value={to} min={from} max={today} onChange={e => { setPreset(''); setTo(e.target.value); }} aria-label="ถึงวันที่" />
+        </div>
+        <button type="button" className="bo-btn ghost" onClick={load} disabled={loading}>🔄 {loading ? 'กำลังโหลด…' : 'อัปเดต'}</button>
+      </PageHead>
+
+      {linked && <div className="bo-notice good">🔗 เชื่อมระบบเบิกของแล้ว · สาขานี้ = {wd.code} · แสดงเฉพาะใบเบิกของสาขานี้ (ตัวเลขชุดเดียวกับหน้า "ต้นทุนใบเบิกสาขา" ของ NARAI OFFICE)</div>}
+      {wd && !wd.linked && <div className="bo-notice bad">ℹ️ ยังไม่แสดงต้นทุนใบเบิก — {wd.reason}</div>}
+      {wdErr && <div className="bo-notice bad">❌ ต้นทุนใบเบิก: {wdErr}</div>}
+      {salesErr && <div className="bo-notice bad">❌ ยอดขาย: {salesErr}</div>}
+
+      <div className="bo-stats">
+        <div className="bo-stat cd-stat"><span>💰 ยอดขายก่อน VAT</span><b>฿{money(totalNet)}</b><span className="bo-mut">{ddmmyyyy(from)} – {ddmmyyyy(to)} · {totalBills.toLocaleString()} บิล</span></div>
+        <div className="bo-stat cd-stat"><span>📦 ต้นทุนจากใบเบิก</span><b className="cd-red">{linked ? `฿${money(totalWd)}` : '-'}</b><span className="bo-mut">{linked ? `${docCount} ใบเบิก · ${wdDayCount} วันที่มีเบิก` : 'ยังไม่เชื่อม'}</span></div>
+        <div className="bo-stat cd-stat"><span>📉 % ต้นทุนเบิกต่อยอดขาย</span><b className="cd-amber">{linked && totalNet ? `${pct(totalWd, totalNet).toFixed(2)}%` : '-'}</b><span className="bo-mut">{linked ? `เฉลี่ยต่อวัน ฿${money(totalWd / Math.max(1, days.length))}` : ''}</span></div>
+        <div className="bo-stat cd-stat"><span>🧾 เบิกล่าสุด</span><b>{lastDay ? ddmmyyyy(lastDay) : '-'}</b><span className="bo-mut">{lastDay ? `${wdDays[lastDay].docs.map(n => '#' + n).join(', ')} · ฿${money(wdDays[lastDay].total)}` : ''}</span></div>
       </div>
 
-      <div className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-icon" style={{ background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e' }}>
-            <DollarSign size={28} />
-          </div>
-          <div className="stat-details">
-            <h3>{lang === 'th' ? 'ยอดขายรวม (฿)' : 'Total Sales (฿)'}</h3>
-            <p>{stats.totalRevenue.toLocaleString()}</p>
-          </div>
+      <div className="cd-grid">
+        <div className="bo-card">
+          <div className="cd-h3">ต้นทุนใบเบิกแยกหมวด <small>% เทียบยอดขายก่อน VAT</small></div>
+          {!linked ? <div className="bo-empty">{loading ? 'กำลังโหลด…' : 'ยังไม่มีข้อมูลใบเบิก'}</div> : <>
+            {cats.map(c => {
+              const v = catTotals[c.key] || 0;
+              return (
+                <div className="cd-cat" key={c.key}>
+                  <span><span className="cd-dot" style={{ background: CAT_COLORS[c.key] }} />{c.label}</span>
+                  <b>฿{money(v)}</b><span className="pct">{pct(v, totalNet).toFixed(2)}%</span>
+                  <div className="cd-bar"><i style={{ width: `${totalWd ? (v / totalWd) * 100 : 0}%`, background: CAT_COLORS[c.key] }} /></div>
+                </div>
+              );
+            })}
+            <div className="cd-cat total"><b>รวมต้นทุนจากใบเบิก</b><b className="cd-red">฿{money(totalWd)}</b><b style={{ textAlign: 'right' }}>{pct(totalWd, totalNet).toFixed(2)}%</b></div>
+            <div className="bo-note">หมวดแบ่งตามช่วงรหัสสินค้า แบบเดียวกับหน้าต้นทุนใบเบิกของ Office</div>
+          </>}
         </div>
 
-        <div className="stat-card">
-          <div className="stat-icon" style={{ background: 'rgba(56, 189, 248, 0.1)', color: '#38bdf8' }}>
-            <ShoppingBag size={28} />
+        <div className="bo-card" style={{ padding: 8 }}>
+          <div className="cd-h3" style={{ padding: '6px 8px 0' }}>
+            ใบเบิกรายวัน
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <small>กด "สรุปวันนี้" เพื่อดูรายงานสรุปรายวัน</small>
+              <button type="button" className="bo-btn green sm" onClick={exportDaily} disabled={!days.length}>⬇️ Excel</button>
+            </span>
           </div>
-          <div className="stat-details">
-            <h3>{lang === 'th' ? 'จำนวนออเดอร์' : 'Total Orders'}</h3>
-            <p>{stats.totalOrders}</p>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-icon" style={{ background: 'rgba(249, 115, 22, 0.1)', color: '#f97316' }}>
-            <Clock size={28} />
-          </div>
-          <div className="stat-details">
-            <h3>{lang === 'th' ? 'คิวที่รอคอย' : 'Pending Queues'}</h3>
-            <p>{stats.pendingOrders}</p>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-icon" style={{ background: 'rgba(168, 85, 247, 0.1)', color: '#a855f7' }}>
-            <TrendingUp size={28} />
-          </div>
-          <div className="stat-details">
-            <h3>{lang === 'th' ? 'การเปรียบเทียบ' : 'Conversion'}</h3>
-            <p>{lang === 'th' ? 'สูง' : 'High'}</p>
+          <div className="bo-table-wrap">
+            <table className="bo-table cd-table" style={{ fontSize: '0.8rem' }}>
+              <thead><tr><th>วันที่</th><th className="c">ใบ</th>{cats.map(c => <th key={c.key} className="r">{c.label}</th>)}<th className="r">รวมเบิก</th><th className="r">ยอดขาย</th><th className="r">%</th><th /></tr></thead>
+              <tbody>
+                {days.map(d => {
+                  const w = wdDays[d]; const n = salesNet(d); const p = w ? pct(w.total, n) : 0;
+                  return (
+                    <tr key={d} className={w ? (openDay === d ? 'sel' : '') : 'dim'}>
+                      <td><b>{ddmm(d)}</b><span className="cd-dow">{dowOf(d)}</span></td>
+                      <td className="c">{w ? w.docs.length : '-'}</td>
+                      {cats.map(c => <td key={c.key} className="r">{w && w.cats[c.key] ? money(w.cats[c.key]) : '-'}</td>)}
+                      <td className="r"><b>{w ? money(w.total) : '-'}</b></td>
+                      <td className="r">{n ? money(n) : '-'}</td>
+                      <td className={`r ${w && n ? pctCls(p) : ''}`}>{w && n ? `${p.toFixed(1)}%` : '-'}</td>
+                      <td className="r"><button type="button" className="bo-btn ghost sm" onClick={() => setOpenDay(d)}>สรุปวันนี้ ›</button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot><tr>
+                <td>รวม</td><td className="c">{linked ? docCount : '-'}</td>
+                {cats.map(c => <td key={c.key} className="r">{money(catTotals[c.key] || 0)}</td>)}
+                <td className="r cd-red">{money(totalWd)}</td><td className="r">{money(totalNet)}</td>
+                <td className="r">{linked && totalNet ? `${pct(totalWd, totalNet).toFixed(1)}%` : '-'}</td><td />
+              </tr></tfoot>
+            </table>
           </div>
         </div>
       </div>
+      <div className="bo-note">* ยอดขายเป็นยอดก่อน VAT · % รายวันแกว่งได้ เพราะของที่เบิกวันหนึ่งใช้ขายหลายวัน ดูทั้งช่วงจะใกล้ความจริงกว่า</div>
 
-      <div className="admin-card">
-        <h3 style={{ margin: '0 0 1.5rem 0' }}>{lang === 'th' ? 'ธุรกรรมล่าสุด' : 'Recent Transactions'}</h3>
-        <div className="admin-table-container">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>{lang === 'th' ? 'รหัสออเดอร์' : 'Order ID'}</th>
-                <th>{lang === 'th' ? 'เวลา' : 'Time'}</th>
-                <th>{lang === 'th' ? 'ยอดเงิน' : 'Amount'}</th>
-                <th>{lang === 'th' ? 'สถานะ' : 'Status'}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stats.recentOrders.length > 0 ? (
-                stats.recentOrders.map((order, i) => (
-                  <tr key={i}>
-                    <td style={{ fontWeight: 'bold', color: 'var(--accent)' }}>{order.id}</td>
-                    <td>{order.timestamp}</td>
-                    <td>฿{order.totalAmount}</td>
-                    <td>
-                       <span style={{ 
-                         padding: '0.25rem 0.5rem', 
-                         borderRadius: '4px', 
-                         fontSize: '0.85rem',
-                         background: order.status === 'Success' ? 'rgba(34, 197, 94, 0.2)' : 'rgba(249, 115, 22, 0.2)',
-                         color: order.status === 'Success' ? '#22c55e' : '#f97316'
-                       }}>
-                         {order.status || 'Pending'}
-                       </span>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="4" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
-                    {lang === 'th' ? 'ไม่พบออเดอร์ล่าสุด' : 'No recent orders found.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {openDay && (
+        <DailyCostReport
+          date={openDay}
+          sales={salesDays[openDay]}
+          vatRate={vatRate}
+          lines={lines.filter(l => l.date === openDay)}
+          cats={cats}
+          linked={linked}
+          code={wd && wd.code}
+          branchName={branchName}
+          rangePct={linked && totalNet ? pct(totalWd, totalNet) : null}
+          canPrev={openDay > from}
+          canNext={openDay < to}
+          onPrev={() => setOpenDay(addDays(openDay, -1))}
+          onNext={() => setOpenDay(addDays(openDay, 1))}
+          onClose={() => setOpenDay('')}
+        />
+      )}
     </div>
   );
-};
-
-export default Dashboard;
+}
