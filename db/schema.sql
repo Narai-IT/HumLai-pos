@@ -1100,6 +1100,10 @@ GO
 IF COL_LENGTH('dbo.Waste', 'ToBranch') IS NULL
   ALTER TABLE dbo.Waste ADD ToBranch NVARCHAR(120) NULL;
 GO
+-- ที่มาของการรับของเข้า: nopo = หน้าขาย › เพิ่มเติม › รับของ (ไม่มี PO) · ว่าง = รับตามใบเบิก/หลังบ้านแบบเดิม
+IF COL_LENGTH('dbo.StockIn', 'Source') IS NULL
+  ALTER TABLE dbo.StockIn ADD Source NVARCHAR(20) NULL;
+GO
 
 -- ─────────────────────────────────────────
 -- แผนเตรียมล่วงหน้า (หน้าบันทึกการเตรียม · api/_lib/prep.js)

@@ -31,6 +31,7 @@ import * as backoffice from './backoffice.js';
 import { getOrderSheet, saveOrderCount, getOrderHistory, saveOrderPar } from './orderLink.js';
 import { getWithdrawCost } from './withdrawCost.js';
 import { getWasteOptions, saveWasteBatch } from './wasteBatch.js';
+import { saveReceiveNoPo, getReceiveNoPo } from './receiveNoPo.js';
 import { getPrepItems, savePrepItem, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, completePrepPlan } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
@@ -116,6 +117,7 @@ const POST_ACTIONS = {
   saveLiquorRecord:        write.saveLiquorRecord,
   saveWasteRecord:         write.saveWasteRecord,
   saveWasteBatch,
+  saveReceiveNoPo,
   savePrepRecord:          write.savePrepRecord,
   saveStockCount:          write.saveStockCount,
 
@@ -267,6 +269,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getWithdrawCost':   return await getWithdrawCost(params);
     case 'getPrepItems':      return await getPrepItems(params);
     case 'getWasteOptions':   return await getWasteOptions(params);
+    case 'getReceiveNoPo':    return await getReceiveNoPo(params);
     case 'getPrepReport':     return await getPrepReport(params);
     case 'getPrepOffice':     return await getPrepOffice(params);
     case 'getBomOffice':      return await getBomOffice(params);

@@ -146,6 +146,22 @@
 .wb-total { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 10px 14px; background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 12px; font-weight: 800; color: #b91c1c; }
 .wb-total span { margin-left: auto; font-size: 1.2rem; }
 .wr-val { font-size: 0.76rem; color: #b91c1c; font-weight: 800; }
+/* เพิ่มเติม › รับของ (ไม่มี PO) */
+.rn-head, .rn-line { display: grid; grid-template-columns: minmax(0, 1fr) 96px 70px 130px 110px 36px; gap: 8px; align-items: center; }
+.rn-head { font-size: 0.72rem; font-weight: 800; color: #9a3412; padding: 0 2px 4px; }
+.rn-head .r, .rn-sum { text-align: right; }
+.rn-line { padding: 6px 0; border-bottom: 1px dashed #fde3cc; }
+.rn-line .wr-input { padding: 8px 9px; }
+.rn-modal .wb-top { grid-template-columns: 1.9fr 1fr 0.6fr; }
+.rn-modal .wb-date input[type=date] { flex: 1; min-width: 0; }
+.rn-modal .wb-date .wb-time { width: 140px; }
+.rn-line .wb-info { grid-column: 1 / -1; }
+.rn-unit { font-weight: 800; color: #334155; }
+.rn-sum { font-weight: 800; color: #15803d; white-space: nowrap; }
+.rn-sum.none { color: #cbd5e1; }
+.rn-total { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+.wr-btn.rn-new, .wr-save.rn-save { background: #16a34a; }
+.rn-pill { background: #dcfce7; color: #15803d; }
 /* ประเภทการบันทึก: ทิ้ง / โอนไปสาขาอื่น / เหลือ */
 .wb-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 6px; }
 .wb-action { text-align: left; border: 2px solid #e2e8f0; border-radius: 12px; padding: 8px 12px; background: #fff; font: inherit; cursor: pointer; color: #1f2937; }
@@ -170,7 +186,12 @@
   .wb-actions { grid-template-columns: 1fr 1fr 1fr; }
   .wb-action { padding: 7px 8px; }
   .wb-action small { display: none; }
-  .wb-top { grid-template-columns: 1fr; }
+  .rn-head { display: none; }
+  .rn-line { grid-template-columns: 1fr 70px 1fr 36px; border: 1.5px solid #fde3cc; border-radius: 12px; padding: 8px; margin-bottom: 8px; }
+  .rn-line .wb-pick { grid-column: 1 / 4; }
+  .rn-line .wb-del { grid-column: 4; grid-row: 1; }
+  .rn-line .rn-sum { grid-column: 1 / -1; }
+  .wb-top, .rn-modal .wb-top { grid-template-columns: 1fr; }
   .wb-date { flex-wrap: wrap; }
   .wb-date .wr-quick { flex-basis: 100%; }
   .wb-date input[type=date] { flex: 1; min-width: 0; }

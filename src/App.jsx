@@ -54,6 +54,7 @@ const OutstandingBills = lazy(() => import('./components/OutstandingBills'));
 const LiquorStorage = lazy(() => import('./components/LiquorStorage'));
 const WasteRecord = lazy(() => import('./components/WasteRecord'));
 const StaffStockCount = lazy(() => import('./components/StaffStockCount'));
+const ReceiveNoPo = lazy(() => import('./components/ReceiveNoPo'));
 const CustomerKiosk = lazy(() => import('./components/CustomerKiosk'));
 import { resolvePopupSource, flattenPopupConfig, getPriceOptions, categoryDining, resolveNoteConfig, isSetMenu } from './utils/popupConfig';
 import { priceForSaleType, readTablesConfig, isQrTakeawayTable, priceTypeForTable } from './utils/salePricing';
@@ -2074,6 +2075,7 @@ function App() {
               onOpenWaste={() => navigate('/waste')}
               onOpenPrep={() => navigate('/prep')}
               onOpenStockCount={() => navigate('/stock-count')}
+              onOpenReceiveNoPo={() => navigate('/receive-nopo')}
               onOpenSummary={(mode) => { setSalesSummaryMode(mode); setShowSalesSummaryModal(true); }}
               onOpenTaxInvoice={() => setShowTaxInvoicePage(true)}
               onOpenVoidBill={() => setShowVoidBillPage(true)}
@@ -2118,6 +2120,10 @@ function App() {
             menu={allMenu.length > 0 ? allMenu : liveMenu}
             categories={allCategories.length > 0 ? allCategories : categories}
           />
+        } />
+
+        <Route path="/receive-nopo" element={
+          <ReceiveNoPo currentUser={currentUser} branch={branch} onBack={() => navigate('/index')} />
         } />
 
         <Route path="/stock-count" element={

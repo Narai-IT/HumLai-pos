@@ -20,7 +20,7 @@ const blank = (type = 'menu') => ({ key: lineSeq++, type, item: null, qty: '', u
 const isPromo = (c) => /โปรโม|promo/i.test(`${c.name || ''} ${c.nameEn || ''} ${c.slug || ''}`);
 
 // dropdown ที่พิมพ์ค้นหาได้ — groups: [[หมวด, [{ key, label, sub }]]]
-function Pick({ groups, value, placeholder, onPick, testId }) {
+export function Pick({ groups, value, placeholder, onPick, testId }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
