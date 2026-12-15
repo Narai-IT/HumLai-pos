@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, RefreshCw, Search, Ban, AlertTriangle, Pencil, Trash2, Minus, Plus, RotateCcw, Printer, Eye } from 'lucide-react';
+import { X, RefreshCw, Search, Ban, AlertTriangle, Pencil, Trash2, Minus, Plus, RotateCcw, Printer, Eye, ArrowDownUp } from 'lucide-react';
 import { API_URL } from '../utils/api';
 import { menuCategoryLookup, discountAmount as calcDiscount } from '../utils/discount';
 
@@ -61,8 +61,14 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
 
   const q = search.trim().toLowerCase();
   const match = (b) => !q || [b.orderNumber, b.tableNo, b.customerName, b.memberId, b.paymentMethod].some(v => String(v || '').toLowerCase().includes(q));
-  const open = bills.filter(b => !b.cancelled && match(b));
-  const voided = bills.filter(b => b.cancelled && match(b));
+  // เรียงตามเวลา (ค่าเดิม) หรือเลขบิล — ล่าสุด/เลขมากอยู่บนสุดทั้งสองแบบ
+  const [sortBy, setSortBy] = useState('time');
+  const billNo = (b) => { const m = String(b.orderNumber || '').match(/(\d+)\D*$/); return m ? Number(m[1]) : 0; };
+  const sorted = sortBy === 'number'
+    ? [...bills].sort((a, b) => billNo(b) - billNo(a) || String(b.orderNumber).localeCompare(String(a.orderNumber)))
+    : bills;
+  const open = sorted.filter(b => !b.cancelled && match(b));
+  const voided = sorted.filter(b => b.cancelled && match(b));
   const shown = tab === 'open' ? open : voided;
 
   // พิมพ์ใบแจ้งยอด (ยอดปัจจุบันของบิล + QR) ซ้ำ — ใช้หลังแก้ไขบิลแล้วพิมพ์ไม่ออก หรือลูกค้าทำใบหาย
@@ -171,10 +177,23 @@ export default function VoidBillPage({ onClose, branchId = '', discounts = [], s
           <button style={tabBtn(tab === 'voided')} onClick={() => setTab('voided')}>ยกเลิกแล้ว ({bills.filter(b => b.cancelled).length})</button>
         </div>
 
-        <div style={{ position: 'relative', margin: '0.75rem 0' }}>
-          <Search size={16} style={{ position: 'absolute', left: 10, top: 11, color: '#94a3b8' }} />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาเลขบิล โต๊ะ เลขสมาชิก วิธีชำระ"
-            style={{ width: '100%', boxSizing: 'border-box', padding: '0.55rem 0.7rem 0.55rem 2rem', borderRadius: 10, border: '1px solid #cbd5e1', fontFamily: 'inherit', fontSize: '0.9rem' }} />
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', margin: '0.75rem 0' }}>
+          <div style={{ position: 'relative', flex: '1 1 260px' }}>
+            <Search size={16} style={{ position: 'absolute', left: 10, top: 11, color: '#94a3b8' }} />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาเลขบิล โต๊ะ เลขสมาชิก วิธีชำระ"
+              style={{ width: '100%', boxSizing: 'border-box', padding: '0.55rem 0.7rem 0.55rem 2rem', borderRadius: 10, border: '1px solid #cbd5e1', fontFamily: 'inherit', fontSize: '0.9rem' }} />
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem', borderRadius: 10, background: '#f1f5f9', border: '1px solid #e2e8f0' }}>
+            <ArrowDownUp size={15} color="#64748b" style={{ margin: '0 0.25rem 0 0.35rem' }} />
+            {[['time', 'เวลา'], ['number', 'เลขบิล']].map(([k, label]) => (
+              <button key={k} onClick={() => setSortBy(k)} title={k === 'time' ? 'เรียงตามเวลา (ล่าสุดอยู่บน)' : 'เรียงตามเลขบิล (เลขมากอยู่บน)'}
+                style={{ padding: '0.38rem 0.8rem', borderRadius: 8, border: 'none', fontFamily: 'inherit', fontSize: '0.84rem', cursor: 'pointer',
+                  background: sortBy === k ? '#fff' : 'transparent', color: sortBy === k ? '#0f172a' : '#64748b', fontWeight: sortBy === k ? 800 : 500,
+                  boxShadow: sortBy === k ? '0 1px 3px rgba(15,23,42,0.15)' : 'none' }}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {error && <div style={{ color: '#b91c1c', fontWeight: 600, margin: '0.5rem 0' }}>❌ {error}</div>}
