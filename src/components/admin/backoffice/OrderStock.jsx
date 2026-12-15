@@ -204,6 +204,7 @@ export function OrderStockCount({ sheet, branchName, picker, userName, onReload,
                       : i.par > 0 ? <span className="bo-par">{fmt(i.par)}</span> : <span className="bo-mut">-</span>}</td>
                   <td className="r">{i.lastCount ? <>{fmt(i.lastCount.qty)}<span className="bo-mut">{ddmm(i.lastCount.at)} · {i.lastCount.staff}</span></> : '-'}</td>
                   {wd.cell(i)}
+                  {wd.useCell(i, filled(i.code) ? Number(counts[i.code]) : i.lastCount ? i.lastCount.qty : null, filled(i.code) ? '(กรอก)' : i.lastCount ? `(นับ ${ddmm(i.lastCount.at)})` : '')}
                   <td className="c"><NumInput value={counts[i.code] ?? ''} placeholder="จำนวน" className={filled(i.code) ? 'filled' : ''}
                     onChange={v => setCounts(c => ({ ...c, [i.code]: v }))} aria-label={`คงเหลือ ${i.name}`} /></td>
                   <td className="c"><NumInput value={reqs[i.code] ?? ''} placeholder="-" className={`req ${q > 0 ? 'filled' : ''}`}
