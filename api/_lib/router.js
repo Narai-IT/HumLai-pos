@@ -29,6 +29,7 @@ import { queueIssue, queueList, queueAction, queueBoard, queueStatus } from './q
 import { queueVoice } from './tts.js';
 import * as backoffice from './backoffice.js';
 import { getOrderSheet, saveOrderCount, getOrderHistory, saveOrderPar } from './orderLink.js';
+import { getWithdrawCost } from './withdrawCost.js';
 import { getWasteOptions, saveWasteBatch } from './wasteBatch.js';
 import { getPrepItems, savePrepItem, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, completePrepPlan } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
@@ -263,6 +264,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getMonthClose':     return await backoffice.getMonthClose(params);
     case 'getOrderSheet':     return await getOrderSheet(params);
     case 'getOrderHistory':   return await getOrderHistory(params);
+    case 'getWithdrawCost':   return await getWithdrawCost(params);
     case 'getPrepItems':      return await getPrepItems(params);
     case 'getWasteOptions':   return await getWasteOptions(params);
     case 'getPrepReport':     return await getPrepReport(params);

@@ -2159,7 +2159,7 @@ function App() {
         } />
 
         <Route path="/admin" element={(isAdmin || isCashier) ? <AdminLayout lang={lang} setLang={setLang} onLogout={handleLogout} isCashier={isCashier} isAdmin={isAdmin} can={can} /> : <Navigate to="/index" replace />}>
-          <Route index element={<Dashboard />} />
+          <Route index element={<Dashboard branchId={tablesBranch} branches={branches} canPickBranch={isAdmin} />} />
           <Route path="menu" element={<ManageMenu />} />
           <Route path="categories" element={<ManageCategories />} />
           <Route path="tables" element={<ManageTables branchId={tablesBranch} branches={branches} />} />
