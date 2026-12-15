@@ -65,6 +65,9 @@ export const dailyCloseHtml = (r) => {
     ${Number(r.card) ? line('บัตรเครดิต', money2(r.card)) : ''}
     ${Number(r.voucher) ? line('Voucher', money2(r.voucher)) : ''}
     <div class="hr"></div>
+    ${Array.isArray(r.zones) && r.zones.length ? `<div class="b">แยกตามประเภทโต๊ะ</div>
+    ${r.zones.map(z => line(`${z.label} (${Number(z.count) || 0} บิล)`, money2(z.amount))).join('')}
+    <div class="hr"></div>` : ''}
     ${Array.isArray(r.discounts) && r.discounts.length ? `<div class="b">การใช้ส่วนลด</div>
     ${r.discounts.map(d => line(`${d.count}x ${d.name}`, money2(d.amount))).join('')}
     ${line(`รวมส่วนลด ${r.discountBills || 0} บิล`, money2(r.discountTotal ?? r.discount))}

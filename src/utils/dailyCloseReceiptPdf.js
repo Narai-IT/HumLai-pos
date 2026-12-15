@@ -7,11 +7,11 @@ const money2 = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFraction
 const sum = (arr, f) => arr.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 
 // ── ประเภทโต๊ะ: ตามโซนที่ตั้งในผังโต๊ะของสาขา · ไม่เจอในผัง = เดาจากชื่อโต๊ะ ──
+// โซน VIP นับเป็นทานที่ร้าน · ใบปิดยอดที่พิมพ์ออกเครื่องใช้ชุดเดียวกัน (zoneSummary)
 export const ZONES = [
   { key: 'DineIn', label: 'ทานที่ร้าน' },
-  { key: 'Takehome', label: 'กลับบ้าน' },
-  { key: 'Delivery', label: 'Delivery' },
-  { key: 'VIP', label: 'VIP' },
+  { key: 'Takehome', label: 'ห่อกลับบ้าน' },
+  { key: 'Delivery', label: 'เดลิเวอรี่' },
   { key: 'Other', label: 'ไม่ระบุโต๊ะ' }
 ];
 const zoneLabel = (k) => (ZONES.find(z => z.key === k) || ZONES[ZONES.length - 1]).label;
@@ -21,13 +21,17 @@ export const tableZoneResolver = (tables = readTablesConfig()) => {
     const t = String(tableNo || '').trim();
     if (!t) return 'Other';
     const z = map.get(t.toLowerCase());
-    if (z) return ZONES.some(x => x.key === z) ? z : 'DineIn';
+    if (z) return z === 'Takehome' || z === 'Delivery' ? z : 'DineIn';
     if (isQrTakeawayTable(t) || /takehome|take\s*away|กลับบ้าน|ห่อ/i.test(t)) return 'Takehome';
     if (/delivery|grab|line\s*man|shopee|robinhood|foodpanda|เดลิ/i.test(t)) return 'Delivery';
-    if (/vip/i.test(t)) return 'VIP';
     return 'DineIn';
   };
 };
+// [{ zone, total }] → [{ key, label, count, amount }] · ทานที่ร้าน/ห่อกลับบ้าน/เดลิเวอรี่ ขึ้นเสมอ · ไม่ระบุโต๊ะ ขึ้นเฉพาะเมื่อมี
+export const zoneSummary = (bills) => ZONES.map(z => {
+  const list = bills.filter(b => b.zone === z.key);
+  return { key: z.key, label: z.label, count: list.length, amount: Math.round(sum(list, b => b.total) * 100) / 100 };
+}).filter(z => z.key !== 'Other' || z.count > 0);
 
 // เลขบิล → ลำดับ (UHC-261215-#031 → 31) ใช้เรียงบิล · ตัวนำหน้าต่างกัน (หลายสาขา/หลายวัน) เรียงตามตัวนำหน้าก่อน
 const billSeq = (no) => { const m = /(\d+)\s*$/.exec(String(no || '')); return m ? parseInt(m[1], 10) : Infinity; };
@@ -51,8 +55,7 @@ export const closeReceiptBlocks = (r) => {
   const charges = sum(live, b => Math.max(0, b.total - b.subtotal));
   const pays = new Map();
   live.forEach(b => { const k = b.paymentMethod || 'ไม่ระบุ'; const g = pays.get(k) || { k, n: 0, amt: 0 }; g.n += 1; g.amt += b.total; pays.set(k, g); });
-  const zones = ZONES.map(z => ({ ...z, n: live.filter(b => b.zone === z.key).length, amt: sum(live.filter(b => b.zone === z.key), b => b.total) }))
-    .filter(z => z.key !== 'Other' || z.n > 0);
+  const zones = zoneSummary(live);
   const nums = r.bills.map(b => b.orderNumber);
 
   const head = [
@@ -79,7 +82,7 @@ export const closeReceiptBlocks = (r) => {
     ...[...pays.values()].sort((a, b) => b.amt - a.amt).map(p => row(`${p.k} (${p.n})`, money2(p.amt))),
     { hr: true },
     row('แยกตามประเภทโต๊ะ', '', { b: true }),
-    ...zones.map(z => row(`${z.label} (${z.n} บิล)`, money2(z.amt))),
+    ...zones.map(z => row(`${z.label} (${z.count} บิล)`, money2(z.amount))),
     { sec: 'รายการบิล (เรียงตามเลขบิล)' },
     ...(r.bills.length ? [] : [row('— ไม่มีบิล —', '', { align: 'c', muted: true })])
   ];

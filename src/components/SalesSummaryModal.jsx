@@ -4,7 +4,7 @@ import html2canvas from 'html2canvas';
 import { API_URL } from '../utils/api';
 import { getReceiptHeader } from '../utils/printServer';
 import { printDailyClose, billRanges, vatSplit } from '../utils/dailyClosePrint';
-import { downloadCloseReceiptPdf, tableZoneResolver, sortByBillNo } from '../utils/dailyCloseReceiptPdf';
+import { downloadCloseReceiptPdf, tableZoneResolver, sortByBillNo, zoneSummary } from '../utils/dailyCloseReceiptPdf';
 
 // Time helpers in Thai Timezone
 const getThaiTodayStr = () => {
@@ -849,8 +849,18 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
     const list = [...map.values()].map(g => ({ ...g, amount: Math.round(g.amount * 100) / 100 })).sort((a, b) => b.amount - a.amount);
     return { list, bills: rows.length, total: Math.round(list.reduce((a, g) => a + g.amount, 0) * 100) / 100 };
   }, [discountRows]);
+  // โต๊ะของบิล: จากการชำระเงิน · ไม่มี = ดึงจากชื่อลูกค้า "โต๊ะ X"
+  const tableOf = (no, customerName) => {
+    const p = payMap[no];
+    if (p && String(p.tableNo || '').trim()) return String(p.tableNo).trim();
+    const m = /โต๊ะ\s*([^()·]+?)\s*(?:\(|·|$)/.exec(String(customerName || ''));
+    return m ? m[1].trim() : '';
+  };
   const buildDailyClose = () => {
     const h = getReceiptHeader() || {};
+    // แยกตามประเภทโต๊ะ (ทานที่ร้าน / ห่อกลับบ้าน / เดลิเวอรี่) — ชุดเดียวกับใบปิดยอด PDF
+    const zoneOf = tableZoneResolver();
+    const zones = zoneSummary(bills.map(b => ({ zone: zoneOf(tableOf(b.orderNumber, b.customerName)), total: b.total })));
     // ส่วนลด / ค่าบริการที่บวกตอนชำระ = ยอดบิล − ราคารายการ (วิธีเดียวกับบรรทัดปรับยอดในใบกำกับภาษี)
     let discount = 0, charges = 0;
     bills.forEach(b => {
@@ -879,6 +889,8 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
       ...vatSplit(totalSales, h.vatRate),
       cash: totalCash,
       transfer: totalXfer,
+      // แยกตามประเภทโต๊ะ (Print Server 1.23.0 ขึ้นไป · รุ่นเก่าไม่พิมพ์หัวข้อนี้)
+      zones: zones.map(z => ({ label: z.label, count: z.count, amount: z.amount })),
       card: totalCard,
       voucher: totalVoucher,
       ranges,
@@ -915,12 +927,6 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
     const base = buildDailyClose();
     const zoneOf = tableZoneResolver();
     const timeOf = (ts) => { try { return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }); } catch { return ''; } };
-    const tableOf = (no, customerName) => {
-      const p = payMap[no];
-      if (p && String(p.tableNo || '').trim()) return String(p.tableNo).trim();
-      const m = /โต๊ะ\s*([^()·]+?)\s*(?:\(|·|$)/.exec(String(customerName || ''));
-      return m ? m[1].trim() : '';
-    };
     const options = (subItems = []) => subItems.map(x => String(x).replace(/^\s*↳\s*/, '').trim()).filter(Boolean);
 
     // บิลยกเลิก = ทุกแถวของบิลเป็น cancelled (นิยามเดียวกับจำนวนบิลยกเลิกในใบปิดยอด)
