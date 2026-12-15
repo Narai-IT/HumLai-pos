@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Notice } from './shared';
 import { thaiToday, addDays } from './util';
-import { CAT_COLORS, money, qtyFmt, ddmm, ddmmyyyy, loadWithdraw, withdrawByItem, downloadCSV } from './withdraw';
+import { money, qtyFmt, ddmm, ddmmyyyy, loadWithdraw, withdrawByItem, downloadCSV } from './withdraw';
 import '../costDash.css';
 
 const monthStart = (ymd) => ymd.slice(0, 8) + '01';
@@ -32,7 +32,6 @@ export default function WithdrawItems({ branch }) {
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
   const [search, setSearch] = useState('');
-  const [cat, setCat] = useState('');
   const [sort, setSort] = useState('amount');
   const [open, setOpen] = useState('');
 
@@ -50,13 +49,10 @@ export default function WithdrawItems({ branch }) {
   const pick = (p) => { const [f, t] = p.range(today); setPreset(p.key); setFrom(f); setTo(t); load(f, t); };
 
   const linked = !!(data && data.linked);
-  const cats = (data && data.cats) || [];
-  const catLabel = Object.fromEntries(cats.map(c => [c.key, c.label]));
   const items = useMemo(() => (linked ? withdrawByItem(data.lines) : []), [data, linked]);
-  const catCount = useMemo(() => { const m = {}; items.forEach(i => { m[i.cat] = (m[i.cat] || 0) + 1; }); return m; }, [items]);
   const shown = useMemo(() => items
-    .filter(i => (!cat || i.cat === cat) && (!search || (i.code + ' ' + i.name).toLowerCase().includes(search.toLowerCase())))
-    .sort(SORTS[sort] || SORTS.amount), [items, cat, search, sort]);
+    .filter(i => (!search || (i.code + ' ' + i.name).toLowerCase().includes(search.toLowerCase())))
+    .sort(SORTS[sort] || SORTS.amount), [items, search, sort]);
   const total = items.reduce((a, i) => a + i.amount, 0);
   const shownTotal = shown.reduce((a, i) => a + i.amount, 0);
   const docCount = linked ? new Set(data.lines.map(l => l.invNo)).size : 0;
@@ -64,8 +60,8 @@ export default function WithdrawItems({ branch }) {
 
   const exportCsv = () => {
     const rows = [];
-    shown.forEach(i => i.rows.forEach(r => rows.push([r.date, r.invNo, i.code, i.name, catLabel[i.cat] || i.cat, i.unit, r.qty, r.price, r.amount])));
-    downloadCSV(['วันที่เบิก', 'เลขที่ใบเบิก', 'รหัส', 'สินค้า', 'หมวด', 'หน่วย', 'จำนวน', 'ราคา/หน่วย', 'มูลค่า'], rows, `รายการเบิกแยกไอเทม_${data.code || ''}_${data.from}_${data.to}`);
+    shown.forEach(i => i.rows.forEach(r => rows.push([r.date, r.invNo, i.code, i.name, i.unit, r.qty, r.price, r.amount])));
+    downloadCSV(['วันที่เบิก', 'เลขที่ใบเบิก', 'รหัส', 'สินค้า', 'หน่วย', 'จำนวน', 'ราคา/หน่วย', 'มูลค่า'], rows, `รายการเบิกแยกไอเทม_${data.code || ''}_${data.from}_${data.to}`);
   };
   const th = (key, label, cls = '') => (
     <th className={cls} style={{ cursor: 'pointer' }} onClick={() => setSort(key)} aria-sort={sort === key ? 'descending' : 'none'}>{label}{sort === key ? ' ▾' : ''}</th>
@@ -86,12 +82,6 @@ export default function WithdrawItems({ branch }) {
           <input className="bo-input" placeholder="🔍 ค้นหารหัส / ชื่อสินค้า" value={search} onChange={e => setSearch(e.target.value)} style={{ width: 230 }} aria-label="ค้นหาสินค้า" />
           <button type="button" className="bo-btn green" onClick={exportCsv} disabled={!shown.length}>⬇️ Excel</button>
         </div>
-        {linked && (
-          <div className="bo-tabs" style={{ marginTop: 10 }}>
-            <button type="button" className={!cat ? 'on' : ''} onClick={() => setCat('')}>ทั้งหมด {items.length}</button>
-            {cats.filter(c => catCount[c.key]).map(c => <button key={c.key} type="button" className={cat === c.key ? 'on' : ''} onClick={() => setCat(c.key)}>{c.label} {catCount[c.key]}</button>)}
-          </div>
-        )}
       </div>
 
       {data && !data.linked && <div className="bo-notice bad">ℹ️ {data.reason}</div>}
@@ -108,7 +98,7 @@ export default function WithdrawItems({ branch }) {
             <div className="bo-table-wrap">
               <table className="bo-table cd-table">
                 <thead><tr>
-                  {th('code', 'รหัส')}{th('name', 'ชื่อสินค้า')}<th>หมวด</th><th className="c">หน่วย</th>
+                  {th('code', 'รหัส')}{th('name', 'ชื่อสินค้า')}<th className="c">หน่วย</th>
                   {th('times', 'เบิก', 'c')}{th('qty', 'จำนวนรวม', 'r')}<th className="r">ราคาเฉลี่ย/หน่วย</th>{th('amount', 'มูลค่ารวม', 'r')}
                   <th className="r">% ของทั้งหมด</th>{th('last', 'เบิกล่าสุด')}<th />
                 </tr></thead>
@@ -117,7 +107,6 @@ export default function WithdrawItems({ branch }) {
                     <React.Fragment key={i.key}>
                       <tr className={open === i.key ? 'sel' : ''}>
                         <td>{i.code}</td><td><b>{i.name}</b></td>
-                        <td><span className="cd-dot" style={{ background: CAT_COLORS[i.cat] }} />{catLabel[i.cat] || i.cat}</td>
                         <td className="c">{i.unit}</td><td className="c">{i.times} ครั้ง</td>
                         <td className="r"><b>{qtyFmt(i.qty)}</b></td><td className="r">{money(i.avgPrice)}</td>
                         <td className="r"><b>{money(i.amount)}</b></td><td className="r">{total ? (i.amount / total * 100).toFixed(1) : 0}%</td>
@@ -126,7 +115,7 @@ export default function WithdrawItems({ branch }) {
                       </tr>
                       {open === i.key && i.rows.map((r, n) => (
                         <tr key={n} className="sub">
-                          <td /><td colSpan={4}>↳ {ddmmyyyy(r.date)} · ใบเบิก #{r.invNo}</td>
+                          <td /><td colSpan={3}>↳ {ddmmyyyy(r.date)} · ใบเบิก #{r.invNo}</td>
                           <td className="r">{qtyFmt(r.qty)}</td><td className="r">{money(r.price)}</td><td className="r">{money(r.amount)}</td><td colSpan={3} />
                         </tr>
                       ))}
@@ -134,7 +123,7 @@ export default function WithdrawItems({ branch }) {
                   ))}
                 </tbody>
                 <tfoot><tr>
-                  <td colSpan={7}>รวม {shown.length} รายการ{shown.length !== items.length ? ` (จากทั้งหมด ${items.length})` : ''}</td>
+                  <td colSpan={6}>รวม {shown.length} รายการ{shown.length !== items.length ? ` (จากทั้งหมด ${items.length})` : ''}</td>
                   <td className="r cd-red">{money(shownTotal)}</td><td className="r">{total ? (shownTotal / total * 100).toFixed(1) : 0}%</td><td colSpan={2} />
                 </tr></tfoot>
               </table>

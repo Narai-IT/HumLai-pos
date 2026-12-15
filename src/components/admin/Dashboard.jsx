@@ -7,7 +7,7 @@ import { getReceiptHeader } from '../../utils/printServer';
 import { salesByDay, beforeVat } from '../../utils/salesCalc';
 import { PageHead } from './backoffice/shared';
 import { useBranch, thaiToday, addDays } from './backoffice/util';
-import { CAT_COLORS, money, ddmm, ddmmyyyy, loadWithdraw, withdrawByDay, withdrawByCat, downloadCSV } from './backoffice/withdraw';
+import { money, qtyFmt, ddmm, ddmmyyyy, loadWithdraw, withdrawByDay, withdrawByItem, downloadCSV } from './backoffice/withdraw';
 import DailyCostReport from './DailyCostReport';
 import './costDash.css';
 
@@ -20,6 +20,7 @@ const PRESETS = [
   { key: 'month', label: 'เดือนนี้', range: (t) => [monthStart(t), t] },
   { key: 'prev', label: 'เดือนก่อน', range: (t) => { const end = addDays(monthStart(t), -1); return [monthStart(end), end]; } },
 ];
+const TOP_N = 15;
 const daysOf = (from, to) => {
   const out = [];
   for (let d = from; d <= to && out.length < 120; d = addDays(d, 1)) out.push(d);
@@ -38,6 +39,7 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
   const [salesErr, setSalesErr] = useState('');
   const [loading, setLoading] = useState(false);
   const [openDay, setOpenDay] = useState('');
+  const [allItems, setAllItems] = useState(false);
   const vatRate = (getReceiptHeader() || {}).vatRate;
 
   const load = useCallback(async () => {
@@ -60,16 +62,17 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
   const salesDays = useMemo(() => salesByDay(sales, branch), [sales, branch]);
   const linked = !!(wd && wd.linked);
   const lines = useMemo(() => (linked ? wd.lines : []), [wd, linked]);
-  const cats = (wd && wd.cats) || [];
   const wdDays = useMemo(() => withdrawByDay(lines), [lines]);
-  const catTotals = useMemo(() => withdrawByCat(lines), [lines]);
+  const items = useMemo(() => withdrawByItem(lines).sort((a, b) => b.amount - a.amount), [lines]);
   const days = useMemo(() => daysOf(from, to), [from, to]);
 
   const salesNet = (d) => beforeVat((salesDays[d] && salesDays[d].total) || 0, vatRate);
   const totalSales = days.reduce((s, d) => s + ((salesDays[d] && salesDays[d].total) || 0), 0);
   const totalBills = days.reduce((s, d) => s + ((salesDays[d] && salesDays[d].bills) || 0), 0);
   const totalNet = beforeVat(totalSales, vatRate);
-  const totalWd = Object.values(catTotals).reduce((s, v) => s + v, 0);
+  const totalWd = items.reduce((s, i) => s + i.amount, 0);
+  const topAmount = items.length ? items[0].amount : 0;
+  const shownItems = allItems ? items : items.slice(0, TOP_N);
   const docCount = new Set(lines.map(l => l.invNo)).size;
   const wdDayCount = Object.keys(wdDays).length;
   const lastDay = Object.keys(wdDays).sort().pop() || '';
@@ -79,9 +82,9 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
   const exportDaily = () => {
     const rows = days.map(d => {
       const w = wdDays[d]; const n = salesNet(d);
-      return [d, w ? w.docs.length : 0, ...cats.map(c => (w && w.cats[c.key]) || 0), w ? w.total : 0, n, w && n ? (w.total / n * 100).toFixed(2) : ''];
+      return [d, w ? w.docs.length : 0, w ? w.itemCount : 0, w ? w.total : 0, n, w && n ? (w.total / n * 100).toFixed(2) : ''];
     });
-    downloadCSV(['วันที่', 'ใบเบิก', ...cats.map(c => c.label), 'รวมเบิก', 'ยอดขายก่อน VAT', '% ต้นทุนเบิก'], rows, `ต้นทุนใบเบิกรายวัน_${wd && wd.code ? wd.code : branch}_${from}_${to}`);
+    downloadCSV(['วันที่', 'ใบเบิก', 'จำนวนไอเทม', 'รวมเบิก', 'ยอดขายก่อน VAT', '% ต้นทุนเบิก'], rows, `ต้นทุนใบเบิกรายวัน_${wd && wd.code ? wd.code : branch}_${from}_${to}`);
   };
 
   return (
@@ -111,20 +114,22 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
 
       <div className="cd-grid">
         <div className="bo-card">
-          <div className="cd-h3">ต้นทุนใบเบิกแยกหมวด <small>% เทียบยอดขายก่อน VAT</small></div>
-          {!linked ? <div className="bo-empty">{loading ? 'กำลังโหลด…' : 'ยังไม่มีข้อมูลใบเบิก'}</div> : <>
-            {cats.map(c => {
-              const v = catTotals[c.key] || 0;
-              return (
-                <div className="cd-cat" key={c.key}>
-                  <span><span className="cd-dot" style={{ background: CAT_COLORS[c.key] }} />{c.label}</span>
-                  <b>฿{money(v)}</b><span className="pct">{pct(v, totalNet).toFixed(2)}%</span>
-                  <div className="cd-bar"><i style={{ width: `${totalWd ? (v / totalWd) * 100 : 0}%`, background: CAT_COLORS[c.key] }} /></div>
-                </div>
-              );
-            })}
+          <div className="cd-h3">ต้นทุนใบเบิกแยกไอเทม <small>{linked && items.length ? `${items.length} รายการ · ` : ''}% เทียบยอดขายก่อน VAT</small></div>
+          {!linked || !items.length ? <div className="bo-empty">{loading ? 'กำลังโหลด…' : 'ยังไม่มีข้อมูลใบเบิก'}</div> : <>
+            {shownItems.map((it, i) => (
+              <div className="cd-cat" key={it.key}>
+                <span className="cd-item"><span className="cd-rank">{i + 1}</span>{it.name}<small>{qtyFmt(it.qty)} {it.unit}</small></span>
+                <b>฿{money(it.amount)}</b><span className="pct">{pct(it.amount, totalNet).toFixed(2)}%</span>
+                <div className="cd-bar"><i style={{ width: `${topAmount ? (it.amount / topAmount) * 100 : 0}%` }} /></div>
+              </div>
+            ))}
+            {items.length > TOP_N && (
+              <button type="button" className="bo-btn ghost sm" style={{ marginTop: 8, width: '100%' }} onClick={() => setAllItems(v => !v)}>
+                {allItems ? `แสดงแค่ ${TOP_N} อันดับแรก ▲` : `ดูทั้งหมด ${items.length} รายการ ▼`}
+              </button>
+            )}
             <div className="cd-cat total"><b>รวมต้นทุนจากใบเบิก</b><b className="cd-red">฿{money(totalWd)}</b><b style={{ textAlign: 'right' }}>{pct(totalWd, totalNet).toFixed(2)}%</b></div>
-            <div className="bo-note">หมวดแบ่งตามช่วงรหัสสินค้า แบบเดียวกับหน้าต้นทุนใบเบิกของ Office</div>
+            <div className="bo-note">เรียงตามมูลค่าที่เบิก · ดูรายวันของแต่ละไอเทมได้ที่ นับสต๊อกและขอเบิก › รายการเบิกแยกไอเทม</div>
           </>}
         </div>
 
@@ -137,8 +142,8 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
             </span>
           </div>
           <div className="bo-table-wrap">
-            <table className="bo-table cd-table" style={{ fontSize: '0.8rem' }}>
-              <thead><tr><th>วันที่</th><th className="c">ใบ</th>{cats.map(c => <th key={c.key} className="r">{c.label}</th>)}<th className="r">รวมเบิก</th><th className="r">ยอดขาย</th><th className="r">%</th><th /></tr></thead>
+            <table className="bo-table cd-table">
+              <thead><tr><th>วันที่</th><th className="c">ใบ</th><th className="c">ไอเทม</th><th className="r">รวมเบิก</th><th className="r">ยอดขาย</th><th className="r">%</th><th /></tr></thead>
               <tbody>
                 {days.map(d => {
                   const w = wdDays[d]; const n = salesNet(d); const p = w ? pct(w.total, n) : 0;
@@ -146,7 +151,7 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
                     <tr key={d} className={w ? (openDay === d ? 'sel' : '') : 'dim'}>
                       <td><b>{ddmm(d)}</b><span className="cd-dow">{dowOf(d)}</span></td>
                       <td className="c">{w ? w.docs.length : '-'}</td>
-                      {cats.map(c => <td key={c.key} className="r">{w && w.cats[c.key] ? money(w.cats[c.key]) : '-'}</td>)}
+                      <td className="c">{w ? w.itemCount : '-'}</td>
                       <td className="r"><b>{w ? money(w.total) : '-'}</b></td>
                       <td className="r">{n ? money(n) : '-'}</td>
                       <td className={`r ${w && n ? pctCls(p) : ''}`}>{w && n ? `${p.toFixed(1)}%` : '-'}</td>
@@ -157,7 +162,7 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
               </tbody>
               <tfoot><tr>
                 <td>รวม</td><td className="c">{linked ? docCount : '-'}</td>
-                {cats.map(c => <td key={c.key} className="r">{money(catTotals[c.key] || 0)}</td>)}
+                <td className="c">{linked ? items.length : '-'}</td>
                 <td className="r cd-red">{money(totalWd)}</td><td className="r">{money(totalNet)}</td>
                 <td className="r">{linked && totalNet ? `${pct(totalWd, totalNet).toFixed(1)}%` : '-'}</td><td />
               </tr></tfoot>
@@ -173,7 +178,6 @@ export default function Dashboard({ branchId = '', branches = [], canPickBranch 
           sales={salesDays[openDay]}
           vatRate={vatRate}
           lines={lines.filter(l => l.date === openDay)}
-          cats={cats}
           linked={linked}
           code={wd && wd.code}
           branchName={branchName}

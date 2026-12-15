@@ -22,23 +22,6 @@ const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(str(s));
 const MAX_DAYS = 93;
 
-// หมวดของต้นทุนใบเบิก แยกตามช่วงรหัสสินค้า
-// ⚠️ ต้องตรงกับ lib/foodCostCats.js ของ Office (naraipizzeria) — แก้ฝั่งหนึ่งต้องแก้อีกฝั่ง ไม่งั้นยอดต่อหมวดไม่ตรงกัน
-export const FOOD_COST_CATS = [
-  { key: 'central', label: 'ครัวกลาง', test: (c) => c >= 1000001 && c <= 5000102 },
-  { key: 'food', label: 'สินค้าประเภทอาหาร', test: (c) => c >= 11000001 && c <= 11050061 },
-  { key: 'veg', label: 'ผัก,ผลไม้', test: (c) => c >= 11090003 && c <= 11090999 },
-  { key: 'drink', label: 'เครื่องดื่ม', test: (c) => c >= 11100001 && c <= 11130025 },
-  { key: 'supply', label: 'วัสดุใช้ไป', test: (c) => c >= 11300001 && c <= 11600020 },
-  { key: 'consume', label: 'วัสดุสิ้นเปลือง', test: (c) => (c >= 11800001 && c <= 11800217) || c >= 41000001 },
-  { key: 'other', label: 'อื่นๆ', test: () => true },
-];
-const CAT_OVERRIDES = { 5000103: 'central', 11050101: 'central', 11050069: 'food' };
-export function foodCostCatOf(code) {
-  const n = parseInt(String(code).replace(/\D/g, ''), 10) || 0;
-  return CAT_OVERRIDES[n] || (FOOD_COST_CATS.find((c) => c.test(n)) || FOOD_COST_CATS[FOOD_COST_CATS.length - 1]).key;
-}
-
 export const invConfigured = () => !!str(process.env.INV_MYSQL_USER);
 const branchCode = () => str(process.env.INV_BRANCH_CODE || process.env.ORDER_SHOP_CODE).toUpperCase();
 
@@ -89,7 +72,7 @@ async function outletOf(code) {
 }
 
 // ใบเบิกของสาขาในช่วงวันที่ (ตามวันที่ในใบเบิก) — ส่งเป็นบรรทัดสินค้า หน้าบ้านจัดกลุ่มเอง (รายวัน / หมวด / ไอเทม)
-//   ?from=YYYY-MM-DD&to=YYYY-MM-DD → { linked, code, from, to, cats:[{key,label}], lines:[{date,invNo,docNo,type,code,name,qty,unit,price,amount,cat}] }
+//   ?from=YYYY-MM-DD&to=YYYY-MM-DD → { linked, code, from, to, lines:[{date,invNo,docNo,type,code,name,qty,unit,price,amount}] }
 export async function getWithdrawCost(params = {}) {
   const from = str(params.from);
   const to = str(params.to);
@@ -121,10 +104,10 @@ export async function getWithdrawCost(params = {}) {
         date: str(r.docDate), invNo: str(r.invNo) || `DOC-${str(r.docNo)}`, docNo: str(r.docNo), type: str(r.docType),
         code: str(r.itemCode), name: str(r.itemName), qty: r3(qty), unit: str(r.unit), price: r2(price),
         // ปัดสองตำแหน่งต่อบรรทัดก่อนรวม — วิธีเดียวกับ Office (SUM(ROUND(qty × price, 2)))
-        amount: r2(qty * price), cat: foodCostCatOf(r.itemCode),
+        amount: r2(qty * price),
       };
     });
-    return { success: true, linked: true, code: link.code, from, to, cats: FOOD_COST_CATS.map(({ key, label }) => ({ key, label })), lines };
+    return { success: true, linked: true, code: link.code, from, to, lines };
   } catch (e) {
     const msg = e && e.code === 'ER_ACCESS_DENIED_ERROR' ? 'ฐานใบเบิกของ Office ไม่รับรหัสผ่าน (INV_MYSQL_USER / INV_MYSQL_PASSWORD)'
       : e && /ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/.test(String(e.code || e.message)) ? `ต่อฐานใบเบิกของ Office ไม่ได้ (${e.code || e.message})`
