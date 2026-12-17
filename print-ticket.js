@@ -338,7 +338,7 @@ const printDailyClose = (printer, r, L = layout()) => {
 
 // ── ใบเตรียม (บันทึกการเตรียม) — ออกเครื่องใบเสร็จแคชเชียร์ทุกครั้งที่ลงการเตรียม · ไม่ใช่ใบเสร็จ ไม่เปิดลิ้นชัก ──
 // p = { itemName, qty, unit, category, yieldText, recipe:[{ name, need }], note, staff, branchLabel, at, backdated, fromPlan,
-//       tag: { label: 'หม้อที่ 3', sub: 'วันนี้รวม 3 หม้อ' } }   ← แท็กลำดับของวัน (API รุ่นเก่าไม่ส่งมา = ไม่พิมพ์)
+//       tag: { label: 'หม้อที่ 3' } }   ← แท็กลำดับของวัน ต่อท้ายชื่อสูตร (หน้าเว็บรุ่นเก่าไม่ส่งมา = ไม่พิมพ์)
 export const printPrepSlip = (printer, p, header = {}, L = layout()) => {
   const clean = (x) => String(x ?? '').trim();
   const rule = () => printer.println(L.sep);
@@ -362,22 +362,19 @@ export const printPrepSlip = (printer, p, header = {}, L = layout()) => {
   row('ผู้บันทึก', p.staff || '-');
   rule();
 
-  // แท็กหม้อ: ตัวใหญ่กลับสี กลางใบ — เห็นจากไกลว่าเป็นหม้อที่เท่าไหร่ของวัน
-  if (p.tag && clean(p.tag.label)) {
-    printer.alignCenter();
-    printer.setTextQuadArea();
-    printer.invert(true);
-    printer.println(` ${printable(clean(p.tag.label))} `);
-    printer.invert(false);
-    printer.setTextNormal();
-    if (clean(p.tag.sub)) printer.println(printable(clean(p.tag.sub)));
-    printer.alignLeft();
-    rule();
-  }
-
+  // ชื่อสูตร + แท็กหม้อ (กลับสี) ต่อท้ายบรรทัดเดียวกัน — ไม่พอบรรทัดค่อยขึ้นบรรทัดใหม่
   printer.bold(true);
   printer.setTextDoubleHeight();
-  L.wrap(printable(clean(p.itemName))).forEach(l => printer.println(l));
+  const tagTxt = p.tag && clean(p.tag.label) ? ` ${printable(clean(p.tag.label))} ` : '';
+  const nameLines = L.wrap(printable(clean(p.itemName)));
+  const last = nameLines.pop() || '';
+  nameLines.forEach(l => printer.println(l));
+  if (tagTxt && widthOf(last) + 1 + widthOf(tagTxt) <= L.cols) {
+    printer.print(`${last} `); printer.invert(true); printer.print(tagTxt); printer.invert(false); printer.println('');
+  } else {
+    printer.println(last);
+    if (tagTxt) { printer.invert(true); printer.print(tagTxt); printer.invert(false); printer.println(''); }
+  }
   printer.println(L.leftRight('จำนวน', `${clean(p.qty)} ${clean(p.unit)}`));
   printer.setTextNormal();
   printer.bold(false);
