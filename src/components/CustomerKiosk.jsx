@@ -535,6 +535,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
   // หน้าที่ลูกค้าอยู่: 'menu' เลือกเมนู → 'cart' ตรวจ/แก้ไขตะกร้า → 'pay' ชำระเงิน
   const [screen, setScreen] = useState((draft && draft.screen) || 'menu');
   const isCheckoutOpen = screen === 'pay';
+  // ก่อนไปหน้าชำระเงิน: ป๊อปอัพให้ลูกค้าตรวจรายการ (ชำระแล้วยกเลิกไม่ได้) · 'ask' = คำเตือน · 'list' = เปิดดูใบรายการ
+  const [payConfirm, setPayConfirm] = useState('');
   // รายการในตะกร้าที่กำลังเปิดแก้ไขตัวเลือก (ใช้ป๊อปอัพเดิมแบบทีละขั้น เปิดมาพร้อมที่เลือกไว้)
   const [editingRow, setEditingRow] = useState(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
@@ -2267,7 +2269,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
               ฿{money(payTotal)}
             </span>
           </div>
-          <button onClick={() => { setCartNotice(''); goTo('pay'); }} style={{ ...bigBtnStyle(ORANGE, false), justifyContent: 'space-between', boxShadow: '0 8px 20px rgba(217,119,6,0.3)' }}>
+          <button onClick={() => { setCartNotice(''); setPayConfirm('ask'); }} style={{ ...bigBtnStyle(ORANGE, false), justifyContent: 'space-between', boxShadow: '0 8px 20px rgba(217,119,6,0.3)' }}>
             <span>{th ? 'ไปหน้าชำระเงิน' : 'Continue to payment'}</span>
             <ChevronRight size={22} />
           </button>
@@ -2275,6 +2277,86 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
       )}
     </>
   );
+
+  // ── ป๊อปอัพก่อนไปหน้าชำระเงิน: ตรวจรายการให้ถูกต้อง ชำระแล้วยกเลิกไม่ได้ ──
+  //   ดูใบรายการ = เปิดรายการทั้งหมดในป๊อปอัพเดียวกัน · ยืนยัน = ไปหน้า QR · แตะนอกกรอบ/แก้ไขรายการ = กลับหน้าตะกร้า
+  const renderPayConfirm = () => {
+    const listOpen = payConfirm === 'list';
+    const close = () => setPayConfirm('');
+    const confirm = () => { setPayConfirm(''); goTo('pay'); };
+    const nameOf = (f) => (th ? f.name : (f.nameEn || f.name));
+    return (
+      <div role="dialog" aria-modal="true" aria-label={th ? 'ตรวจสอบรายการก่อนชำระเงิน' : 'Check your order before paying'} data-testid="pay-confirm"
+        onClick={close}
+        style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+        <div onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: 520, maxHeight: '92vh', display: 'flex', flexDirection: 'column', borderRadius: '22px 22px 0 0', padding: '22px 18px calc(18px + env(safe-area-inset-bottom))', boxShadow: '0 -10px 30px rgba(0,0,0,0.2)' }}>
+          <div style={{ width: 44, height: 5, borderRadius: 9, background: '#e2e8f0', margin: '-8px auto 12px', flexShrink: 0 }} />
+          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexShrink: 0 }}>
+            <div aria-hidden="true" style={{ width: 46, height: 46, borderRadius: 14, background: '#fff7ed', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.6rem', flexShrink: 0 }}>⚠️</div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 900, fontSize: '1.15rem', color: '#0f172a', lineHeight: 1.3 }}>
+                {th ? 'โปรดตรวจสอบรายการอาหารให้ถูกต้อง' : 'Please check your order'}
+              </div>
+              <div style={{ fontSize: '0.88rem', color: '#b91c1c', fontWeight: 800, marginTop: 4, lineHeight: 1.45 }}>
+                {th ? 'เมื่อชำระเงินแล้ว ไม่สามารถยกเลิกหรือแก้ไขรายการได้' : 'Once paid, your order cannot be cancelled or changed.'}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 14, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14, padding: '0.7rem 0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexShrink: 0 }}>
+            <span style={{ fontSize: '0.88rem', color: '#475569', fontWeight: 700 }}>
+              {orderType === 'takeaway' ? (th ? '🛍️ ห่อกลับบ้าน' : '🛍️ Take away') : (th ? '🍽️ ทานที่ร้าน' : '🍽️ Dine in')}
+              {orderType !== 'takeaway' && tableNo ? ` · ${th ? 'โต๊ะ' : 'Table'} ${tableNo}` : ''} · {totalItemsCount} {th ? 'รายการ' : 'items'}
+            </span>
+            <span style={{ fontWeight: 900, color: '#ea580c', fontSize: '1.2rem', whiteSpace: 'nowrap' }}>฿{money(payTotal)}</span>
+          </div>
+
+          {listOpen && (
+            <div data-testid="pay-confirm-list" style={{ marginTop: 10, border: '1.5px dashed #cbd5e1', borderRadius: 14, padding: '0.4rem 0.85rem', overflowY: 'auto', minHeight: 0, flex: '0 1 auto' }}>
+              <div style={{ fontWeight: 900, fontSize: '0.9rem', color: '#0f172a', textAlign: 'center', padding: '0.35rem 0', borderBottom: '1px dashed #cbd5e1' }}>
+                🧾 {th ? 'ใบรายการ' : 'Order list'}
+              </div>
+              {cartCards.map((item, i) => {
+                const members = groupMembersOf(item);
+                const total = lineTotal(item) + members.reduce((sum, m) => sum + lineTotal(m), 0);
+                return (
+                  <div key={item.cartId} style={{ display: 'flex', gap: 8, padding: '0.5rem 0', borderBottom: i < cartCards.length - 1 ? '1px solid #f1f5f9' : 'none', fontSize: '0.88rem' }}>
+                    <span style={{ fontWeight: 900, color: '#ea580c', minWidth: 26 }}>{item.quantity}×</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, color: '#0f172a', lineHeight: 1.3 }}>{nameOf(item.food)}</div>
+                      {item.allPopups && item.allPopups.length > 0 && <div style={{ fontSize: '0.76rem', color: '#64748b' }}>{item.allPopups.map(p => p.name).join(', ')}</div>}
+                      {members.map(m => <div key={m.cartId} style={{ fontSize: '0.76rem', color: '#64748b' }}>+ {nameOf(m.food)}{m.allPopups && m.allPopups.length > 0 ? ` (${m.allPopups.map(p => p.name).join(', ')})` : ''}</div>)}
+                      {item.note && <div style={{ fontSize: '0.76rem', color: '#b45309' }}>📝 {item.note}</div>}
+                    </div>
+                    <span style={{ fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>฿{money(total)}</span>
+                  </div>
+                );
+              })}
+              {couponOff > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.45rem 0', borderTop: '1px dashed #cbd5e1', fontSize: '0.85rem', color: '#16a34a', fontWeight: 800 }}>
+                  <span>{th ? 'ส่วนลดคูปอง' : 'Coupons'}</span><span>-฿{money(couponOff)}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0 0.35rem', borderTop: '1px dashed #cbd5e1', fontWeight: 900, color: '#0f172a' }}>
+                <span>{th ? 'ยอดชำระ' : 'Total'}</span><span style={{ color: '#ea580c' }}>฿{money(payTotal)}</span>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 10, marginTop: 14, flexShrink: 0 }}>
+            <button type="button" onClick={() => (listOpen ? close() : setPayConfirm('list'))}
+              style={{ flex: 1, border: '2px solid #cbd5e1', background: '#fff', color: '#0f172a', borderRadius: 14, padding: '0.85rem 0.5rem', fontWeight: 900, fontSize: '0.95rem', fontFamily: 'inherit', cursor: 'pointer' }}>
+              {listOpen ? (th ? '✏️ แก้ไขรายการ' : '✏️ Edit order') : (th ? '📋 ดูใบรายการ' : '📋 View order')}
+            </button>
+            <button type="button" onClick={confirm} data-testid="pay-confirm-go"
+              style={{ flex: 1.4, border: 'none', background: ORANGE, color: '#fff', borderRadius: 14, padding: '0.85rem 0.5rem', fontWeight: 900, fontSize: '0.95rem', fontFamily: 'inherit', cursor: 'pointer', boxShadow: '0 8px 20px rgba(217,119,6,0.3)' }}>
+              {th ? 'ยืนยัน ไปหน้าชำระเงิน' : 'Confirm & pay'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   // ── หน้าต่างผลตรวจสลิป: กำลังตรวจ / ไม่ผ่าน (เหตุผล + แนบใหม่) / ตรวจอัตโนมัติไม่ได้ (รอพนักงาน) ──
   // เตือนแนบสลิป: 'back' = หน้าต่างล่างจอ · 'late' = แถบด้านบน
@@ -2995,6 +3077,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
       </div>
 
       {page === 'cart' && renderCartPage()}
+      {page === 'cart' && payConfirm && cart.length > 0 && renderPayConfirm()}
       {page === 'pay' && renderPayPage()}
 
       {/* ─── รูปเมนูขยายเต็มจอ ─── */}
