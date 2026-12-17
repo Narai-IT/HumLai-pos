@@ -337,7 +337,8 @@ const printDailyClose = (printer, r, L = layout()) => {
 };
 
 // ── ใบเตรียม (บันทึกการเตรียม) — ออกเครื่องใบเสร็จแคชเชียร์ทุกครั้งที่ลงการเตรียม · ไม่ใช่ใบเสร็จ ไม่เปิดลิ้นชัก ──
-// p = { itemName, qty, unit, category, yieldText, recipe:[{ name, need }], note, staff, branchLabel, at, backdated, fromPlan }
+// p = { itemName, qty, unit, category, yieldText, recipe:[{ name, need }], note, staff, branchLabel, at, backdated, fromPlan,
+//       tag: { label: 'หม้อที่ 3', sub: 'วันนี้รวม 3 หม้อ' } }   ← แท็กลำดับของวัน (API รุ่นเก่าไม่ส่งมา = ไม่พิมพ์)
 export const printPrepSlip = (printer, p, header = {}, L = layout()) => {
   const clean = (x) => String(x ?? '').trim();
   const rule = () => printer.println(L.sep);
@@ -360,6 +361,19 @@ export const printPrepSlip = (printer, p, header = {}, L = layout()) => {
   row('สาขา', p.branchLabel);
   row('ผู้บันทึก', p.staff || '-');
   rule();
+
+  // แท็กหม้อ: ตัวใหญ่กลับสี กลางใบ — เห็นจากไกลว่าเป็นหม้อที่เท่าไหร่ของวัน
+  if (p.tag && clean(p.tag.label)) {
+    printer.alignCenter();
+    printer.setTextQuadArea();
+    printer.invert(true);
+    printer.println(` ${printable(clean(p.tag.label))} `);
+    printer.invert(false);
+    printer.setTextNormal();
+    if (clean(p.tag.sub)) printer.println(printable(clean(p.tag.sub)));
+    printer.alignLeft();
+    rule();
+  }
 
   printer.bold(true);
   printer.setTextDoubleHeight();
