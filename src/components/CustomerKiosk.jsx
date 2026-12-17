@@ -316,6 +316,89 @@ async function composeQrImage(qrSrc, { shopName, tableNo, amount, th }) {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'));
 }
 
+// ── รูปใบเสร็จสำหรับบันทึกลงเครื่อง (หน้าชำระสำเร็จ) — วาดเองด้วย canvas ให้คมและเหมือนกันทุกเครื่อง ──
+// r = { th, shopName, orderNumber, takeawayNo, when, typeText, items:[{ qty, name, options, amount }], subtotal, discount, total, paidBy }
+async function composeReceiptImage(r) {
+  const W = 1080, PAD = 72, IN = PAD + 40;
+  const font = (getComputedStyle(document.body).fontFamily || 'sans-serif');
+  const m2 = (v) => Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const seg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
+  const draw = (ctx) => {
+    const setFont = (size, weight = 400) => { ctx.font = `${weight} ${size}px ${font}`; };
+    const text = (str, x, y, size, color, weight = 400, align = 'left', max) => {
+      setFont(size, weight); ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+      if (max) ctx.fillText(String(str), x, y, max); else ctx.fillText(String(str), x, y);
+    };
+    const wrap = (str, size, weight, maxW) => {
+      setFont(size, weight);
+      const parts = seg ? [...seg.segment(String(str))].map(x => x.segment) : [...String(str)];
+      const lines = []; let cur = '';
+      parts.forEach(p => { if (cur && ctx.measureText(cur + p).width > maxW) { lines.push(cur); cur = p.trimStart(); } else cur += p; });
+      if (cur) lines.push(cur);
+      return lines.length ? lines : [''];
+    };
+    const dash = (y) => { ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 3; ctx.setLineDash([12, 10]); ctx.beginPath(); ctx.moveTo(IN, y); ctx.lineTo(W - IN, y); ctx.stroke(); ctx.setLineDash([]); };
+    const round = (x, y, w, h, rad, fill, stroke) => {
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, rad); else ctx.rect(x, y, w, h);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 3; ctx.stroke(); }
+    };
+    const row = (k, v, y, opt = {}) => {
+      text(k, IN, y, opt.size || 36, opt.kColor || '#64748b', opt.kWeight || 400);
+      text(v, W - IN, y, opt.size || 36, opt.vColor || '#0f172a', opt.vWeight || 400, 'right', W - IN * 2 - 260);
+    };
+
+    // หัวเขียว + ติ๊ก
+    const g = ctx.createLinearGradient(0, 0, W, 300); g.addColorStop(0, '#16a34a'); g.addColorStop(1, '#15803d');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, 300);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.arc(W / 2, 100, 52, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(W / 2 - 24, 100); ctx.lineTo(W / 2 - 6, 120); ctx.lineTo(W / 2 + 28, 82); ctx.stroke();
+    ctx.lineCap = 'butt';
+    text(r.th ? 'ชำระเงินสำเร็จ' : 'Payment received', W / 2, 222, 62, '#fff', 800, 'center');
+    text(r.th ? 'ร้านได้รับเงินแล้ว กำลังเตรียมอาหารให้' : 'We are preparing your food.', W / 2, 272, 32, '#ffffffdd', 600, 'center');
+
+    let y = 300;
+    if (r.takeawayNo) {
+      y += 40; round(IN, y, W - IN * 2, 190, 24, '#0f172a');
+      text(r.th ? 'เลขที่บิลของคุณ' : 'Your order number', W / 2, y + 48, 30, '#94a3b8', 700, 'center');
+      text(r.takeawayNo, W / 2, y + 140, 96, '#fff', 900, 'center');
+      text(r.orderNumber || '', W / 2, y + 178, 26, '#94a3b8', 700, 'center');
+      y += 190;
+    }
+    y += 80;
+    if (r.shopName) { text(r.shopName, W / 2, y, 44, '#0f172a', 900, 'center', W - IN * 2); y += 52; }
+    text(r.th ? 'ใบเสร็จรับเงิน' : 'RECEIPT', W / 2, y, 36, '#475569', 800, 'center'); y += 70;
+    if (r.orderNumber) { row(r.th ? 'เลขที่บิล' : 'Bill no.', r.orderNumber, y, { vWeight: 800 }); y += 54; }
+    row(r.th ? 'วันที่' : 'Date', r.when, y); y += 54;
+    row(r.th ? 'ประเภท' : 'Type', r.typeText, y); y += 30;
+    dash(y); y += 60;
+    (r.items || []).forEach(it => {
+      const amt = m2(it.amount);
+      const lines = wrap(`${it.qty}× ${it.name}${it.options ? ` (${it.options})` : ''}`, 36, 400, W - IN * 2 - 230);
+      lines.forEach((l, i) => { text(l, IN, y, 36, '#0f172a'); if (i === 0) text(amt, W - IN, y, 36, '#0f172a', 400, 'right'); y += 50; });
+      y += 4;
+    });
+    y -= 20; dash(y); y += 64;
+    if (Number(r.discount) > 0) {
+      row(r.th ? 'รวมค่าอาหาร' : 'Subtotal', m2(r.subtotal), y); y += 52;
+      row(r.th ? 'ส่วนลดคูปอง' : 'Coupon', `-${m2(r.discount)}`, y, { vColor: '#dc2626' }); y += 60;
+    }
+    row(r.th ? 'ยอดชำระ' : 'Total paid', `฿${m2(r.total)}`, y, { size: 48, kColor: '#0f172a', kWeight: 900, vColor: '#16a34a', vWeight: 900 }); y += 58;
+    row(r.th ? 'ชำระโดย' : 'Paid by', r.paidBy, y, { vColor: '#475569' }); y += 44;
+    round(IN, y, W - IN * 2, 92, 20, '#f0fdf4', '#bbf7d0');
+    text(r.th ? '✓ ชำระเรียบร้อยแล้ว ไม่ต้องจ่ายซ้ำที่เคาน์เตอร์' : '✓ Paid — no need to pay again at the counter.', W / 2, y + 58, 34, '#166534', 800, 'center', W - IN * 2 - 40);
+    y += 92 + 70;
+    return y;
+  };
+  const probe = document.createElement('canvas'); probe.width = W; probe.height = 4000;
+  const H = Math.ceil(draw(probe.getContext('2d')));
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  draw(ctx);
+  return { blob: await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png')), dataUrl: canvas.toDataURL('image/png') };
+}
+
 // ย่อรูปสลิปในมือถือก่อนส่ง (ด้านยาวไม่เกิน 1600px · JPEG) — สลิปจากแอปธนาคารบางรุ่นเป็น PNG หลาย MB
 const shrinkSlip = (file) => new Promise((resolve, reject) => {
   const url = URL.createObjectURL(file);
@@ -560,6 +643,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
 
   // ข้อความใต้ปุ่มบันทึกรูป QR ('saved' | 'error' | '')
   const [qrSaveState, setQrSaveState] = useState('');
+  const [receiptImg, setReceiptImg] = useState(null);   // { url, mode } — รูปใบเสร็จให้กดค้างบันทึกเอง
+  const [receiptSave, setReceiptSave] = useState('');   // '' | 'busy' | 'saved' | 'error'
   const [qrPreview, setQrPreview] = useState(null);   // { url, mode: 'inapp' | 'downloaded' | 'manual' } — รูปให้กดค้างบันทึกเอง
 
   // แผงเลือกหมวดหมู่ (เปิดจากปุ่ม 3 ขีด)
@@ -1115,6 +1200,43 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
     ? liveMenu.find(m => String(m.id) === String(row.sourceFoodId)) || null
     : null);
 
+  // ── บันทึกใบเสร็จบนจอเป็นรูปลงเครื่อง (หลังชำระสำเร็จ) — วิธีบันทึกเหมือนรูป QR ──
+  const handleSaveReceipt = async () => {
+    if (receiptSave === 'busy') return;
+    setReceiptSave('busy');
+    try {
+      const snap = paySnap || {};
+      const takeaway = (snap.orderType || orderType) === 'takeaway';
+      const th = lang === 'th';
+      const when = new Date(snap.paidAt || Date.now()).toLocaleString(th ? 'th-TH' : 'en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const { blob, dataUrl } = await composeReceiptImage({
+        th, shopName, orderNumber, when,
+        takeawayNo: takeawayMode && orderNumber ? shortBillNo(orderNumber) : '',
+        typeText: (takeaway ? (th ? 'ห่อกลับบ้าน' : 'Take away') : (th ? 'ทานที่ร้าน' : 'Dine in')) + (!takeaway && snap.tableNo ? ` · ${th ? 'โต๊ะ' : 'Table'} ${snap.tableNo}` : ''),
+        items: snap.items || [], subtotal: snap.subtotal, discount: snap.discount, total: snap.total,
+        paidBy: Number(snap.total) > 0 ? (snap.slipChecked ? (th ? 'โอน · ✓ ตรวจสลิปแล้ว' : 'Transfer · slip verified') : (th ? 'โอนผ่าน QR พร้อมเพย์' : 'PromptPay QR')) : (th ? 'คูปอง/สิทธิ์สมาชิก' : 'Coupon / reward')
+      });
+      const fileName = `receipt-${String(orderNumber || 'bill').replace(/[^\w-]+/g, '') || 'bill'}.png`;
+      const file = new File([blob], fileName, { type: 'image/png' });
+      const { inApp, ios } = deviceKind();
+      if (inApp) { setReceiptImg({ url: dataUrl, mode: 'inapp' }); setReceiptSave(''); return; }
+      if (ios && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: fileName }); setReceiptSave('saved'); return; }
+        catch (err) { if (err && err.name === 'AbortError') { setReceiptSave(''); return; } }
+      }
+      if (ios) { setReceiptImg({ url: dataUrl, mode: 'manual' }); setReceiptSave(''); return; }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fileName;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setReceiptSave('saved');
+    } catch (err) {
+      console.warn('save receipt failed:', err);
+      setReceiptSave('error');
+    }
+  };
+
   // ── บันทึกรูป QR ลงเครื่อง ──
   // ลูกค้าถือมือถือเครื่องเดียว จะสแกน QR บนจอตัวเองไม่ได้ ต้องเซฟรูปไว้ก่อน
   // แล้วเข้าแอปธนาคาร → "สแกนจากรูปภาพ/แกลเลอรี" ถึงจะโอนได้
@@ -1227,6 +1349,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
     // รายการชำระนี้จบแล้ว — ออเดอร์ถัดไปต้องได้รหัสใหม่เสมอ (แม้ลูกค้าสแกนโต๊ะเดิมสั่งเมนูเดิมยอดเท่าเดิม)
     paySessionRef.current = '';
     setPayStage('approved'); loadQuotaRef.current();
+    setReceiptSave(''); setReceiptImg(null);
     finishCoupon();
     savePending(null);
     setCart([]);
@@ -2579,7 +2702,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
               const row = { display: 'flex', justifyContent: 'space-between', gap: '0.75rem' };
               return (
             <div style={{ padding: '0.75rem 0 1.25rem' }}>
-              <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, boxShadow: '0 6px 20px rgba(15,23,42,0.08)', overflow: 'hidden' }}>
+              <div data-testid="kiosk-receipt" style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, boxShadow: '0 6px 20px rgba(15,23,42,0.08)', overflow: 'hidden' }}>
                 <div style={{ background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)', color: '#fff', textAlign: 'center', padding: '1rem 0.75rem 0.9rem' }}>
                   <CheckCircle size={40} color="#fff" style={{ margin: '0 auto 0.3rem' }} />
                   <div style={{ fontSize: '1.25rem', fontWeight: 900 }}>{th ? 'ชำระเงินสำเร็จ' : 'Payment received'}</div>
@@ -2622,14 +2745,50 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
                     <div style={{ ...row, fontWeight: 900, fontSize: '1.1rem' }}><span>{th ? 'ยอดชำระ' : 'Total paid'}</span><span style={{ color: '#16a34a' }}>฿{m2(snap.total)}</span></div>
                     <div style={{ ...row, color: '#475569' }}><span>{th ? 'ชำระโดย' : 'Paid by'}</span><span>{Number(snap.total) > 0 ? (snap.slipChecked ? (th ? 'โอน · ✓ ตรวจสลิปแล้ว' : 'Transfer · ✓ slip verified') : (th ? 'โอนผ่าน QR พร้อมเพย์' : 'PromptPay QR')) : (th ? 'คูปอง/สิทธิ์สมาชิก' : 'Coupon / reward')}</span></div>
                   </div>
-                  <div style={{ marginTop: '0.7rem', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '0.55rem 0.7rem', color: '#166534', fontWeight: 700, fontSize: '0.8rem', textAlign: 'center' }}>
+                  <div style={{ marginTop: '0.7rem', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '0.55rem 0.7rem', color: '#166534', fontWeight: 700, fontSize: '0.8rem', lineHeight: 1.5, textAlign: 'center' }}>
                     {th ? '✅ ชำระเรียบร้อยแล้ว ไม่ต้องจ่ายซ้ำที่เคาน์เตอร์' : '✅ Paid — no need to pay again at the counter.'}
                   </div>
                 </div>
               </div>
+              <div data-testid="kiosk-receipt-keep" style={{ marginTop: '0.8rem', background: '#eff6ff', border: '1.5px solid #93c5fd', borderRadius: 14, padding: '0.7rem 0.8rem' }}>
+                <div style={{ color: '#1e3a8a', fontWeight: 900, fontSize: '0.92rem', textAlign: 'center', lineHeight: 1.5 }}>
+                  {th ? '📸 กรุณาเก็บใบเสร็จนี้ไว้เป็นหลักฐาน' : '📸 Please keep this receipt as proof'}
+                </div>
+                <div style={{ color: '#1e40af', fontSize: '0.8rem', fontWeight: 600, textAlign: 'center', lineHeight: 1.55, margin: '0.15rem 0 0.6rem' }}>
+                  {th ? 'แคปหน้าจอนี้ หรือกดปุ่มด้านล่างเพื่อบันทึกเป็นรูปลงเครื่อง' : 'Take a screenshot, or tap the button below to save it as an image.'}
+                </div>
+                <button type="button" onClick={handleSaveReceipt} disabled={receiptSave === 'busy'} data-testid="kiosk-receipt-save"
+                  style={{ width: '100%', background: receiptSave === 'saved' ? '#dcfce7' : '#fff', color: receiptSave === 'saved' ? '#15803d' : '#1d4ed8', border: `2px solid ${receiptSave === 'saved' ? '#86efac' : '#3b82f6'}`, borderRadius: 12, padding: '0.75rem', fontWeight: 900, fontSize: '0.98rem', fontFamily: 'inherit', cursor: 'pointer', opacity: receiptSave === 'busy' ? 0.7 : 1 }}>
+                  {receiptSave === 'busy' ? (th ? 'กำลังบันทึก…' : 'Saving…')
+                    : receiptSave === 'saved' ? (th ? '✅ บันทึกใบเสร็จแล้ว' : '✅ Receipt saved')
+                    : (th ? '📥 บันทึกใบเสร็จลงเครื่อง' : '📥 Save receipt to phone')}
+                </button>
+                {receiptSave === 'error' && (
+                  <div style={{ color: '#b91c1c', fontSize: '0.78rem', fontWeight: 700, textAlign: 'center', marginTop: '0.45rem' }}>
+                    {th ? 'บันทึกรูปไม่สำเร็จ — กรุณาแคปหน้าจอแทน' : 'Could not save the image — please take a screenshot instead.'}
+                  </div>
+                )}
+              </div>
               <p style={{ color: '#94a3b8', fontSize: '0.76rem', textAlign: 'center', margin: '0.6rem 0 0' }}>
-                {th ? 'แคปหน้าจอนี้เก็บไว้เป็นหลักฐานได้ · ต้องการใบกำกับภาษีแจ้งพนักงาน' : 'Take a screenshot to keep as proof · Ask our staff for a tax invoice.'}
+                {th ? 'ต้องการใบกำกับภาษี แจ้งพนักงาน' : 'Need a tax invoice? Ask our staff.'}
               </p>
+              {receiptImg && (
+                <div role="dialog" aria-modal="true" aria-label={th ? 'บันทึกรูปใบเสร็จ' : 'Save receipt image'} data-testid="kiosk-receipt-sheet"
+                  onClick={() => setReceiptImg(null)}
+                  style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '14px' }}>
+                  <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 18, padding: '14px 14px 12px', width: '100%', maxWidth: 420, maxHeight: '100%', display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto' }}>
+                    <div style={{ fontWeight: 900, fontSize: '1.02rem', color: '#0f172a', textAlign: 'center', lineHeight: 1.4 }}>
+                      {th ? '👇 กดค้างที่รูป แล้วเลือก "บันทึกรูปภาพ"' : '👇 Long-press the image, then choose “Save image”'}
+                    </div>
+                    <img src={receiptImg.url} alt={th ? 'รูปใบเสร็จ' : 'Receipt image'}
+                      style={{ width: '100%', maxHeight: '62vh', objectFit: 'contain', borderRadius: 12, border: '1px solid #e2e8f0', WebkitTouchCallout: 'default', WebkitUserSelect: 'auto', userSelect: 'auto' }} />
+                    <button type="button" onClick={() => { setReceiptImg(null); setReceiptSave('saved'); }}
+                      style={{ width: '100%', background: '#15803d', color: '#fff', border: 'none', borderRadius: 12, padding: '0.75rem', fontWeight: 900, fontSize: '0.95rem', fontFamily: 'inherit', cursor: 'pointer' }}>
+                      {th ? 'บันทึกแล้ว' : 'Saved'}
+                    </button>
+                  </div>
+                </div>
+              )}
               <button onClick={finishPayment}
                 style={{ width: '100%', marginTop: '0.9rem', background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)', color: '#fff', border: 'none', borderRadius: '14px', padding: '1rem', fontWeight: '900', fontSize: '1.05rem', cursor: 'pointer', fontFamily: 'inherit' }}>
                 🍽️ {th ? 'สั่งอาหารเพิ่ม' : 'Order more'}
