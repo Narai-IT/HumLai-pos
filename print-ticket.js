@@ -336,6 +336,62 @@ const printDailyClose = (printer, r, L = layout()) => {
   printer.println('ผู้ตรวจนับเงิน ________________');
 };
 
+// ── ใบเตรียม (บันทึกการเตรียม) — ออกเครื่องใบเสร็จแคชเชียร์ทุกครั้งที่ลงการเตรียม · ไม่ใช่ใบเสร็จ ไม่เปิดลิ้นชัก ──
+// p = { itemName, qty, unit, category, yieldText, recipe:[{ name, need }], note, staff, branchLabel, at, backdated, fromPlan }
+export const printPrepSlip = (printer, p, header = {}, L = layout()) => {
+  const clean = (x) => String(x ?? '').trim();
+  const rule = () => printer.println(L.sep);
+  const row = (k, val) => { if (clean(val)) L.wrap(printable(L.leftRight(k, clean(val)))).forEach(l => printer.println(l)); };
+
+  printer.alignCenter();
+  if (clean(header.name)) { printer.bold(true); L.wrap(printable(clean(header.name))).forEach(l => printer.println(l)); printer.bold(false); }
+  rule();
+  printer.setTextDoubleHeight();
+  printer.invert(true);
+  printer.println(' ใบเตรียม ');
+  printer.invert(false);
+  printer.setTextNormal();
+  printer.println('PREP SLIP');
+  rule();
+
+  printer.alignLeft();
+  row('วันที่', `${thaiDateTime(p.at || new Date())} น.`);
+  if (p.backdated) printer.println('(ลงย้อนหลัง)');
+  row('สาขา', p.branchLabel);
+  row('ผู้บันทึก', p.staff || '-');
+  rule();
+
+  printer.bold(true);
+  printer.setTextDoubleHeight();
+  L.wrap(printable(clean(p.itemName))).forEach(l => printer.println(l));
+  printer.println(L.leftRight('จำนวน', `${clean(p.qty)} ${clean(p.unit)}`));
+  printer.setTextNormal();
+  printer.bold(false);
+  row('ผลผลิต', p.yieldText);
+  row('หมวด', p.category);
+  if (p.fromPlan) printer.println('เตรียมเสร็จตามแผน');
+
+  const recipe = Array.isArray(p.recipe) ? p.recipe : [];
+  if (recipe.length) {
+    rule();
+    printer.println(`วัตถุดิบที่ใช้ (x${clean(p.qty)})`);
+    recipe.forEach(r => {
+      const need = clean(r.need);
+      const lines = L.wrap(printable(clean(r.name)), L.cols - widthOf(need) - 1);
+      lines.forEach((l, i) => printer.println(i === lines.length - 1 ? L.leftRight(l, need) : l));
+    });
+  }
+  if (clean(p.note)) {
+    rule();
+    L.wrap(printable(`หมายเหตุ: ${clean(p.note)}`)).forEach(l => printer.println(l));
+  }
+  rule();
+  printer.println('');
+  printer.println('ผู้เตรียม ____________________');
+  printer.println('');
+  printer.println('ผู้ตรวจ   ____________________');
+};
+
 // ── ใบยกเลิกบิล (หน้าขาย > เพิ่มเติม > ยกเลิกบิล) ──
 // พิมพ์ทุกครั้งที่ยกเลิกบิลที่ชำระแล้ว ให้ร้านเก็บแนบเป็นหลักฐาน (คืนเงินลูกค้า/ตรวจปิดยอด) · ไม่ใช่ใบเสร็จ ไม่เปิดลิ้นชัก
 // v = { orderNumber, tableNo, billAt, paymentMethod, staff, memberId, items:[{name,qty,price,options}], discount:{name,amount},
@@ -539,6 +595,14 @@ export const printTicket = async ({ ip, orderData = {}, printerType = 'receipt' 
       printVoidBill(printer, orderData.voidBill, orderData.header || {}, L);
       printer.cut();
       return send(`Void bill ${orderData.voidBill.orderNumber || ''}`.trim());
+    }
+
+    // ใบเตรียม — ออกเครื่องใบเสร็จ (แคชเชียร์) · ไม่เปิดลิ้นชัก
+    if (printerType === 'prep') {
+      if (!orderData.prep) return { success: false, stage: 'format', error: 'ไม่มีข้อมูลใบเตรียม' };
+      printPrepSlip(printer, orderData.prep, orderData.header || {}, L);
+      printer.cut();
+      return send(`Prep slip ${orderData.prep.itemName || ''}`.trim());
     }
 
     if (printerType === 'closeday') {
