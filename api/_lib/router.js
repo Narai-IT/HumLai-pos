@@ -22,7 +22,7 @@ import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
 import { syncMenuToCrm, lookupMember, crmStatus, flushCrmQueue, memberWallet, reserveCoupon, releaseCoupon, redeemReward, cancelRedeem, sendMemberCode, checkMemberCode, joinLink, checkVoucher, releaseVoucher, verifyKioskMember } from './crm.js';
 import { branchForWrite, resolveBranchAlias, saveBranchAliases } from './branch.js';
 import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob, noteKitchenPoll, kitchenAutoPrintStatus, reportKitchenPrintFail, getKitchenPrintFails, dismissKitchenPrintFail } from './printQueue.js';
-import { getVoidableBills, voidBill } from './billVoid.js';
+import { getVoidableBills, voidBill, officeVoidBill } from './billVoid.js';
 import { editBill } from './billEdit.js';
 import { logClientActivity, getActivityLog } from './activity.js';
 import { queueIssue, queueList, queueAction, queueBoard, queueStatus } from './queue.js';
@@ -97,6 +97,7 @@ const POST_ACTIONS = {
   cancelOrder:             write.cancelOrder,
   // ยกเลิกบิลที่ชำระแล้ว (เฉพาะวันนี้ + หมายเหตุ) · ผู้จัดการ/แอดมิน · หักแต้มคืนใน CRM (billVoid.js)
   voidBill,
+  officeVoidBill,
   editBill,
   // ระบบคิวหน้าร้าน (queue.js) · queueBoard/queueStatus = จอเรียกคิว/ลูกค้าดูคิว (ไม่ต้องล็อกอิน)
   queueIssue,

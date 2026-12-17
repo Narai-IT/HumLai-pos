@@ -135,6 +135,8 @@ const PUBLIC = new Set(['ping', 'login', 'logActivity', 'getStatic', 'getKitchen
   // ลูกค้าแนบสลิปโอนเงิน (ตรวจกับ EasySlip) — จำกัดครั้งต่อบิล/ต่อเครื่องใน slipVerify.js
   'kioskVerifySlip',
   'claimPrintJobs', 'reportPrintJob',
+  // เว็บออฟฟิศยกเลิกบิล (ACC › ตรวจรายการโอนเงิน) — ตรวจด้วยกุญแจ OFFICE_VOID_KEY ใน billVoid.js แทนการล็อกอิน
+  'officeVoidBill',
   // Print Server แจ้งใบครัวที่พิมพ์ไม่ออก — รับเฉพาะเลขบิลที่มีจริง (printQueue.js)
   'reportKitchenPrintFail',
   // จอเรียกคิวหน้าร้าน / ลูกค้าสแกน QR บนบัตรคิว — ไม่มีชื่อ/เบอร์ลูกค้าในผลลัพธ์
