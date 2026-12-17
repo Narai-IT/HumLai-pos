@@ -14,17 +14,22 @@ const PRESETS = [
   { key: 'prev', label: 'เดือนก่อน', range: (t) => { const end = addDays(monthStart(t), -1); return [monthStart(end), end]; } },
 ];
 
+// รหัสสินค้าคนละที่เขียนไม่เหมือนกัน: ใบเบิก Office = 01000003 (8 หลัก) · รายการนับ = 1000003 (0 นำหน้าหาย)
+// → จับคู่ด้วยรหัสที่ตัด 0 นำหน้า / .0 ท้าย / ช่องว่างออกก่อน
+export const codeKey = (c) => String(c ?? '').trim().replace(/\.0+$/, '').replace(/^0+(?=.)/, '').toLowerCase();
+
 // ต่อรหัสสินค้า: { units:[{unit, qty}], times, lastDate, amount, name, rows:[{date, invNo, qty, unit}] (เก่า → ใหม่) }
 function groupByCode(lines) {
   const map = new Map();
   for (const it of withdrawByItem(lines)) {
-    const g = map.get(it.code) || { code: it.code, name: it.name, units: [], docs: new Set(), lastDate: '', amount: 0, qty: 0, rows: [] };
+    const k = codeKey(it.code);
+    const g = map.get(k) || { code: it.code, name: it.name, units: [], docs: new Set(), lastDate: '', amount: 0, qty: 0, rows: [] };
     g.units.push({ unit: it.unit, qty: it.qty });
     it.docs.forEach(d => g.docs.add(d));
     if (it.lastDate > g.lastDate) g.lastDate = it.lastDate;
     g.amount += it.amount; g.qty += it.qty;
     it.rows.forEach(r => g.rows.push({ ...r, unit: it.unit }));
-    map.set(it.code, g);
+    map.set(k, g);
   }
   for (const g of map.values()) {
     g.times = g.docs.size;
@@ -56,7 +61,7 @@ export function useWithdrawQty(branch, items) {
   const linked = !!(data && data.linked);
   const lines = useMemo(() => (linked ? data.lines : []), [data, linked]);
   const byCode = useMemo(() => groupByCode(lines), [lines]);
-  const listCodes = useMemo(() => new Set(items.map(i => String(i.code))), [items]);
+  const listCodes = useMemo(() => new Set(items.map(i => codeKey(i.code))), [items]);
   const inList = useMemo(() => [...byCode.keys()].filter(c => listCodes.has(c)).length, [byCode, listCodes]);
   const notInList = byCode.size - inList;
   const docCount = useMemo(() => new Set(lines.map(l => l.invNo)).size, [lines]);
@@ -65,7 +70,7 @@ export function useWithdrawQty(branch, items) {
 
   const exportCsv = () => {
     const rows = withdrawByItem(lines).sort((a, b) => b.amount - a.amount)
-      .map(it => [it.code, it.name, it.unit, it.qty, it.times, it.avgPrice, it.amount, it.lastDate, listCodes.has(it.code) ? 'มี' : 'ไม่มี']);
+      .map(it => [it.code, it.name, it.unit, it.qty, it.times, it.avgPrice, it.amount, it.lastDate, listCodes.has(codeKey(it.code)) ? 'มี' : 'ไม่มี']);
     downloadCSV(['รหัส', 'สินค้า', 'หน่วย', 'จำนวนเบิก', 'จำนวนครั้ง', 'ราคาเฉลี่ย/หน่วย', 'มูลค่า', 'เบิกล่าสุด', 'อยู่ในรายการนับ'], rows,
       `ยอดเบิกจริง_${data.code || ''}_${data.from}_${data.to}`);
   };
@@ -98,7 +103,7 @@ export function useWithdrawQty(branch, items) {
     </div>
   );
 
-  const toggle = (code) => setOpen(o => (o === code ? '' : code));
+  const toggle = (code) => { const k = codeKey(code); setOpen(o => (o === k ? '' : k)); };
   const head = (
     <>
       <th className="r bo-wdcol">📦 เบิกจริง{linked && <small>{ddmm(data.from)} – {ddmm(data.to)}</small>}</th>
@@ -107,7 +112,7 @@ export function useWithdrawQty(branch, items) {
   );
   // ยอดเบิกในหน่วยเดียวกับรายการนับ (ใบเบิกคนละหน่วย = ลบกันไม่ได้)
   const wdQtyOf = (item) => {
-    const g = byCode.get(String(item.code));
+    const g = byCode.get(codeKey(item.code));
     if (!g) return 0;
     const u = g.units.find(x => x.unit === item.unit) || (g.units.length === 1 && !item.unit ? g.units[0] : null);
     return u ? u.qty : null;
@@ -126,13 +131,13 @@ export function useWithdrawQty(branch, items) {
     );
   };
   const cell = (item) => {
-    const g = byCode.get(String(item.code));
+    const g = byCode.get(codeKey(item.code));
     if (!linked) return <td className="r bo-wdcol"><span className="bo-mut">-</span></td>;
     if (!g) return <td className="r bo-wdcol"><span className="bo-mut" style={{ color: '#cbd5e1' }}>ไม่มีเบิก</span></td>;
     return (
       <td className="r bo-wdcol">
-        <button type="button" className="bo-wdbtn" onClick={() => toggle(g.code)} aria-expanded={open === g.code} title="ดูว่าเบิกวันไหน ใบไหน">
-          {g.units.map((u, n) => <span key={u.unit + n} className="q">{n === 0 && open === g.code ? '▾ ' : ''}<b>{qtyFmt(u.qty)}</b> {u.unit}</span>)}
+        <button type="button" className="bo-wdbtn" onClick={() => toggle(g.code)} aria-expanded={open === codeKey(g.code)} title="ดูว่าเบิกวันไหน ใบไหน">
+          {g.units.map((u, n) => <span key={u.unit + n} className="q">{n === 0 && open === codeKey(g.code) ? '▾ ' : ''}<b>{qtyFmt(u.qty)}</b> {u.unit}</span>)}
           <small>{g.times} ครั้ง · ล่าสุด {ddmm(g.lastDate)}</small>
         </button>
       </td>
@@ -140,7 +145,7 @@ export function useWithdrawQty(branch, items) {
   };
   // แถวกางรายวัน (ใต้แถวสินค้า) — before = จำนวนคอลัมน์ก่อนคอลัมน์ "เบิกจริง", after = จำนวนคอลัมน์หลัง
   const subRow = (item, before, after) => {
-    const g = linked && open === String(item.code) ? byCode.get(String(item.code)) : null;
+    const g = linked && open === codeKey(item.code) ? byCode.get(codeKey(item.code)) : null;
     if (!g) return null;
     const multiUnit = g.units.length > 1;
     return (
@@ -157,7 +162,7 @@ export function useWithdrawQty(branch, items) {
   const exportHead = linked ? [`เบิกจริง ${ddmm(data.from)}-${ddmm(data.to)}`, 'หน่วยเบิก', 'สรุปใช้ (เบิก − คงเหลือ)'] : ['เบิกจริง', 'หน่วยเบิก', 'สรุปใช้ (เบิก − คงเหลือ)'];
   const exportCols = (item, have) => {
     if (!linked) return ['', '', ''];
-    const g = byCode.get(String(item.code));
+    const g = byCode.get(codeKey(item.code));
     const w = wdQtyOf(item);
     const qty = !g ? 0 : w !== null ? w : g.units.map(u => `${qtyFmt(u.qty)} ${u.unit}`).join(' / ');
     const unit = !g ? '' : w !== null ? item.unit : 'หน่วยไม่ตรง';
@@ -165,5 +170,5 @@ export function useWithdrawQty(branch, items) {
     return [qty, unit, use];
   };
 
-  return { bar, head, cell, useCell, exportHead, exportCols, subRow, linked, has: (code) => byCode.has(String(code)), countInList: inList };
+  return { bar, head, cell, useCell, exportHead, exportCols, subRow, linked, has: (code) => byCode.has(codeKey(code)), countInList: inList };
 }
