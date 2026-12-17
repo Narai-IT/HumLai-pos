@@ -15,6 +15,7 @@ import { thaiTimeISO, dayStart, dayEnd } from './time.js';
 import { sendVoidNow } from './crm.js';
 import { logActivity } from './activity.js';
 import { TAKEAWAY_QR_ADDR } from './write.js';
+import { timingSafeEqual } from 'node:crypto';
 
 const REASON_MIN = 3;
 const REASON_MAX = 300;
@@ -193,13 +194,38 @@ export async function voidBill(data) {
   const user = data._user;
   if (!user) return { success: false, error: 'ต้องล็อกอินก่อนยกเลิกบิล' };
   if (user.role !== 'admin') return { success: false, error: 'ยกเลิกบิลได้เฉพาะผู้จัดการ/แอดมิน' };
-  const orderNumber = text(data.orderNumber, 60);
-  const reason = text(data.reason, REASON_MAX);
+  return doVoid({
+    orderNumber: data.orderNumber, reason: data.reason,
+    branchScope: text(data.branchId, 60),   // ผู้จัดการสาขา: auth ใส่สาขาใน token ให้ · แอดมินใหญ่: สาขาที่หน้าเว็บเปิดอยู่
+    by: await staffName(user), uid: String(user.uid), anyDay: false,
+  });
+}
+
+// ── ยกเลิกบิลจากเว็บออฟฟิศ (ACC › ตรวจรายการโอนเงิน) ──
+// ออฟฟิศไม่มีบัญชีพนักงานของ POS → ตรวจด้วยกุญแจ OFFICE_VOID_KEY ใน .env ของเครื่อง API (ไม่ตั้ง = ปิด)
+// ออฟฟิศตรวจสิทธิ์และให้ผู้ใช้ลงชื่อเองแล้ว ส่งชื่อมาใน voidedBy · ยกเลิกบิลย้อนหลังได้ (บัญชีตรวจกับธนาคารทีหลัง)
+// ที่เหลือเหมือนยกเลิกที่หน้าขายทุกอย่าง: BillVoids · หักแต้มคืน CRM · คืนสิทธิ์เมนูสมาชิก · บิลที่ออกใบกำกับแล้วยกเลิกไม่ได้
+export async function officeVoidBill(data) {
+  const key = String(process.env.OFFICE_VOID_KEY || '').trim();
+  if (!key) return { success: false, error: 'เครื่อง API ของหำไหลยังไม่ได้ตั้ง OFFICE_VOID_KEY ในไฟล์ .env — ยกเลิกบิลจากออฟฟิศถูกปิดไว้' };
+  const got = Buffer.from(String(data.officeKey || ''));
+  const want = Buffer.from(key);
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return { success: false, error: 'กุญแจของออฟฟิศไม่ถูกต้อง (OFFICE_VOID_KEY ไม่ตรงกัน)' };
+  const name = text(data.voidedBy, 100);
+  if (!name) return { success: false, error: 'ต้องลงชื่อผู้ยกเลิก' };
+  const uid = text(data.voidedByUid, 50);
+  return doVoid({
+    orderNumber: data.orderNumber, reason: data.reason, branchScope: '',
+    by: `${name} (ออฟฟิศ)`, uid: `office:${uid || name}`.slice(0, 60), anyDay: true,
+  });
+}
+
+async function doVoid({ orderNumber: rawOrder, reason: rawReason, branchScope, by, uid, anyDay }) {
+  const orderNumber = text(rawOrder, 60);
+  const reason = text(rawReason, REASON_MAX);
   if (!orderNumber) return { success: false, error: 'ไม่ได้ระบุเลขบิล' };
   if (reason.length < REASON_MIN) return { success: false, error: 'กรุณาใส่หมายเหตุว่ายกเลิกเพราะอะไร' };
   await ensureVoidTable();
-  const branchScope = text(data.branchId, 60);   // ผู้จัดการสาขา: auth ใส่สาขาใน token ให้ · แอดมินใหญ่: สาขาที่หน้าเว็บเปิดอยู่
-  const by = await staffName(user);
   const day = todayYmd();
 
   const result = await withTransaction(async (runner) => {
@@ -212,7 +238,7 @@ export async function voidBill(data) {
     // วันนี้ตามเวลาไทย (TsLocal เก็บเวลาไทยไว้แล้ว)
     const ts = rows.map(r => r.TsLocal).find(Boolean);
     const billDay = ts ? new Date(ts).toISOString().slice(0, 10) : '';
-    if (billDay !== day) return { success: false, error: 'ยกเลิกได้เฉพาะบิลของวันนี้' };
+    if (!anyDay && billDay !== day) return { success: false, error: 'ยกเลิกได้เฉพาะบิลของวันนี้' };
     const pay = (await runner(`SELECT TOP (1) grandTotal, tableNo FROM dbo.PaymentSummary WHERE orderNumber = @n`, { n: orderNumber })).recordset[0];
     // QR กลับบ้านที่ยังไม่ได้กดชำระเรียบร้อย: ลูกค้าจ่ายแล้วจริง (ยอดยังไม่นับ) → ยกเลิกได้ และปิดช่องเลขบิลที่หน้าขายด้วย
     const takeawayOpen = !pay && rows.some(r => String(r.Address || '') === TAKEAWAY_QR_ADDR);
@@ -242,13 +268,13 @@ export async function voidBill(data) {
 
     await runner(`INSERT INTO dbo.BillVoids (OrderNumber, BranchId, Total, Reason, VoidedBy, VoidedByUid, VoidedAt, CrmStatus)
                   VALUES (@n, @b, @t, @r, @by, @uid, @at, @crm)`,
-      { n: orderNumber, b: billBranch || null, t: num(pay ? pay.grandTotal : rows[0].TotalAmount), r: reason, by, uid: String(user.uid), at: thaiTimeISO(), crm: crmStatus });
+      { n: orderNumber, b: billBranch || null, t: num(pay ? pay.grandTotal : rows[0].TotalAmount), r: reason, by, uid, at: thaiTimeISO(), crm: crmStatus });
     return { success: true, orderNumber, crmStatus, _log: { branchId: billBranch, tableNo: pay ? pay.tableNo : '', amount: num(pay ? pay.grandTotal : rows[0].TotalAmount) } };
   }, { isolation: 'READ_COMMITTED' });
 
   if (!result.success) return result;
   const lg = result._log; delete result._log;
-  await logActivity({ kind: 'void_bill', branchId: lg.branchId, tableNo: lg.tableNo, orderNumber, amount: lg.amount, reason, staff: { name: by, uid: String(user.uid) } });
+  await logActivity({ kind: 'void_bill', branchId: lg.branchId, tableNo: lg.tableNo, orderNumber, amount: lg.amount, reason, staff: { name: by, uid } });
   await releaseMemberMenu(orderNumber);
   if (result.crmStatus === 'pending') {
     const r = await sendVoidNow(orderNumber);
