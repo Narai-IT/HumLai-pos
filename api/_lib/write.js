@@ -763,6 +763,22 @@ export const savePrepRecord = async (data) => {
     const { lockedPrepUnit } = await import('./prep.js');
     data = { ...data, unit: await lockedPrepUnit(data.itemName, data.unit) };
   }
-  return saveKitchenLog(data, 'prep');
+  const res = await saveKitchenLog(data, 'prep');
+  if (!res || !res.success) return res;
+  // ใบเตรียม: "หม้อที่เท่าไหร่ของวัน" = รวมจำนวนที่ลงของรายการนี้ (สาขา/หน่วยเดียวกัน) วันนั้น จนถึงเวลาของรายการนี้
+  // ถามไม่ได้ = ไม่ส่งกลับ (บันทึกสำเร็จแล้ว ใบพิมพ์ได้ตามปกติแค่ไม่มีเลขหม้อ)
+  try {
+    const at = toThaiClock(data.timestamp || thaiTimeISO());
+    if (at) {
+      const from = new Date(`${at.toISOString().slice(0, 10)}T00:00:00Z`);
+      const r = await query(`SELECT ISNULL(SUM(qty), 0) AS q, COUNT(*) AS n FROM dbo.Waste
+          WHERE kind = 'prep' AND branch = @branch AND itemName = @name AND unit = @unit
+            AND TsLocal >= @from AND TsLocal < DATEADD(day, 1, @from) AND TsLocal <= @at`,
+        { branch: toText(data.branch), name: toText(data.itemName), unit: toText(data.unit), from, at });
+      const row = r.recordset[0] || {};
+      res.daySeq = { total: Math.round(Number(row.q || 0) * 1000) / 1000, count: Number(row.n || 0) };
+    }
+  } catch { /* ไม่มีเลขหม้อ */ }
+  return res;
 };
 export const saveStockCount = (data) => saveKitchenLog(data, 'count');

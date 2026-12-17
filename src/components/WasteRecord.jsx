@@ -84,14 +84,33 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const [printMsg, setPrintMsg] = useState('');
   const branchLabel = (id) => { const b = branches.find(x => x.id === id || x.name === id); return b ? b.name : id; };
   // ใบเตรียม → เครื่องใบเสร็จแคชเชียร์ (ไม่รอ · พิมพ์ไม่ออกก็ไม่กระทบการบันทึก)
-  const sendPrepSlip = (r, extra = {}) => {
+  // แท็กหม้อ: เป็นหม้อ (หน่วย) ที่เท่าไหร่ของวันนั้น — นับจากเซิร์ฟเวอร์ (daySeq) · API รุ่นเก่า = นับจากรายการที่โหลดไว้ในเครื่อง
+  const potTag = (r, seq) => {
+    const n = Number(r.qty) || 0;
+    let total, count;
+    if (seq && Number.isFinite(Number(seq.total)) && Number(seq.total) > 0) { total = Number(seq.total); count = Number(seq.count) || 1; }
+    else {
+      const p = localParts(r.timestamp); const at = new Date(r.timestamp).getTime();
+      const same = records.filter(x => x.itemName === r.itemName && x.unit === r.unit && (!x.branch || !r.branch || x.branch === r.branch)
+        && localParts(x.timestamp).day === p.day && new Date(x.timestamp).getTime() <= at);
+      total = same.reduce((sum, x) => sum + (Number(x.qty) || 0), 0) + n; count = same.length + 1;
+    }
+    const d = localParts(r.timestamp).day;
+    const when = d === thaiToday() ? 'วันนี้' : `วันที่ ${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+    const whole = Number.isInteger(n) && Number.isInteger(total) && n >= 1;
+    const from = total - n + 1;
+    const label = whole ? `${r.unit}ที่ ${from === total ? total : `${from}-${total}`}` : `ครั้งที่ ${count}`;
+    return { label, sub: `${when}รวม ${fmtQty(total)} ${r.unit}` };
+  };
+  const sendPrepSlip = (r, extra = {}, seq = null) => {
     if (mode !== 'prep' || !printSlip) return;
+    const tag = potTag(r, seq);
     const it = prepItems.find(i => i.name === r.itemName && i.unit === r.unit) || prepItems.find(i => i.name === r.itemName);
     const n = Number(r.qty) || 0;
     const recipe = it && Array.isArray(it.recipe) ? it.recipe.map(l => ({ name: l.name, need: niceQty(l.qty * n, l.unit) })) : [];
     printPrepSlip({ itemName: r.itemName, qty: fmtQty(n), unit: r.unit, category: r.category || (it && it.category) || '',
       yieldText: it && it.batchSize ? yieldTimes(it.batchSize, n) : '', recipe, note: r.note || '', staff: r.staff,
-      branchLabel: branchLabel(r.branch), at: r.timestamp, ...extra })
+      branchLabel: branchLabel(r.branch), at: r.timestamp, tag, ...extra })
       .then(res => { if (!res || !res.success) { setPrintMsg(`🖨️ ใบเตรียมไม่ออก: ${(res && res.error) || 'พิมพ์ไม่สำเร็จ'}`); setTimeout(() => setPrintMsg(''), 8000); } })
       .catch(() => {});
   };
@@ -206,7 +225,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
       const json = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'completePrepPlan', id: c.plan.id, staff: currentUser?.username || 'ไม่ระบุ' }) }).then(r => r.json()).catch(() => null);
       if (!json || json.success !== true) window.alert(`ปิดแผนไม่สำเร็จ${json && json.error ? `: ${json.error}` : ''}`);
       else if (Number(json.added) > 0) sendPrepSlip({ itemName: c.name, unit: c.unit, qty: json.added, category: c.category, branch: branch.trim(),
-        staff: currentUser?.username || 'ไม่ระบุ', timestamp: new Date().toISOString() }, { fromPlan: true });
+        staff: currentUser?.username || 'ไม่ระบุ', timestamp: !c.plan.date || c.plan.date === thaiToday() ? `${thaiToday()}T${thaiClock()}:00+07:00` : `${c.plan.date}T12:00:00+07:00` }, { fromPlan: true }, json.daySeq);
       await Promise.all([fetchRecords(), loadPlans()]);
     } finally { setCompleting(''); }
   };
@@ -241,7 +260,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
         return;
       }
       setRecords(prev => [...prev, { ...body, createdAt: new Date().toISOString() }]);
-      sendPrepSlip(body, { backdated: Math.abs(Date.now() - new Date(timestamp).getTime()) > 3600e3 });
+      sendPrepSlip(body, { backdated: Math.abs(Date.now() - new Date(timestamp).getTime()) > 3600e3 }, json.daySeq);
       setDay(form.date);
       setSaveMsg('✅ บันทึกสำเร็จ');
       setTimeout(() => { setModal(false); setSaveMsg(''); }, 900);

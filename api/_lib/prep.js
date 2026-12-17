@@ -278,12 +278,14 @@ export async function completePrepPlan(data) {
   const remaining = Math.round((pl.qty - Number(done.recordset[0].q || 0)) * 1000) / 1000;
   const nowLocal = new Date(Date.now() + 7 * 3600e3).toISOString();
   const ts = pl.date === today ? nowLocal.slice(0, 19) + '+07:00' : `${pl.date}T12:00:00+07:00`;
+  let daySeq;
   if (remaining > 0) {
     const { savePrepRecord } = await import('./write.js');
     const r = await savePrepRecord({ timestamp: ts, branch: pl.branch, itemName: pl.name, category: pl.category, qty: remaining, unit: pl.unit,
       note: 'เตรียมเสร็จตามแผน', staff, itemType: 'prep', sourceCode: pl.sourceCode });
     if (!r || r.success === false) return fail((r && r.error) || 'บันทึกการเตรียมไม่สำเร็จ');
+    daySeq = r.daySeq;
   }
   await query(`UPDATE dbo.PrepPlans SET DoneAt = SYSUTCDATETIME(), DoneBy = @staff WHERE Id = @id`, { id, staff });
-  return { success: true, added: Math.max(0, remaining) };
+  return { success: true, added: Math.max(0, remaining), ...(daySeq ? { daySeq } : {}) };
 }
