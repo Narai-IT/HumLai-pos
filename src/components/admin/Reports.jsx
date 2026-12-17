@@ -253,13 +253,17 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   const detailQty = detailShown.reduce((s, d) => s + d.qty, 0);
   const detailAmount = detailShown.reduce((s, d) => s + d.amount, 0);
 
+  // เหตุผลจากหน้า "ยกเลิกบิล" (ตาราง BillVoids) · บิลที่ยกเลิกทางอื่น/ก่อนมีระบบนี้ = ไม่มีเหตุผล
+  const voidMap = {};
+  (data?.voids || []).forEach(v => { if (v.orderNumber) voidMap[v.orderNumber] = v; });
   const cancelledOrders = [];
   const seen = new Set();
   (data?.orders || []).forEach(r => {
     if (!inBranch(r)) return;
     if (r.Status === 'cancelled' && r.OrderNumber && !String(r.ItemDetail || '').startsWith('↳') && !seen.has(r.OrderNumber)) {
       seen.add(r.OrderNumber);
-      cancelledOrders.push({ ...r, paymentMethod: payMap[r.OrderNumber]?.paymentMethod || '—' });
+      const v = voidMap[r.OrderNumber];
+      cancelledOrders.push({ ...r, paymentMethod: payMap[r.OrderNumber]?.paymentMethod || '—', voidReason: v?.reason || '', voidBy: v?.by || '' });
     }
   });
 
@@ -399,9 +403,11 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
     const rows = detailShown.map(d => [fmtD(d.timestamp), d.orderNumber, d.customerName, d.name, d.options.join(', '), d.dining, d.qty, d.amount, d.paymentMethod]);
     exportXLSX([{ name: 'รายละเอียดการขาย', headers: ['วันเวลา','เลขบิล','โต๊ะ','รายการ','ตัวเลือก','ประเภท','จำนวน','ยอดเงิน','ชำระด้วย'], rows }], `รายละเอียดการขาย_${from}_${to}`);
   };
+  const CANCEL_HEADERS = ['วันเวลา','เลขบิล','โต๊ะ','ยอดรวม','พนักงาน','เหตุผลการยกเลิก','ยกเลิกโดย'];
+  const cancelRow = (o) => [fmtD(o.Timestamp), o.OrderNumber, o.CustomerName, o.TotalAmount, o.RecordedBy || '—', o.voidReason || 'ไม่ได้ระบุ', o.voidBy || '—'];
   const exportCancel = () => {
-    const rows = cancelledOrders.map(o => [fmtD(o.Timestamp), o.OrderNumber, o.CustomerName, o.TotalAmount, o.RecordedBy || '—']);
-    exportXLSX([{ name: 'ประวัติยกเลิก', headers: ['วันเวลา','เลขบิล','โต๊ะ','ยอดรวม','พนักงาน'], rows }], `ประวัติยกเลิก_${from}_${to}`);
+    const rows = cancelledOrders.map(cancelRow);
+    exportXLSX([{ name: 'ประวัติยกเลิก', headers: CANCEL_HEADERS, rows }], `ประวัติยกเลิก_${from}_${to}`);
   };
   const exportShift = () => {
     const rows = filteredShifts.map(s => {
@@ -420,7 +426,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
         ['—', 'รวมยอดขายสุทธิ (Grand Total)', '—', totalSales]
       ] },
       { name: 'ประวัติการขาย',     headers: ['วันเวลา','เลขบิล','โต๊ะ','ยอดรวม','ชำระด้วย','พนักงาน'],                      rows: completedOrders.map(o => [fmtD(o.timestamp), o.orderNumber, o.customerName, o.total, o.paymentMethod, o.staff]) },
-      { name: 'ประวัติยกเลิก',     headers: ['วันเวลา','เลขบิล','โต๊ะ','ยอดรวม','พนักงาน'],                                 rows: cancelledOrders.map(o => [fmtD(o.Timestamp), o.OrderNumber, o.CustomerName, o.TotalAmount, o.RecordedBy || '—']) },
+      { name: 'ประวัติยกเลิก',     headers: CANCEL_HEADERS,                                                                  rows: cancelledOrders.map(cancelRow) },
       { name: 'รายงานปิดกะ',       headers: ['รหัสกะ','สถานะ','เวลาเปิด','พนักงานเปิด','เวลาปิด','พนักงานปิด','เงินเปิดกะ','เงินปิดกะ','ยอดขายรวม','เงินสด','โอน/QR','บัตร','จำนวนบิล','ส่วนต่างเงินสด','หมายเหตุ'],
         rows: filteredShifts.map(s => { const d = s.status==='closed'?(Number(s.closeCash)||0)-(Number(s.openCash)||0)-(Number(s.totalCash)||0):''; return [s.id, s.status==='open'?'เปิดอยู่':'ปิดแล้ว', fmtD(s.openTime), s.openStaff, fmtD(s.closeTime), s.closeStaff, s.openCash, s.closeCash, s.totalSales, s.totalCash, s.totalTransfer, s.totalCard, s.totalOrders, d, s.note||'']; }) },
     ], `รายงานทั้งหมด_${from}_${to}`);
@@ -907,7 +913,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
           {tab === 'cancel' && (
             <>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>พบ {cancelledOrders.length} รายการ</div>
-              <TableWrap empty={cancelledOrders.length === 0} emptyMsg="ไม่มีรายการยกเลิกในช่วงเวลานี้" headers={['วันเวลา','เลขบิล','โต๊ะ','ยอดรวม','พนักงาน']}>
+              <TableWrap empty={cancelledOrders.length === 0} emptyMsg="ไม่มีรายการยกเลิกในช่วงเวลานี้" headers={['วันเวลา','เลขบิล','โต๊ะ','ยอดรวม','พนักงาน','เหตุผลการยกเลิก','ยกเลิกโดย']}>
                 {cancelledOrders.map((o, i) => (
                   <tr key={i}>
                     <Td muted nowrap>{fmtD(o.Timestamp)}</Td>
@@ -915,6 +921,10 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
                     <Td>{o.CustomerName}</Td>
                     <Td bold>฿{fmt(o.TotalAmount)}</Td>
                     <Td muted>{o.RecordedBy || '—'}</Td>
+                    <Td>{o.voidReason
+                      ? <span style={{ whiteSpace: 'pre-wrap' }}>{o.voidReason}</span>
+                      : <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>ไม่ได้ระบุ</span>}</Td>
+                    <Td muted>{o.voidBy || '—'}</Td>
                   </tr>
                 ))}
               </TableWrap>

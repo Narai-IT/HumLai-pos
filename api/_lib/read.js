@@ -307,7 +307,7 @@ export async function handleGet(action, params) {
       if (from) bounds.from = from;
       if (to)   bounds.to   = to;
 
-      const [orders, payments, shifts, waste] = await Promise.all([
+      const [orders, payments, shifts, waste, voids] = await Promise.all([
         // BranchId ให้หน้าใบกำกับภาษีของแต่ละสาขาเห็นเฉพาะบิลของร้านตัวเอง
         // บิล QR กลับบ้านที่พนักงานยังไม่กดชำระเรียบร้อย = ยังไม่นับยอดขาย (write.js TAKEAWAY_OPEN_SQL)
         query(`SELECT ${ORDER_COLS}, [BranchId] FROM dbo.Orders o WHERE (${range('TsLocal').replace(/^WHERE /, '') || '1 = 1'}) AND NOT ${TAKEAWAY_OPEN_SQL('o')} ORDER BY RowId ASC`, bounds)
@@ -318,9 +318,14 @@ export async function handleGet(action, params) {
         // รายงานนับเฉพาะการทิ้ง (บันทึกการเตรียมอยู่ตารางเดียวกันแต่ kind = 'prep')
         query(`SELECT ${WASTE_COLS} FROM dbo.Waste WHERE (${range('TsLocal').replace(/^WHERE /, '') || '1 = 1'}) AND ISNULL(kind, 'waste') = 'waste' ORDER BY RowId ASC`, bounds)
           .catch(() => query(`SELECT ${WASTE_COLS} FROM dbo.Waste ${range('TsLocal')} ORDER BY RowId ASC`, bounds))
-          .then(r => r.recordset.map(mapWaste))
+          .then(r => r.recordset.map(mapWaste)),
+        // เหตุผลการยกเลิกบิล (หน้าขาย > ยกเลิกบิล) ของบิลในช่วงที่เลือก · ยังไม่มีตาราง = ไม่มีเหตุผล
+        query(`SELECT v.OrderNumber, v.Reason, v.VoidedBy, v.VoidedAt FROM dbo.BillVoids v
+                WHERE EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.OrderNumber = v.OrderNumber AND (${range('o.TsLocal').replace(/^WHERE /, '') || '1 = 1'}))`, bounds)
+          .then(r => r.recordset.map(v => ({ orderNumber: String(v.OrderNumber || ''), reason: v.Reason || '', by: v.VoidedBy || '', at: v.VoidedAt || '' })))
+          .catch(() => [])
       ]);
-      return { success: true, orders, payments, shifts, waste };
+      return { success: true, orders, payments, shifts, waste, voids };
     }
 
     case 'getSalesReport': return await generateSalesReport();
