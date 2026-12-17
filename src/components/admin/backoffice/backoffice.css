@@ -129,3 +129,9 @@
 .bo-table td.bo-usecol b { font-size: 0.95rem; color: #0f766e; }
 .bo-table td.bo-usecol b.neg { color: #dc2626; }
 .bo-table td.bo-usecol small { display: block; color: #94a3b8; font-size: 0.72rem; line-height: 1.2; }
+
+/* รายการเตรียม: ช่องหน่วยพิมพ์เองได้ */
+.bo-input.bo-unit { width: 120px; }
+.bo-unit-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.bo-unit-chips button { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 0.78rem; font-weight: 700; color: #475569; cursor: pointer; }
+.bo-unit-chips button.on { background: #0f172a; color: #fff; border-color: #0f172a; }

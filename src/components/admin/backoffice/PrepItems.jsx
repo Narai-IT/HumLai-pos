@@ -4,6 +4,23 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageHead, Notice } from './shared';
 import { apiGet, apiPost, PREP_UNITS } from './util';
 
+// ช่องหน่วย: พิมพ์เองได้ (เช่น ซอง/ม้วน) · มีรายการหน่วยที่ใช้บ่อยให้เลือก (datalist "prep-units")
+const UNIT_LIST_ID = 'prep-units';
+function UnitList({ extra = [] }) {
+  const units = [...new Set([...PREP_UNITS, ...extra].map(u => String(u || '').trim()).filter(Boolean))];
+  return <datalist id={UNIT_LIST_ID}>{units.map(u => <option key={u} value={u} />)}</datalist>;
+}
+const cleanUnit = (u) => String(u || '').trim().slice(0, 40);
+// ช่องหน่วยในตาราง: พิมพ์แล้วกด Enter หรือคลิกออก = บันทึก (ว่าง = คืนค่าเดิม)
+function UnitCell({ value, disabled, onSave, label }) {
+  const [v, setV] = useState(value || '');
+  const commit = () => { const u = cleanUnit(v); if (!u) { setV(value || ''); return; } if (u !== value) onSave(u); };
+  return (
+    <input className="bo-input bo-unit" list={UNIT_LIST_ID} value={v} disabled={disabled} placeholder="พิมพ์หรือเลือก"
+      onChange={e => setV(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} aria-label={label} />
+  );
+}
+
 const SRC = { custom: ['สร้างเอง', 'violet'], menu: ['เมนู', 'low'], ingredient: ['วัตถุดิบ', 'ok'] };
 const blank = { id: 0, name: '', category: '', unit: '', batchSize: '', description: '', sourceType: 'custom', sourceId: '', isActive: true };
 
@@ -14,13 +31,13 @@ function ItemForm({ value, categories, onClose, onSaved }) {
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const save = async () => {
     if (!f.name.trim()) { setErr('กรุณาใส่ชื่อรายการ'); return; }
-    if (!f.unit.trim()) { setErr('กรุณาเลือกหน่วย'); return; }
+    if (!cleanUnit(f.unit)) { setErr('กรุณาใส่หน่วย'); return; }
     setSaving(true); setErr('');
-    try { await apiPost('savePrepItem', { item: f }); onSaved(f.id ? `✅ บันทึก "${f.name}" แล้ว` : `✅ สร้าง "${f.name}" แล้ว`); }
+    try { await apiPost('savePrepItem', { item: { ...f, unit: cleanUnit(f.unit) } }); onSaved(f.id ? `✅ บันทึก "${f.name}" แล้ว` : `✅ สร้าง "${f.name}" แล้ว`); }
     catch (e) { setErr(e.message); }
     setSaving(false);
   };
-  const units = f.unit && !PREP_UNITS.includes(f.unit) ? [f.unit, ...PREP_UNITS] : PREP_UNITS;
+  const quick = PREP_UNITS.slice(0, 10);
   return (
     <div className="bo-modal-back" onClick={() => !saving && onClose()}>
       <div className="bo-modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="รายการเตรียม">
@@ -29,8 +46,10 @@ function ItemForm({ value, categories, onClose, onSaved }) {
           <label className="full">ชื่อรายการ *<input className="bo-input" value={f.name} onChange={e => set('name', e.target.value)} autoFocus placeholder="เช่น น้ำซุปไก่" /></label>
           <label>หมวด<input className="bo-input" list="prep-cats" value={f.category} onChange={e => set('category', e.target.value)} placeholder="เลือกหรือพิมพ์ใหม่" />
             <datalist id="prep-cats">{categories.map(c => <option key={c} value={c} />)}</datalist></label>
-          <label>หน่วย *<select className="bo-select" value={f.unit} onChange={e => set('unit', e.target.value)}>
-            <option value="">— เลือกหน่วย —</option>{units.map(u => <option key={u}>{u}</option>)}</select></label>
+          <label>หน่วย * <span className="bo-mut" style={{ display: 'inline', fontWeight: 500 }}>(พิมพ์เองได้)</span>
+            <input className="bo-input" list={UNIT_LIST_ID} value={f.unit} onChange={e => set('unit', e.target.value)} placeholder="เช่น หม้อ / ซอง / ม้วน" maxLength={40} />
+            <span className="bo-unit-chips">{quick.map(u => <button key={u} type="button" className={f.unit === u ? 'on' : ''} onClick={() => set('unit', u)}>{u}</button>)}</span>
+          </label>
           <label>ขนาดต่อรอบ (ไม่บังคับ)<input className="bo-input" value={f.batchSize} onChange={e => set('batchSize', e.target.value)} placeholder="เช่น 20 ลิตร" /></label>
           <label>สถานะ<select className="bo-select" value={f.isActive ? '1' : '0'} onChange={e => set('isActive', e.target.value === '1')}>
             <option value="1">เปิดใช้</option><option value="0">ปิด (ซ่อนจากหน้าเตรียม)</option></select></label>
@@ -56,9 +75,11 @@ function Picker({ kind, source, existing, onClose, onAdded }) {
   const chosen = source.filter(x => pick[x.id]);
   const add = async () => {
     if (!chosen.length) { setErr('ยังไม่ได้เลือกรายการ'); return; }
+    const noUnit = chosen.find(x => !cleanUnit(pick[x.id]));
+    if (noUnit) { setErr(`กรุณาใส่หน่วยของ "${noUnit.name}"`); return; }
     setSaving(true);
     try {
-      const r = await apiPost('addPrepItems', { items: chosen.map(x => ({ name: x.name, unit: pick[x.id], category: x.category, sourceType: kind, sourceId: x.id })) });
+      const r = await apiPost('addPrepItems', { items: chosen.map(x => ({ name: x.name, unit: cleanUnit(pick[x.id]), category: x.category, sourceType: kind, sourceId: x.id })) });
       onAdded(`✅ เพิ่ม ${r.added} รายการ` + (r.skipped ? ` · ข้าม ${r.skipped} รายการที่มีอยู่แล้ว` : ''));
     } catch (e) { setErr(e.message); }
     setSaving(false);
@@ -67,6 +88,7 @@ function Picker({ kind, source, existing, onClose, onAdded }) {
     <div className="bo-modal-back" onClick={() => !saving && onClose()}>
       <div className="bo-modal" style={{ width: 'min(640px, 100%)' }} onClick={e => e.stopPropagation()} role="dialog" aria-label="เลือกรายการ">
         <h3>{kind === 'menu' ? '＋ เพิ่มจากเมนู' : '＋ เพิ่มจากวัตถุดิบ'}</h3>
+        <UnitList extra={source.map(x => x.unit)} />
         <input className="bo-input" style={{ width: '100%', boxSizing: 'border-box', marginBottom: 8 }} value={q} onChange={e => setQ(e.target.value)} placeholder="🔍 ค้นหา" />
         <div style={{ maxHeight: '52vh', overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 10 }}>
           <table className="bo-table"><tbody>{list.map(x => {
@@ -77,9 +99,8 @@ function Picker({ kind, source, existing, onClose, onAdded }) {
                   onChange={e => setPick(p => { const n = { ...p }; if (e.target.checked) n[x.id] = x.unit || (kind === 'menu' ? 'จาน' : ''); else delete n[x.id]; return n; })} /></td>
                 <td><b>{x.name}</b>{x.category && <span className="bo-mut">{x.category}</span>}</td>
                 <td>{has ? <span className="bo-pill gray">มีแล้ว</span> : pick[x.id] !== undefined && (
-                  <select className="bo-select" value={pick[x.id]} onChange={e => setPick(p => ({ ...p, [x.id]: e.target.value }))} aria-label={`หน่วย ${x.name}`}>
-                    <option value="">— หน่วย —</option>{[...new Set([x.unit, ...PREP_UNITS].filter(Boolean))].map(u => <option key={u}>{u}</option>)}
-                  </select>)}</td>
+                  <input className="bo-input bo-unit" list={UNIT_LIST_ID} value={pick[x.id]} placeholder="หน่วย" maxLength={40}
+                    onChange={e => setPick(p => ({ ...p, [x.id]: e.target.value }))} aria-label={`หน่วย ${x.name}`} />)}</td>
               </tr>
             );
           })}</tbody></table>
@@ -110,6 +131,7 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
 
   const all = useMemo(() => items || [], [items]);
   const categories = useMemo(() => [...new Set(all.map(i => i.category).filter(Boolean))], [all]);
+  const usedUnits = useMemo(() => all.map(i => i.unit), [all]);
   const shown = all.filter(i => (tab === 'all' || (tab === 'on' ? i.isActive : !i.isActive)) && (!q || i.name.toLowerCase().includes(q.toLowerCase())));
   const groups = useMemo(() => {
     const m = new Map();
@@ -120,6 +142,9 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
 
   const toggle = async (i) => {
     try { await apiPost('savePrepItem', { item: { ...i, isActive: !i.isActive } }); load(); } catch (e) { setMsg('❌ ' + e.message); }
+  };
+  const saveUnit = async (i, unit) => {
+    try { await apiPost('savePrepItem', { item: { ...i, unit } }); done(`✅ เปลี่ยนหน่วยของ "${i.name}" เป็น ${unit} แล้ว`); } catch (e) { setMsg('❌ ' + e.message); load(); }
   };
   const remove = async (i) => {
     if (!window.confirm(`ลบ "${i.name}" ออกจากรายการเตรียม? (ประวัติที่บันทึกไว้ไม่หาย)`)) return;
@@ -180,7 +205,7 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
                     </td>
                     <td><b>{i.name}</b>{i.description && <span className="bo-mut">{i.description}</span>}</td>
                     <td><span className={`bo-pill ${SRC[i.sourceType][1]}`}>{SRC[i.sourceType][0]}</span></td>
-                    <td>{i.unit}</td><td>{i.batchSize || '-'}</td>
+                    <td><UnitCell key={i.id + i.unit} value={i.unit} label={`หน่วย ${i.name}`} onSave={u => saveUnit(i, u)} /></td><td>{i.batchSize || '-'}</td>
                     <td className="c"><button type="button" className={`bo-btn sm ${i.isActive ? 'green' : 'ghost'}`} onClick={() => toggle(i)}>{i.isActive ? 'เปิด' : 'ปิด'}</button></td>
                     <td className="r" style={{ whiteSpace: 'nowrap' }}>
                       <button type="button" className="bo-btn ghost sm" onClick={() => setEdit({ ...i })}>✏️ แก้ไข</button>{' '}
@@ -195,6 +220,7 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
       </div>
       <div className="bo-note">หน้าเตรียมแสดงตามลำดับในหน้านี้ (กด ▲▼ เพื่อเลื่อน) · ปิดใช้งาน = ซ่อนจากหน้าเตรียม · ลบรายการแล้วประวัติที่บันทึกไว้ไม่หาย · ดูยอดที่เตรียมได้ที่ "รายงานการเตรียม"</div>
 
+      <UnitList extra={usedUnits} />
       {edit && <ItemForm value={edit} categories={categories} onClose={() => setEdit(null)} onSaved={done} />}
       {picker && <Picker kind={picker.kind} source={picker.source} existing={new Set(all.map(i => i.name))} onClose={() => setPicker(null)} onAdded={done} />}
     </div>
@@ -207,7 +233,7 @@ const baht = (n) => (n === null || n === undefined ? '-' : '฿' + Number(n).toL
 const nice = (q, u) => (q >= 1000 && /^(กรัม|g)$/i.test(u) ? `${fmt2(q / 1000)} กก.` : q >= 1000 && /^(มล\.?|ml)$/i.test(u) ? `${fmt2(q / 1000)} ลิตร` : `${fmt2(q)} ${u}`);
 // หน่วยที่พนักงานลงตั้งต้น: น้ำซุป/ข้าว = หม้อ · อื่น ๆ = ชุด (1 หน่วย = 1 สูตร · แก้ได้)
 const defaultUnit = (m) => (/ซุป|ข้าว|น้ำซุป/.test(m.name) || /ลิตร/.test(m.yieldUnit || '') ? 'หม้อ' : 'ชุด');
-const OFFICE_UNITS = ['สูตร', ...PREP_UNITS];
+const OFFICE_EXTRA = ['สูตร', 'ชุด'];
 
 function SourcePanel({ source, configured, onPick, busy }) {
   return (
@@ -304,9 +330,8 @@ function OfficePrep({ data, reload, sourcePanel }) {
                 <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{m.code}</td>
                 <td><b>{m.name}</b></td><td>{m.yield || '-'}</td><td className="r">{baht(m.cost)}</td>
                 <td>{m.item ? (
-                  <select className="bo-select" value={m.item.unit} disabled={busy} onChange={e => setField(m, 'unit', e.target.value)} aria-label={`หน่วย ${m.name}`}>
-                    {[...new Set([m.item.unit, ...OFFICE_UNITS])].map(u => <option key={u}>{u}</option>)}
-                  </select>) : <span className="bo-mut">{defaultUnit(m)}</span>}</td>
+                  <UnitCell key={m.code + m.item.unit} value={m.item.unit} disabled={busy} label={`หน่วย ${m.name}`} onSave={u => setField(m, 'unit', u)} />
+                ) : <span className="bo-mut">{defaultUnit(m)}</span>}</td>
                 <td>{m.item ? <input className="bo-input" style={{ width: 150 }} defaultValue={m.item.category} disabled={busy}
                   onBlur={e => { if (e.target.value !== m.item.category) setField(m, 'category', e.target.value); }} aria-label={`หมวด ${m.name}`} /> : '-'}</td>
                 <td className="c">{m.active ? <span className="bo-pill ok">ใช้งาน</span> : <span className="bo-pill gray">ปิด</span>}</td>
@@ -316,7 +341,8 @@ function OfficePrep({ data, reload, sourcePanel }) {
           </table></div>
         )}
       </div>
-      <div className="bo-note">ชื่อ ผลผลิต ต้นทุน และสูตรอ่านจาก Office ทุกครั้ง (จำไว้ 5 นาที · กด "ดึงข้อมูลใหม่" เพื่ออัปเดตทันที) · ที่นี่ตั้งแค่ เลือกแสดง · หน่วยที่พนักงานลง (1 หน่วย = 1 สูตร) · หมวด · เมนูที่ปิดใน Office จะไม่ขึ้นในหน้าเตรียม</div>
+      <div className="bo-note">ชื่อ ผลผลิต ต้นทุน และสูตรอ่านจาก Office ทุกครั้ง (จำไว้ 5 นาที · กด "ดึงข้อมูลใหม่" เพื่ออัปเดตทันที) · ที่นี่ตั้งแค่ เลือกแสดง · หน่วยที่พนักงานลง (1 หน่วย = 1 สูตร · พิมพ์เองได้ กด Enter หรือคลิกออกเพื่อบันทึก) · หมวด · เมนูที่ปิดใน Office จะไม่ขึ้นในหน้าเตรียม</div>
+      <UnitList extra={[...OFFICE_EXTRA, ...menus.map(m => m.item && m.item.unit)]} />
       {recipe && <RecipeModal menu={recipe} onClose={() => setRecipe(null)} />}
     </div>
   );
