@@ -2143,6 +2143,7 @@ function App() {
             currentUser={currentUser}
             lang={lang}
             branch={branch}
+            branches={branches}
             onBack={() => navigate('/index')}
             menu={allMenu.length > 0 ? allMenu : liveMenu}
             categories={allCategories.length > 0 ? allCategories : categories}

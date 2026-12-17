@@ -208,3 +208,8 @@
 /* เมนูเพิ่มเติม > นับสต๊อก: ใช้หน้านับสต๊อกของหลังบ้าน */
 .ss-body { max-width: 1400px; }
 .ss-body .bo-page { max-width: none; }
+
+/* ใบเตรียม → เครื่องแคชเชียร์ */
+.wr-print-toggle { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 0.86rem; font-weight: 700; color: #334155; cursor: pointer; }
+.wr-print-toggle input { width: 18px; height: 18px; accent-color: #f97316; }
+.wr-print-msg { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3000; max-width: min(560px, 92vw); padding: 10px 16px; border-radius: 12px; background: #7c2d12; color: #fff; font-weight: 700; font-size: 0.86rem; box-shadow: 0 8px 24px rgba(0,0,0,.25); }

@@ -3,6 +3,7 @@ import { Trash2, RefreshCw, X, Save, ChevronLeft, ChevronRight, Clock, Building2
 import { API_URL } from '../utils/api';
 import WasteBatchModal from './WasteBatchModal';
 import { WASTE_TYPES, WASTE_ACTIONS } from './wasteTypes';
+import { printPrepSlip, prepPrintOn, setPrepPrintOn } from '../utils/prepSlipPrint';
 import './WasteRecord.css';
 
 const WASTE_UNITS = ['จาน', 'แก้ว', 'ขวด', 'ชิ้น', 'ถ้วย', 'ที่', 'กรัม', 'กิโลกรัม', 'กก.', 'มล.', 'ลิตร', 'ถุง', 'แพ็ค', 'ฟอง', 'หม้อ', 'กระปุก', 'ตัว', 'แกลลอน', 'ถาด', 'กล่อง', 'รายการ'];
@@ -79,6 +80,21 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
 
   // หน้าเตรียม: รายการที่ตั้งในหลังบ้าน > รายการเตรียม (ยังไม่ได้ตั้ง = เลือกจากเมนู/วัตถุดิบแบบเดิม)
   const [prepItems, setPrepItems] = useState([]);
+  const [printSlip, setPrintSlip] = useState(prepPrintOn);
+  const [printMsg, setPrintMsg] = useState('');
+  const branchLabel = (id) => { const b = branches.find(x => x.id === id || x.name === id); return b ? b.name : id; };
+  // ใบเตรียม → เครื่องใบเสร็จแคชเชียร์ (ไม่รอ · พิมพ์ไม่ออกก็ไม่กระทบการบันทึก)
+  const sendPrepSlip = (r, extra = {}) => {
+    if (mode !== 'prep' || !printSlip) return;
+    const it = prepItems.find(i => i.name === r.itemName && i.unit === r.unit) || prepItems.find(i => i.name === r.itemName);
+    const n = Number(r.qty) || 0;
+    const recipe = it && Array.isArray(it.recipe) ? it.recipe.map(l => ({ name: l.name, need: niceQty(l.qty * n, l.unit) })) : [];
+    printPrepSlip({ itemName: r.itemName, qty: fmtQty(n), unit: r.unit, category: r.category || (it && it.category) || '',
+      yieldText: it && it.batchSize ? yieldTimes(it.batchSize, n) : '', recipe, note: r.note || '', staff: r.staff,
+      branchLabel: branchLabel(r.branch), at: r.timestamp, ...extra })
+      .then(res => { if (!res || !res.success) { setPrintMsg(`🖨️ ใบเตรียมไม่ออก: ${(res && res.error) || 'พิมพ์ไม่สำเร็จ'}`); setTimeout(() => setPrintMsg(''), 8000); } })
+      .catch(() => {});
+  };
   useEffect(() => {
     if (mode !== 'prep') return;
     fetch(`${API_URL}?action=getPrepItems`).then(r => r.json())
@@ -189,6 +205,8 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     try {
       const json = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'completePrepPlan', id: c.plan.id, staff: currentUser?.username || 'ไม่ระบุ' }) }).then(r => r.json()).catch(() => null);
       if (!json || json.success !== true) window.alert(`ปิดแผนไม่สำเร็จ${json && json.error ? `: ${json.error}` : ''}`);
+      else if (Number(json.added) > 0) sendPrepSlip({ itemName: c.name, unit: c.unit, qty: json.added, category: c.category, branch: branch.trim(),
+        staff: currentUser?.username || 'ไม่ระบุ', timestamp: new Date().toISOString() }, { fromPlan: true });
       await Promise.all([fetchRecords(), loadPlans()]);
     } finally { setCompleting(''); }
   };
@@ -223,6 +241,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
         return;
       }
       setRecords(prev => [...prev, { ...body, createdAt: new Date().toISOString() }]);
+      sendPrepSlip(body, { backdated: Math.abs(Date.now() - new Date(timestamp).getTime()) > 3600e3 });
       setDay(form.date);
       setSaveMsg('✅ บันทึกสำเร็จ');
       setTimeout(() => { setModal(false); setSaveMsg(''); }, 900);
@@ -286,6 +305,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
 
   return (
     <div className="wr-page">
+      {printMsg && <div className="wr-print-msg" role="status">{printMsg}</div>}
       <header className="wr-top">
         <button type="button" className="wr-back" onClick={onBack}><ChevronLeft size={20} /> {th ? 'กลับ' : 'Back'}</button>
         <h1 className="wr-title"><Icon size={24} /> {th ? M.title : M.titleEn}</h1>
@@ -503,6 +523,12 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
             <label className="wr-lbl">{th ? 'หมายเหตุ / สาเหตุ' : 'Note'}</label>
             <input className="wr-input" placeholder={M.notePh} value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} />
             <p className="wr-hint">พนักงาน: <b className="wr-staff">{currentUser?.username || 'ไม่ระบุ'}</b></p>
+            {mode === 'prep' && !planMode && (
+              <label className="wr-print-toggle">
+                <input type="checkbox" checked={printSlip} onChange={e => { setPrintSlip(e.target.checked); setPrepPrintOn(e.target.checked); }} />
+                🖨️ พิมพ์ใบเตรียมที่เครื่องแคชเชียร์
+              </label>
+            )}
 
             {saveMsg && <div className={`wr-msg${saveMsg.startsWith('✅') ? ' ok' : ''}`}>{saveMsg}</div>}
             <button type="button" className={`wr-btn wr-save${planMode ? ' plan' : ''}`} onClick={handleSave} disabled={saving}>
