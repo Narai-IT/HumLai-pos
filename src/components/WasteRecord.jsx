@@ -95,12 +95,10 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
         && localParts(x.timestamp).day === p.day && new Date(x.timestamp).getTime() <= at);
       total = same.reduce((sum, x) => sum + (Number(x.qty) || 0), 0) + n; count = same.length + 1;
     }
-    const d = localParts(r.timestamp).day;
-    const when = d === thaiToday() ? 'วันนี้' : `วันที่ ${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
     const whole = Number.isInteger(n) && Number.isInteger(total) && n >= 1;
     const from = total - n + 1;
     const label = whole ? `${r.unit}ที่ ${from === total ? total : `${from}-${total}`}` : `ครั้งที่ ${count}`;
-    return { label, sub: `${when}รวม ${fmtQty(total)} ${r.unit}` };
+    return { label };
   };
   const sendPrepSlip = (r, extra = {}, seq = null) => {
     if (mode !== 'prep' || !printSlip) return;
