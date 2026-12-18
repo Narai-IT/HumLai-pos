@@ -135,3 +135,8 @@
 .bo-unit-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .bo-unit-chips button { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 0.78rem; font-weight: 700; color: #475569; cursor: pointer; }
 .bo-unit-chips button.on { background: #0f172a; color: #fff; border-color: #0f172a; }
+/* รายการเตรียม › หน่วยหน้าทิ้ง + อัตราแปลง */
+.bo-wunit { display: flex; flex-direction: column; gap: 4px; }
+.bo-wunit-rate { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; color: #475569; white-space: nowrap; }
+.bo-input.bo-wunit-f { width: 70px; padding: 4px 6px; }
+.bo-input.bo-wunit-f.need { border-color: #f59e0b; background: #fffbeb; }

@@ -21,6 +21,38 @@ function UnitCell({ value, disabled, onSave, label }) {
   );
 }
 
+// ช่องหน่วยหน้าทิ้ง (หน้าทิ้ง/โอน/เหลือ): หน่วย + อัตรา "1 หน่วยเตรียม = N หน่วยหน้าทิ้ง" · ว่าง = ใช้หน่วยเตรียม
+// บันทึกเมื่อออกจากช่องทั้งคู่ (ย้ายจากช่องหน่วยไปช่องอัตรายังไม่บันทึก)
+const fmtF = (n) => (n === null || n === undefined ? '' : String(+Number(n).toFixed(4)));
+function WasteUnitCell({ item, disabled, onSave }) {
+  const [u, setU] = useState(item.wasteUnit || '');
+  const [f, setF] = useState(fmtF(item.wasteFactor));
+  const unit = cleanUnit(u);
+  const same = !unit || unit === item.unit;
+  const commit = (e) => {
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    const fac = Number(f) > 0 ? Number(f) : null;
+    if (same) { setU(''); setF(''); }
+    if ((same ? '' : unit) === (item.wasteUnit || '') && (same ? null : fac) === (item.wasteFactor ?? null)) return;
+    onSave(same ? '' : unit, same ? null : fac);
+  };
+  return (
+    <div className="bo-wunit" onBlur={commit} data-testid={`waste-unit-${item.id}`}>
+      <input className="bo-input bo-unit" list={UNIT_LIST_ID} value={u} disabled={disabled} placeholder="เหมือนเตรียม"
+        onChange={e => setU(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} aria-label={`หน่วยหน้าทิ้ง ${item.name}`} />
+      {!same && (
+        <span className="bo-wunit-rate">1 {item.unit} =
+          <input className={`bo-input bo-wunit-f${Number(f) > 0 ? '' : ' need'}`} type="number" min="0" step="any" inputMode="decimal" value={f} disabled={disabled}
+            placeholder="?" onChange={e => setF(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} aria-label={`อัตราแปลง ${item.name}`} /> {unit}
+        </span>
+      )}
+    </div>
+  );
+}
+const wasteUnitMsg = (name, unit, fac, prepUnit) => (!unit ? `✅ "${name}" หน้าทิ้งใช้หน่วยเดียวกับหน้าเตรียม` : fac
+  ? `✅ "${name}" หน้าทิ้งลงเป็น ${unit} (1 ${prepUnit} = ${fmtF(fac)} ${unit})`
+  : `⚠️ "${name}" หน้าทิ้งลงเป็น ${unit} แล้ว — ใส่อัตราแปลงด้วย ไม่งั้นคิดมูลค่าของที่ทิ้งไม่ได้`);
+
 const SRC = { custom: ['สร้างเอง', 'violet'], menu: ['เมนู', 'low'], ingredient: ['วัตถุดิบ', 'ok'] };
 const blank = { id: 0, name: '', category: '', unit: '', batchSize: '', description: '', sourceType: 'custom', sourceId: '', isActive: true };
 
@@ -131,7 +163,7 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
 
   const all = useMemo(() => items || [], [items]);
   const categories = useMemo(() => [...new Set(all.map(i => i.category).filter(Boolean))], [all]);
-  const usedUnits = useMemo(() => all.map(i => i.unit), [all]);
+  const usedUnits = useMemo(() => all.flatMap(i => [i.unit, i.wasteUnit]), [all]);
   const shown = all.filter(i => (tab === 'all' || (tab === 'on' ? i.isActive : !i.isActive)) && (!q || i.name.toLowerCase().includes(q.toLowerCase())));
   const groups = useMemo(() => {
     const m = new Map();
@@ -145,6 +177,9 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
   };
   const saveUnit = async (i, unit) => {
     try { await apiPost('savePrepItem', { item: { ...i, unit } }); done(`✅ เปลี่ยนหน่วยของ "${i.name}" เป็น ${unit} แล้ว`); } catch (e) { setMsg('❌ ' + e.message); load(); }
+  };
+  const saveWasteUnit = async (i, wasteUnit, wasteFactor) => {
+    try { await apiPost('savePrepWasteUnit', { id: i.id, wasteUnit, wasteFactor }); done(wasteUnitMsg(i.name, wasteUnit, wasteFactor, i.unit)); } catch (e) { setMsg('❌ ' + e.message); load(); }
   };
   const remove = async (i) => {
     if (!window.confirm(`ลบ "${i.name}" ออกจากรายการเตรียม? (ประวัติที่บันทึกไว้ไม่หาย)`)) return;
@@ -193,10 +228,10 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
       <div className="bo-card" style={{ padding: 6 }}>
         {!items ? <div className="bo-empty">กำลังโหลด…</div> : !shown.length ? <div className="bo-empty">ยังไม่มีรายการ — กด "สร้างรายการใหม่" หรือเพิ่มจากเมนู/วัตถุดิบ</div> : (
           <div className="bo-table-wrap"><table className="bo-table">
-            <thead><tr><th style={{ width: 64 }}>ลำดับ</th><th>ชื่อรายการ</th><th>ที่มา</th><th>หน่วย</th><th>ขนาด/รอบ</th><th className="c">ใช้งาน</th><th></th></tr></thead>
+            <thead><tr><th style={{ width: 64 }}>ลำดับ</th><th>ชื่อรายการ</th><th>ที่มา</th><th>หน่วย</th><th>หน่วยหน้าทิ้ง</th><th>ขนาด/รอบ</th><th className="c">ใช้งาน</th><th></th></tr></thead>
             {groups.map(([cat, list]) => (
               <tbody key={cat}>
-                <tr><td colSpan={7} style={{ background: '#f8fafc', fontWeight: 800, color: '#475569', fontSize: '0.8rem' }}>{cat} ({list.length})</td></tr>
+                <tr><td colSpan={8} style={{ background: '#f8fafc', fontWeight: 800, color: '#475569', fontSize: '0.8rem' }}>{cat} ({list.length})</td></tr>
                 {list.map(i => (
                   <tr key={i.id} className={i.isActive ? '' : 'dim'}>
                     <td style={{ whiteSpace: 'nowrap' }}>
@@ -205,7 +240,9 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
                     </td>
                     <td><b>{i.name}</b>{i.description && <span className="bo-mut">{i.description}</span>}</td>
                     <td><span className={`bo-pill ${SRC[i.sourceType][1]}`}>{SRC[i.sourceType][0]}</span></td>
-                    <td><UnitCell key={i.id + i.unit} value={i.unit} label={`หน่วย ${i.name}`} onSave={u => saveUnit(i, u)} /></td><td>{i.batchSize || '-'}</td>
+                    <td><UnitCell key={i.id + i.unit} value={i.unit} label={`หน่วย ${i.name}`} onSave={u => saveUnit(i, u)} /></td>
+                    <td><WasteUnitCell key={`${i.id}|${i.unit}|${i.wasteUnit}|${i.wasteFactor}`} item={i} onSave={(u, f) => saveWasteUnit(i, u, f)} /></td>
+                    <td>{i.batchSize || '-'}</td>
                     <td className="c"><button type="button" className={`bo-btn sm ${i.isActive ? 'green' : 'ghost'}`} onClick={() => toggle(i)}>{i.isActive ? 'เปิด' : 'ปิด'}</button></td>
                     <td className="r" style={{ whiteSpace: 'nowrap' }}>
                       <button type="button" className="bo-btn ghost sm" onClick={() => setEdit({ ...i })}>✏️ แก้ไข</button>{' '}
@@ -218,7 +255,7 @@ function CustomPrep({ menu = [], sourcePanel = null }) {
           </table></div>
         )}
       </div>
-      <div className="bo-note">หน้าเตรียมแสดงตามลำดับในหน้านี้ (กด ▲▼ เพื่อเลื่อน) · ปิดใช้งาน = ซ่อนจากหน้าเตรียม · ลบรายการแล้วประวัติที่บันทึกไว้ไม่หาย · ดูยอดที่เตรียมได้ที่ "รายงานการเตรียม"</div>
+      <div className="bo-note">หน้าเตรียมแสดงตามลำดับในหน้านี้ (กด ▲▼ เพื่อเลื่อน) · ปิดใช้งาน = ซ่อนจากหน้าเตรียม · หน่วยหน้าทิ้ง = หน่วยที่ใช้ในหน้าทิ้ง/โอน/เหลือ (ว่าง = เหมือนหน้าเตรียม · ใส่อัตราแปลงเพื่อคิดมูลค่า) · ลบรายการแล้วประวัติที่บันทึกไว้ไม่หาย · ดูยอดที่เตรียมได้ที่ "รายงานการเตรียม"</div>
 
       <UnitList extra={usedUnits} />
       {edit && <ItemForm value={edit} categories={categories} onClose={() => setEdit(null)} onSaved={done} />}
@@ -297,6 +334,7 @@ function OfficePrep({ data, reload, sourcePanel }) {
     for (const m of reopen) await apiPost('savePrepItem', { item: { ...m.item, isActive: true } });
   }, '✅ เลือกสูตรเตรียม (รหัส HL) ทั้งหมดแล้ว');
   const setField = (m, k, v) => run(() => apiPost('savePrepItem', { item: { ...m.item, [k]: v } }));
+  const setWasteUnit = (m, u, f) => run(() => apiPost('savePrepWasteUnit', { id: m.item.id, wasteUnit: u, wasteFactor: f }), wasteUnitMsg(m.name, u, f, m.item.unit));
   const pickGroup = (g) => run(() => apiPost('savePrepSource', { source: 'office', group: g }));
 
   return (
@@ -323,7 +361,7 @@ function OfficePrep({ data, reload, sourcePanel }) {
       <div className="bo-card" style={{ padding: 6 }}>
         {!shown.length ? <div className="bo-empty">ไม่มีเมนูในหมวดนี้</div> : (
           <div className="bo-table-wrap"><table className="bo-table">
-            <thead><tr><th style={{ width: 50 }}>แสดง</th><th>รหัส (Office)</th><th>ชื่อเมนู</th><th>ผลผลิต/สูตร</th><th className="r">ต้นทุน/สูตร</th><th>ลงเป็น (1 = 1 สูตร)</th><th>หมวดในหน้าเตรียม</th><th className="c">Office</th><th></th></tr></thead>
+            <thead><tr><th style={{ width: 50 }}>แสดง</th><th>รหัส (Office)</th><th>ชื่อเมนู</th><th>ผลผลิต/สูตร</th><th className="r">ต้นทุน/สูตร</th><th>ลงเป็น (1 = 1 สูตร)</th><th>หน่วยหน้าทิ้ง</th><th>หมวดในหน้าเตรียม</th><th className="c">Office</th><th></th></tr></thead>
             <tbody>{shown.map(m => (
               <tr key={m.code} className={on(m) ? '' : 'dim'}>
                 <td className="c"><input type="checkbox" checked={on(m)} disabled={busy || (!m.active && !m.item)} onChange={() => toggle(m)} aria-label={`แสดง ${m.name}`} /></td>
@@ -332,6 +370,7 @@ function OfficePrep({ data, reload, sourcePanel }) {
                 <td>{m.item ? (
                   <UnitCell key={m.code + m.item.unit} value={m.item.unit} disabled={busy} label={`หน่วย ${m.name}`} onSave={u => setField(m, 'unit', u)} />
                 ) : <span className="bo-mut">{defaultUnit(m)}</span>}</td>
+                <td>{m.item ? <WasteUnitCell key={`${m.code}|${m.item.unit}|${m.item.wasteUnit}|${m.item.wasteFactor}`} item={m.item} disabled={busy} onSave={(u, f) => setWasteUnit(m, u, f)} /> : '-'}</td>
                 <td>{m.item ? <input className="bo-input" style={{ width: 150 }} defaultValue={m.item.category} disabled={busy}
                   onBlur={e => { if (e.target.value !== m.item.category) setField(m, 'category', e.target.value); }} aria-label={`หมวด ${m.name}`} /> : '-'}</td>
                 <td className="c">{m.active ? <span className="bo-pill ok">ใช้งาน</span> : <span className="bo-pill gray">ปิด</span>}</td>
@@ -341,8 +380,8 @@ function OfficePrep({ data, reload, sourcePanel }) {
           </table></div>
         )}
       </div>
-      <div className="bo-note">ชื่อ ผลผลิต ต้นทุน และสูตรอ่านจาก Office ทุกครั้ง (จำไว้ 5 นาที · กด "ดึงข้อมูลใหม่" เพื่ออัปเดตทันที) · ที่นี่ตั้งแค่ เลือกแสดง · หน่วยที่พนักงานลง (1 หน่วย = 1 สูตร · พิมพ์เองได้ กด Enter หรือคลิกออกเพื่อบันทึก) · หมวด · เมนูที่ปิดใน Office จะไม่ขึ้นในหน้าเตรียม</div>
-      <UnitList extra={[...OFFICE_EXTRA, ...menus.map(m => m.item && m.item.unit)]} />
+      <div className="bo-note">ชื่อ ผลผลิต ต้นทุน และสูตรอ่านจาก Office ทุกครั้ง (จำไว้ 5 นาที · กด "ดึงข้อมูลใหม่" เพื่ออัปเดตทันที) · ที่นี่ตั้งแค่ เลือกแสดง · หน่วยที่พนักงานลง (1 หน่วย = 1 สูตร · พิมพ์เองได้ กด Enter หรือคลิกออกเพื่อบันทึก) · หน่วยหน้าทิ้ง (หน้าทิ้ง/โอน/เหลือ · ว่าง = เหมือนหน้าเตรียม · ใส่อัตราแปลงเพื่อคิดมูลค่า) · หมวด · เมนูที่ปิดใน Office จะไม่ขึ้นในหน้าเตรียม</div>
+      <UnitList extra={[...OFFICE_EXTRA, ...menus.map(m => m.item && m.item.unit), ...menus.map(m => m.item && m.item.wasteUnit)]} />
       {recipe && <RecipeModal menu={recipe} onClose={() => setRecipe(null)} />}
     </div>
   );
