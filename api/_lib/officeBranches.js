@@ -33,7 +33,10 @@ export async function getOfficeBranches({ fresh = false } = {}) {
     cache = { at: Date.now(), data };
     return data;
   } catch (e) {
-    return { linked: true, branches: [], error: `อ่านรายชื่อสาขาจาก Office ไม่ได้ (${e.code || e.message})` };
+    // ส่งข้อความจาก SQL มาด้วย (เช่น ไม่มีสิทธิ์ SELECT / ไม่มีตาราง) — แค่รหัส EREQUEST บอกสาเหตุไม่ได้
+    const detail = [e.code, e.message].filter(Boolean).join(': ').slice(0, 300);
+    const hint = /permission|denied/i.test(String(e.message)) ? ' — บัญชี QCRD_DB_USER ยังไม่มีสิทธิ์อ่านตาราง hr_branch' : '';
+    return { linked: true, branches: [], error: `อ่านรายชื่อสาขาจาก Office ไม่ได้ (${detail})${hint}` };
   }
 }
 
