@@ -696,7 +696,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
   const kioskItems = cart.map(item => {
     let price = Number(item.food.price) || 0;
     if (item.allPopups) item.allPopups.forEach(p => price += Number(p.price || 0));
-    return { menuId: item.food.id, name: item.food.name, price, qty: item.quantity, category: item.food.category };
+    return { menuId: item.food.id, name: item.food.name, price, qty: item.quantity, category: item.food.category, priceName: item.food.priceName || '' };
   });
 
   // Calculate cart subtotal

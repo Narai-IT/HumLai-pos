@@ -81,7 +81,7 @@ const CheckoutModal = ({
   // รายการในบิลให้ระบบสมาชิกตรวจคูปองของฟรี/เงื่อนไขสินค้า (แถวตัวเลือก ↳ ไม่นับ)
   const crmItems = tableOrderItems
     .filter(i => i && i.ItemName && !String(i.ItemName).startsWith('↳'))
-    .map(i => ({ name: i.ItemName, price: Number(i.ItemPrice) || 0, qty: Number(i.Quantity) || 1 }));
+    .map(i => ({ name: i.ItemName, price: Number(i.ItemPrice) || 0, qty: Number(i.Quantity) || 1, options: i.Options || '' }));
   const loadWallet = async (m = member) => {
     if (!m) return;
     setWalletMsg('');
