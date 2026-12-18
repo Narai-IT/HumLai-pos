@@ -317,7 +317,7 @@ const PosSalesScreen = ({
   const [couponBusy, setCouponBusy] = useState(false);
   const crmItems = sentItems
     .filter(i => i && i.ItemName && !String(i.ItemName).startsWith('↳'))
-    .map(i => ({ name: i.ItemName, price: Number(i.ItemPrice) || 0, qty: Number(i.Quantity) || 1 }));
+    .map(i => ({ name: i.ItemName, price: Number(i.ItemPrice) || 0, qty: Number(i.Quantity) || 1, options: i.Options || '' }));
   // คูปองที่ใช้กับบิล (ได้หลายใบ) รวมเป็นส่วนลดเดียว รูปแบบเดียวกับหน้าชำระเงิน
   const applyCoupons = (list, sum) => {
     if (!list.length) { setSelectedDiscount(prev => (prev && prev.crmCoupons ? null : prev)); return; }

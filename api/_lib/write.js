@@ -308,7 +308,7 @@ export async function handleKioskPaidOrder(data) {
     await queueBill(runner, branchId, billPayload({
       orderNumber: orderNo, memberId: data.memberId, paidTotal: total, channel: 'kiosk',
       couponIds: data.couponIds, couponRef: data.couponRef, couponDiscount: data.couponDiscount,
-      rows: items.map(item => ({ name: (item.food && item.food.name) || '', price: (Number(item.food && item.food.price) || 0) * (Number(item.quantity) || 1), qty: Number(item.quantity) || 1 }))
+      rows: items.map(item => ({ name: (item.food && item.food.name) || '', price: (Number(item.food && item.food.price) || 0) * (Number(item.quantity) || 1), qty: Number(item.quantity) || 1, priceName: (item.food && item.food.priceName) || '' }))
     }));
 
     return { success: true, orderNumber: orderNo };

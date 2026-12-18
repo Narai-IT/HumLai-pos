@@ -194,9 +194,11 @@ function memberBody(data, kiosk) {
 }
 const ref = (v) => String(v || '').replace(/[^\w.:-]/g, '').slice(0, 80);
 // รายการในตะกร้า ให้ CRM ตรวจคูปองของฟรี/เงื่อนไขสินค้า · menuId มีเฉพาะหน้าลูกค้าสั่งเอง (หน้าพนักงาน CRM จับคู่จากชื่อเมนู)
+// priceName = ชื่อราคาที่สั่ง (เช่น พิเศษ) · options = ตัวเลือกของบรรทัด (หน้าพนักงาน) ให้ CRM หาชื่อราคาเอง → คูปองที่จำกัดราคาตรวจได้
 const cartItems = (list) => (Array.isArray(list) ? list.slice(0, 300).map((i) => ({
   ...(i.menuId ? { menuId: String(i.menuId).slice(0, 60) } : {}), name: String(i.name || '').slice(0, 300),
-  price: Math.max(0, Number(i.price) || 0), qty: Math.max(0, Number(i.qty) || 0), ...(i.category ? { category: String(i.category).slice(0, 100) } : {})
+  price: Math.max(0, Number(i.price) || 0), qty: Math.max(0, Number(i.qty) || 0), ...(i.category ? { category: String(i.category).slice(0, 100) } : {}),
+  ...(i.priceName ? { priceName: String(i.priceName).slice(0, 60) } : {}), ...(i.options ? { options: String(i.options).slice(0, 500) } : {})
 })).filter((i) => i.name && i.qty > 0) : undefined);
 async function crmAction(path, body, branchId) {
   if (!crmEnabled(branchId)) return { success: false, error: 'สาขานี้ยังไม่ได้เชื่อมระบบสมาชิก' };
@@ -274,6 +276,13 @@ export async function joinLink(branchId) {
 
 // ── ส่งเมนูไป CRM (ใช้เลือกของฟรี/เงื่อนไขสินค้าในหน้าคูปองของ CRM) ──
 // เรียกหลังแก้เมนู/หมวด และทุก 30 นาที · เมนูไม่เปลี่ยนไม่ส่งซ้ำ (ยกเว้นครบ 6 ชั่วโมง)
+// ราคาหลายแบบของเมนู (ปกติ/พิเศษ/ห่อกลับบ้าน …) เก็บเป็น JSON ในคอลัมน์ prices → [{ name, price }] ให้ CRM เลือกในคูปองได้ว่านับราคาไหน
+function menuPrices(raw) {
+  let list = raw;
+  if (typeof raw === 'string') { try { list = JSON.parse(raw); } catch { list = []; } }
+  return (Array.isArray(list) ? list : []).map((p) => ({ name: String((p && p.name) || '').trim().slice(0, 60), price: Number(p && p.price) }))
+    .filter((p) => p.name && Number.isFinite(p.price) && p.price >= 0).slice(0, 10);
+}
 let menuSent = { hash: '', at: 0 };
 let menuBusy = null;
 export function syncMenuToCrm({ force = false } = {}) {
@@ -283,10 +292,10 @@ export function syncMenuToCrm({ force = false } = {}) {
 async function sendMenu(force) {
   const branch = Object.keys(keys()).find((k) => keys()[k]);
   if (!base() || !branch) return { success: false, skipped: true, error: 'ยังไม่ได้ตั้งค่า CRM_URL / CRM_KEYS' };
-  const [menu, cats] = await Promise.all([query('SELECT id, name, category, price, isActive FROM dbo.Menu'), query('SELECT slug, name FROM dbo.Categories')]);
+  const [menu, cats] = await Promise.all([query('SELECT id, name, category, price, prices, isActive FROM dbo.Menu'), query('SELECT slug, name FROM dbo.Categories')]);
   const catName = new Map(cats.recordset.map((c) => [c.slug, c.name]));
   const items = menu.recordset.filter((m) => m.id && m.name).map((m) => ({ id: String(m.id), name: String(m.name), category: m.category || null,
-    categoryName: catName.get(m.category) || m.category || null, price: Number(m.price) || 0, active: m.isActive !== false }));
+    categoryName: catName.get(m.category) || m.category || null, price: Number(m.price) || 0, active: m.isActive !== false, prices: menuPrices(m.prices) }));
   const hash = crypto.createHash('sha1').update(JSON.stringify(items)).digest('hex');
   if (!force && hash === menuSent.hash && Date.now() - menuSent.at < 6 * 3600 * 1000) return { success: true, unchanged: true, count: items.length };
   const r = await call('/api/pos/menu', { items }, branch, 20000);
@@ -297,14 +306,20 @@ async function sendMenu(force) {
 
 // ── ส่งบิล ──
 // สร้างข้อมูลที่จะส่งจากแถว Orders ของบิล (แถวตัวเลือก ↳ ราคา 0 ไม่นับ)
-//   rows: [{ name, price (ราคารวมของแถว), qty }]
+//   rows: [{ name, price (ราคารวมของแถว), qty, priceName? }] · แถว "↳ ตัวเลือก" ต่อท้ายเมนู = ตัวเลือกของเมนูนั้น (ส่งไปให้ CRM หาชื่อราคา เช่น พิเศษ)
 export function billPayload({ orderNumber, memberId, rows, paidTotal, storeDiscount, channel, staff, couponIds, couponRef, couponDiscount, vouchers, voucherRef }) {
-  const items = rows
-    .filter((r) => r.name && !String(r.name).startsWith('↳'))
-    .map((r, i) => {
-      const qty = Number(r.qty) || 1;
-      return { id: String(i + 1), name: String(r.name).slice(0, 200), price: Math.round(((Number(r.price) || 0) / qty) * 100) / 100, qty };
-    });
+  const items = [];
+  for (const r of rows) {
+    if (!r.name) continue;
+    if (String(r.name).startsWith('↳')) {
+      const last = items[items.length - 1];
+      if (last) last.options = [last.options, String(r.name).replace(/^↳\s*/, '')].filter(Boolean).join(', ').slice(0, 500);
+      continue;
+    }
+    const qty = Number(r.qty) || 1;
+    items.push({ id: String(items.length + 1), name: String(r.name).slice(0, 200), price: Math.round(((Number(r.price) || 0) / qty) * 100) / 100, qty,
+      ...(r.priceName ? { priceName: String(r.priceName).slice(0, 60) } : {}) });
+  }
   return {
     posBillId: orderNumber,
     memberId: MEMBER_ID.test(String(memberId || '')) ? String(memberId) : null,
