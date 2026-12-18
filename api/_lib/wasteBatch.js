@@ -11,6 +11,7 @@ import { isKnownBranch } from './branch.js';
 import { getStockCountSheet } from './backoffice.js';
 import { getPrepItems } from './prep.js';
 import { getOrderSheet } from './orderLink.js';
+import { getOfficeBranches, isOfficeBranch } from './officeBranches.js';
 
 const str = (v) => String(v ?? '').trim();
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -40,10 +41,11 @@ async function menuCosts() {
 export async function getWasteOptions(params = {}) {
   const branch = str(params.branch);
   const known = await isKnownBranch(branch);
-  const [menu, prep, order] = await Promise.all([
+  const [menu, prep, order, office] = await Promise.all([
     menuCosts(),
     getPrepItems().catch(() => ({ items: [] })),
-    getOrderSheet(known ? { branch } : {}).catch((e) => ({ success: false, linked: true, error: e.message }))
+    getOrderSheet(known ? { branch } : {}).catch((e) => ({ success: false, linked: true, error: e.message })),
+    getOfficeBranches().catch(() => ({ linked: false, branches: [] }))
   ]);
   const fromOrder = !!(order && order.linked);
   const sheet = fromOrder ? null : await getStockCountSheet(known ? { branchId: branch } : {}).catch(() => ({ items: [] }));
@@ -62,6 +64,8 @@ export async function getWasteOptions(params = {}) {
     ingredientSource: fromOrder ? 'order' : 'pos', shopCode: fromOrder ? order.shopCode || '' : '',
     ingredientError: fromOrder && order.success === false ? order.error || 'โหลดรายการจากระบบเบิกของไม่ได้' : '',
     menuCost: menu,
+    // สาขาปลายทางของการโอน = ทะเบียนสาขา Office ทั้งหมด (ยังไม่เชื่อม Office = หน้าบ้านใช้รายการสาขาของ POS)
+    transferBranches: office.branches, transferBranchesLinked: !!office.linked, transferBranchesError: office.error || '',
     prep: (prep.items || []).map(it => ({
       id: String(it.id), name: it.name, unit: it.unit, category: it.category || '', cost: it.cost ?? null,
       sourceCode: it.sourceType === 'qcrd' ? it.sourceId : '', batchSize: it.batchSize || '',
@@ -85,7 +89,7 @@ export async function saveWasteBatch(data) {
   if (action === 'transfer') {
     if (!toBranch) return fail('กรุณาเลือกสาขาที่โอนไป');
     if (toBranch.toLowerCase() === branch.toLowerCase()) return fail('สาขาที่โอนไปต้องไม่ใช่สาขาเดียวกัน');
-    if (!(await isKnownBranch(toBranch))) return fail(`สาขา "${toBranch}" ไม่มีในรายการสาขา`);
+    if (!(await isKnownBranch(toBranch)) && !(await isOfficeBranch(toBranch))) return fail(`สาขา "${toBranch}" ไม่มีในรายการสาขา`);
   }
   const ts = str(data.timestamp) || thaiTimeISO();
   const at = new Date(ts).getTime();
@@ -121,7 +125,8 @@ export async function saveWasteBatch(data) {
   if (ingLines.length && !order && !stockBranch) {
     return fail(`สาขา "${branch}" ไม่มีในรายการสาขา — ตัดสต๊อกวัตถุดิบไม่ได้ แก้ช่องสาขาให้ตรงรหัสสาขา (เช่น UHC)`);
   }
-  if (action === 'transfer' && ingLines.length && !order && !toStockBranch) {
+  // สาขาที่ไม่ได้ใช้ POS นี้ (มีแค่ในทะเบียน Office) = บันทึกการโอน + ตัดสต๊อกต้นทาง ไม่มีสต๊อกปลายทางให้รับเข้า
+  if (action === 'transfer' && ingLines.length && !order && !toStockBranch && !(await isOfficeBranch(toBranch))) {
     return fail(`สาขา "${toBranch}" ไม่มีในรายการสาขา — โอนวัตถุดิบเข้าสต๊อกสาขาปลายทางไม่ได้`);
   }
 

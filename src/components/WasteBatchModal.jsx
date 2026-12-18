@@ -82,16 +82,20 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
   const [action, setAction] = useState(WASTE_ACTIONS[defaultAction] ? defaultAction : 'waste');
   const [toBranch, setToBranch] = useState('');
   const A = WASTE_ACTIONS[action];
-  // สาขาปลายทางที่โอนไปได้ = สาขาอื่นในรายการสาขา (ไม่รวมสาขาของเครื่องนี้)
-  const otherBranches = useMemo(() => (branches || [])
-    .map(b => ({ id: String(b.id || '').trim(), name: String(b.name || b.id || '').trim() }))
-    .filter(b => b.id && b.id.toLowerCase() !== String(branch || '').trim().toLowerCase()), [branches, branch]);
   const [date, setDate] = useState(defaultDate && defaultDate <= thaiToday() ? defaultDate : thaiToday());
   const [time, setTime] = useState('');
   const [reason, setReason] = useState(WASTE_REASONS[0]);
   const [note, setNote] = useState('');
   const [lines, setLines] = useState(() => [blank('menu')]);
   const [opt, setOpt] = useState(null);
+  // สาขาปลายทางที่โอนไปได้ = ทุกสาขาในทะเบียน Office (getWasteOptions ส่งมา) · ยังไม่เชื่อม Office = รายการสาขาของ POS
+  // ไม่รวมสาขาของเครื่องนี้
+  const officeBranches = opt && Array.isArray(opt.transferBranches) && opt.transferBranches.length ? opt.transferBranches : null;
+  const otherBranches = useMemo(() => (officeBranches || branches || [])
+    .map(b => ({ id: String(b.id || '').trim(), code: String(b.code || b.id || '').trim(), name: String(b.name || b.id || '').trim() }))
+    .filter(b => b.id && ![b.id, b.code].some(v => v.toLowerCase() === String(branch || '').trim().toLowerCase())), [officeBranches, branches, branch]);
+  // ปลายทางที่ไม่ได้ใช้ POS นี้ (มีแค่ใน Office) = ไม่มีสต๊อกให้รับเข้า
+  const toReceives = !officeBranches || !!(officeBranches.find(b => b.id === toBranch) || {}).pos;
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -231,8 +235,9 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
               <label className="wr-lbl">🔁 โอนไปสาขา *</label>
               <select className="wr-input wb-to" value={toBranch} onChange={e => setToBranch(e.target.value)} aria-label="โอนไปสาขา" data-testid="waste-to-branch">
                 <option value="">— เลือกสาขาปลายทาง —</option>
-                {otherBranches.map(b => <option key={b.id} value={b.id}>{b.name === b.id ? b.id : `${b.name} (${b.id})`}</option>)}
+                {otherBranches.map(b => <option key={b.id} value={b.id}>{b.name === b.code ? b.code : `${b.name} (${b.code})`}</option>)}
               </select>
+              <div className="wb-to-src" data-testid="waste-to-src">{officeBranches ? `🏢 รายชื่อสาขาจาก Office · ${otherBranches.length} สาขา` : (opt && opt.transferBranchesError) || 'รายชื่อสาขาของ POS'}</div>
             </div>
           )}
           {action === 'leftover' && (
@@ -290,7 +295,7 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
               {it && l.type === 'ingredient' && !fromOrder && it.stock != null && Number(l.qty) > 0 && action !== 'leftover' && (
                 <div className="wb-info">
                   คงเหลือ {fmt(it.stock)} {it.unit} · <b className="cut">ตัดสต๊อก −{fmt(l.unit === it.useUnit && it.useUnit !== it.unit ? Number(l.qty) / (it.factor || 1) : Number(l.qty))} {it.unit}</b>
-                  {action === 'transfer' && toBranch && <> · <b className="add">{toBranch} รับเข้า +{fmt(l.unit === it.useUnit && it.useUnit !== it.unit ? Number(l.qty) / (it.factor || 1) : Number(l.qty))} {it.unit}</b></>}
+                  {action === 'transfer' && toBranch && toReceives && <> · <b className="add">{toBranch} รับเข้า +{fmt(l.unit === it.useUnit && it.useUnit !== it.unit ? Number(l.qty) / (it.factor || 1) : Number(l.qty))} {it.unit}</b></>}
                 </div>
               )}
               {it && l.type === 'ingredient' && !fromOrder && it.stock != null && Number(l.qty) > 0 && action === 'leftover' && (
