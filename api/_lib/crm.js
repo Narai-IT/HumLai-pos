@@ -277,11 +277,14 @@ export async function joinLink(branchId) {
 // ── ส่งเมนูไป CRM (ใช้เลือกของฟรี/เงื่อนไขสินค้าในหน้าคูปองของ CRM) ──
 // เรียกหลังแก้เมนู/หมวด และทุก 30 นาที · เมนูไม่เปลี่ยนไม่ส่งซ้ำ (ยกเว้นครบ 6 ชั่วโมง)
 // ราคาหลายแบบของเมนู (ปกติ/พิเศษ/ห่อกลับบ้าน …) เก็บเป็น JSON ในคอลัมน์ prices → [{ name, price }] ให้ CRM เลือกในคูปองได้ว่านับราคาไหน
+// ราคาที่ไม่ได้ตั้งชื่อ = ราคาทานที่ร้าน (หน้าขายใช้ราคานี้ตอนเลือก "ทานที่ร้าน") → ส่งเป็นชื่อ "ปกติ" ให้ CRM เลือกในคูปองได้
+// ราคาที่ช่องราคาว่าง หน้าขายไม่ใช้ (getPriceOptions) จึงไม่ส่ง
 function menuPrices(raw) {
   let list = raw;
   if (typeof raw === 'string') { try { list = JSON.parse(raw); } catch { list = []; } }
-  return (Array.isArray(list) ? list : []).map((p) => ({ name: String((p && p.name) || '').trim().slice(0, 60), price: Number(p && p.price) }))
-    .filter((p) => p.name && Number.isFinite(p.price) && p.price >= 0).slice(0, 10);
+  return (Array.isArray(list) ? list : []).filter((p) => p && p.price !== '' && p.price != null)
+    .map((p) => ({ name: String(p.name || '').trim().slice(0, 60) || 'ปกติ', price: Number(p.price) }))
+    .filter((p) => Number.isFinite(p.price) && p.price >= 0).slice(0, 10);
 }
 let menuSent = { hash: '', at: 0 };
 let menuBusy = null;
