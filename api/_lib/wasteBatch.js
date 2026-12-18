@@ -68,6 +68,7 @@ export async function getWasteOptions(params = {}) {
     transferBranches: office.branches, transferBranchesLinked: !!office.linked, transferBranchesError: office.error || '',
     prep: (prep.items || []).map(it => ({
       id: String(it.id), name: it.name, unit: it.unit, category: it.category || '', cost: it.cost ?? null,
+      wasteUnit: it.wasteUnit || '', wasteFactor: it.wasteFactor ?? null,
       sourceCode: it.sourceType === 'qcrd' ? it.sourceId : '', batchSize: it.batchSize || '',
       recipe: Array.isArray(it.recipe) ? it.recipe : []
     })),
@@ -156,7 +157,10 @@ export async function saveWasteBatch(data) {
     } else if (i.itemType === 'prep') {
       const it = prepBy.get(i.name);
       if (it) { unit = unit || it.unit; category = category || it.category || ''; code = it.sourceType === 'qcrd' ? str(it.sourceId) : ''; }
-      value = it && it.cost != null ? round(num(it.cost) * i.qty) : null;
+      // ลงเป็นหน่วยหน้าทิ้ง (เช่น ลิตร) = แปลงกลับเป็นหน่วยเตรียมด้วยอัตรา · ไม่มีอัตรา = ไม่รู้มูลค่า
+      const inWasteUnit = it && it.wasteUnit && unit === it.wasteUnit && unit !== it.unit;
+      const perUnit = !it || it.cost == null ? null : inWasteUnit ? (it.wasteFactor > 0 ? num(it.cost) / it.wasteFactor : null) : num(it.cost);
+      value = perUnit != null ? round(perUnit * i.qty) : null;
     } else if (order) {
       const it = order.get(str(i.id));
       if (!it) return fail(`ไม่พบ "${i.name}" ในรายการของระบบเบิกของ`);

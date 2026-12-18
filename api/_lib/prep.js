@@ -9,7 +9,9 @@ const TYPES = ['custom', 'menu', 'ingredient', 'qcrd'];   // qcrd = เมนู
 
 const shape = (r) => ({
   id: r.Id, name: r.Name, category: r.Category || '', unit: r.Unit, batchSize: r.BatchSize || '', description: r.Description || '',
-  sourceType: r.SourceType || 'custom', sourceId: r.SourceId || '', sort: r.Sort, isActive: !!r.IsActive
+  sourceType: r.SourceType || 'custom', sourceId: r.SourceId || '', sort: r.Sort, isActive: !!r.IsActive,
+  // หน่วยหน้าทิ้ง (ว่าง = ใช้หน่วยเตรียม) · wasteFactor = 1 หน่วยเตรียม เท่ากับกี่หน่วยหน้าทิ้ง
+  wasteUnit: r.WasteUnit || '', wasteFactor: r.WasteFactor !== null && r.WasteFactor !== undefined && Number(r.WasteFactor) > 0 ? Number(r.WasteFactor) : null
 });
 
 // ── แหล่งรายการเตรียม: custom (ตั้งเองในหลังบ้าน) / office (เมนู QC/RD หมวดที่เลือก) ──
@@ -111,6 +113,25 @@ export async function savePrepItem(data) {
     OUTPUT INSERTED.Id VALUES (@name, @category, @unit, @batchSize, @description, @sourceType, @sourceId, @isActive,
       (SELECT ISNULL(MAX(Sort), 0) + 10 FROM dbo.PrepItems))`, c);
   return { success: true, id: res.recordset[0].Id };
+}
+
+// หลังบ้าน › เมนูเตรียม: หน่วยหน้าทิ้ง + อัตราแปลง (ไม่ยุ่งกับหน่วยเตรียม/หน้าเตรียม)
+export async function savePrepWasteUnit(data) {
+  const id = Number(data.id) || 0;
+  if (!id) return fail('ไม่พบรายการนี้');
+  let wasteUnit = str(data.wasteUnit).slice(0, 40);
+  const f = Number(data.wasteFactor);
+  let wasteFactor = Number.isFinite(f) && f > 0 ? Math.round(f * 10000) / 10000 : null;
+  try {
+    const cur = (await query(`SELECT Unit FROM dbo.PrepItems WHERE Id = @id`, { id })).recordset[0];
+    if (!cur) return fail('ไม่พบรายการนี้');
+    if (!wasteUnit || wasteUnit === str(cur.Unit)) { wasteUnit = null; wasteFactor = null; }   // เหมือนหน้าเตรียม
+    await query(`UPDATE dbo.PrepItems SET WasteUnit = @wasteUnit, WasteFactor = @wasteFactor WHERE Id = @id`, { id, wasteUnit, wasteFactor });
+  } catch (e) {
+    if (/Invalid column name/i.test(String(e && e.message))) return fail('ฐานข้อมูลยังไม่มีช่องหน่วยหน้าทิ้ง — รัน update-api.bat ที่เครื่อง SQL ก่อน');
+    throw e;
+  }
+  return { success: true, id, wasteUnit: wasteUnit || '', wasteFactor };
 }
 
 // เพิ่มหลายรายการจากเมนู/วัตถุดิบ — ชื่อที่มีอยู่แล้วข้าม

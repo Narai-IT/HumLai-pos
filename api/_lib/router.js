@@ -32,7 +32,7 @@ import { getOrderSheet, saveOrderCount, getOrderHistory, saveOrderPar } from './
 import { getWithdrawCost } from './withdrawCost.js';
 import { getWasteOptions, saveWasteBatch } from './wasteBatch.js';
 import { saveReceiveNoPo, getReceiveNoPo } from './receiveNoPo.js';
-import { getPrepItems, savePrepItem, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, completePrepPlan } from './prep.js';
+import { getPrepItems, savePrepItem, savePrepWasteUnit, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, completePrepPlan } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
 export const BUILD = '2026-11-10-print-queue';
@@ -171,6 +171,7 @@ const POST_ACTIONS = {
   saveOrderPar,
   // รายการเตรียม (prep.js)
   savePrepItem,
+  savePrepWasteUnit,
   addPrepItems,
   deletePrepItem,
   sortPrepItems,

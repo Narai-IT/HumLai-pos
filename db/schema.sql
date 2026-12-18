@@ -1104,6 +1104,14 @@ GO
 IF COL_LENGTH('dbo.StockIn', 'Source') IS NULL
   ALTER TABLE dbo.StockIn ADD Source NVARCHAR(20) NULL;
 GO
+-- รายการเตรียม: หน่วยที่ใช้ในหน้าทิ้ง/โอน/เหลือ แยกจากหน่วยเตรียม (ว่าง = ใช้หน่วยเตรียม)
+-- WasteFactor = 1 หน่วยเตรียม เท่ากับกี่หน่วยหน้าทิ้ง (เช่น 1 หม้อ = 20 ลิตร) ใช้คิดมูลค่า
+IF COL_LENGTH('dbo.PrepItems', 'WasteUnit') IS NULL
+  ALTER TABLE dbo.PrepItems ADD WasteUnit NVARCHAR(40) NULL;
+GO
+IF COL_LENGTH('dbo.PrepItems', 'WasteFactor') IS NULL
+  ALTER TABLE dbo.PrepItems ADD WasteFactor DECIMAL(18,4) NULL;
+GO
 
 -- ─────────────────────────────────────────
 -- แผนเตรียมล่วงหน้า (หน้าบันทึกการเตรียม · api/_lib/prep.js)

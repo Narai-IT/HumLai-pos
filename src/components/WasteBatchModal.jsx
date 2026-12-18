@@ -125,7 +125,8 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
     }
     for (const p of (opt && opt.prep) || []) {
       put(g.prep, p.category || 'อื่น ๆ', { key: 'p' + p.id, id: p.id, label: p.name, category: p.category, unit: p.unit, cost: p.cost, recipe: p.recipe,
-        sub: `${p.unit}${p.cost != null ? ` · ทุน ${baht(p.cost)}` : ''}` });
+        wasteUnit: p.wasteUnit && p.wasteUnit !== p.unit ? p.wasteUnit : '', wasteFactor: p.wasteFactor > 0 ? Number(p.wasteFactor) : null,
+        sub: `${p.wasteUnit && p.wasteUnit !== p.unit ? `${p.wasteUnit} · ` : ''}${p.unit}${p.cost != null ? ` · ทุน ${baht(p.cost)}` : ''}` });
     }
     const fromOrder = opt && opt.ingredientSource === 'order';
     for (const i of (opt && opt.ingredients) || []) {
@@ -140,7 +141,8 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
   const unitsOf = (l) => {
     if (l.type === 'menu') return l.unit && !MENU_UNITS.includes(l.unit) ? [l.unit, ...MENU_UNITS] : MENU_UNITS;
     if (!l.item) return [];
-    if (l.type === 'prep') return [l.item.unit];
+    // เมนูเตรียม: หน่วยหน้าทิ้ง (ตั้งในหลังบ้าน › เมนูเตรียม) ก่อน แล้วหน่วยเตรียม
+    if (l.type === 'prep') return [...new Set([l.item.wasteUnit, l.item.unit].filter(Boolean))];
     return [...new Set([l.item.unit, l.item.useUnit].filter(Boolean))];
   };
   // มูลค่าของบรรทัด (null = ไม่มีต้นทุน)
@@ -148,8 +150,12 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
     const q = Number(l.qty);
     if (!l.item || !(q > 0) || l.item.cost == null) return null;
     if (l.type === 'ingredient' && l.unit === l.item.useUnit && l.unit !== l.item.unit) return q * l.item.cost / (l.item.factor || 1);
+    if (inWasteUnit(l)) return l.item.wasteFactor ? q * l.item.cost / l.item.wasteFactor : null;
     return q * l.item.cost;
   };
+  // ลงเมนูเตรียมเป็นหน่วยหน้าทิ้ง → จำนวนในหน่วยเตรียม (ไม่มีอัตรา = null)
+  const inWasteUnit = (l) => l.type === 'prep' && !!l.item && !!l.item.wasteUnit && l.unit === l.item.wasteUnit;
+  const prepQty = (l) => (!inWasteUnit(l) ? Number(l.qty) : l.item.wasteFactor ? Number(l.qty) / l.item.wasteFactor : null);
   const fromOrder = !!(opt && opt.ingredientSource === 'order');
   const ready = lines.filter(l => l.item && Number(l.qty) > 0);
   const total = ready.reduce((s, l) => s + (valueOf(l) || 0), 0);
@@ -270,7 +276,7 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
               </select>
               {opt ? (
                 <Pick groups={groups[l.type]} value={it} placeholder={PH[l.type]} testId={`waste-pick-${idx}`}
-                  onPick={(o) => setLine(l.key, { item: o, unit: l.type === 'menu' ? l.unit || 'จาน' : o.unit })} />
+                  onPick={(o) => setLine(l.key, { item: o, unit: l.type === 'menu' ? l.unit || 'จาน' : l.type === 'prep' ? o.wasteUnit || o.unit : o.unit })} />
               ) : <div className="wr-input wb-ph">กำลังโหลดรายการ…</div>}
               <input type="number" min="0" step="any" inputMode="decimal" className="wr-input wb-qty" placeholder="0" value={l.qty}
                 onChange={e => setLine(l.key, { qty: e.target.value })} aria-label="จำนวน" />
@@ -302,8 +308,13 @@ export default function WasteBatchModal({ menu = [], categories = [], branches =
                 <div className="wb-info">ในระบบคงเหลือ {fmt(it.stock)} {it.unit} · นับได้ {fmt(Number(l.qty))} {l.unit} · ไม่ตัดสต๊อก</div>
               )}
               {it && l.type === 'menu' && it.cost == null && <div className="wb-info">เมนูนี้ยังไม่ได้ตั้งสูตร (BOM) — บันทึกได้แต่ไม่มีมูลค่า</div>}
-              {it && l.type !== 'ingredient' && Number(l.qty) > 0 && ((l.type === 'menu' ? it.lines : it.recipe) || []).length > 0 && (
-                <div className="wb-info">สูตร: {(l.type === 'menu' ? it.lines : it.recipe).map(x => `${x.name} ${fmt(x.qty * Number(l.qty))} ${x.unit}`).join(' · ')}</div>
+              {it && inWasteUnit(l) && (
+                <div className="wb-info" data-testid="waste-prep-rate">{it.wasteFactor
+                  ? <>1 {it.unit} = {fmt(it.wasteFactor)} {it.wasteUnit}{it.cost != null ? ` · ทุน ${baht(it.cost)}/${it.unit} = ${baht(it.cost / it.wasteFactor)}/${it.wasteUnit}` : ''}{Number(l.qty) > 0 ? ` · คิดเป็น ${fmt(prepQty(l))} ${it.unit}` : ''}</>
+                  : <>ยังไม่ได้ตั้งอัตราแปลง {it.wasteUnit} → {it.unit} (หลังบ้าน › เมนูเตรียม) — บันทึกได้แต่ไม่มีมูลค่า</>}</div>
+              )}
+              {it && l.type !== 'ingredient' && Number(l.qty) > 0 && (l.type === 'menu' || prepQty(l) != null) && ((l.type === 'menu' ? it.lines : it.recipe) || []).length > 0 && (
+                <div className="wb-info">สูตร: {(l.type === 'menu' ? it.lines : it.recipe).map(x => `${x.name} ${fmt(x.qty * (l.type === 'menu' ? Number(l.qty) : prepQty(l)))} ${x.unit}`).join(' · ')}</div>
               )}
             </div>
           );
