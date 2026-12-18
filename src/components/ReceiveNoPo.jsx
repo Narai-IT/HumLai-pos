@@ -5,6 +5,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw, PackagePlus, X, Save, Plus, CalendarDays, Building2, Clock } from 'lucide-react';
 import { API_URL } from '../utils/api';
 import { Pick } from './WasteBatchModal';
+import InlineNums, { EditBtn } from './InlineNums';
+import { postAction, editError } from '../utils/recordEdit';
 import './WasteRecord.css';
 
 const BACKDATE_DAYS = 7;
@@ -169,6 +171,7 @@ export default function ReceiveNoPo({ currentUser, branch: loginBranch = '', onB
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [modal, setModal] = useState(false);
+  const [editId, setEditId] = useState(null);   // แถวที่กำลังแก้จำนวน/ราคา
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -181,6 +184,13 @@ export default function ReceiveNoPo({ currentUser, branch: loginBranch = '', onB
   }, [branch, day]);
   useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
 
+  // แก้ได้ย้อนหลังไม่เกิน BACKDATE_DAYS วัน (เซิร์ฟเวอร์ตรวจซ้ำ) · ยอดสต๊อกคิดจากแถวนี้ จึงตามจำนวนใหม่เอง
+  const canEdit = day >= addDays(thaiToday(), -BACKDATE_DAYS);
+  const saveEdit = async (r, v) => {
+    const json = await postAction({ action: 'updateReceiveNoPo', id: r.id, qty: v.qty, price: v.price, staff: currentUser?.username || 'ไม่ระบุ' });
+    if (!json || json.success !== true) return editError(json);
+    setEditId(null); await load(); return '';
+  };
   const dayTotal = records.reduce((s, r) => s + (Number(r.total) || 0), 0);
   const isToday = day === thaiToday();
 
@@ -220,8 +230,13 @@ export default function ReceiveNoPo({ currentUser, branch: loginBranch = '', onB
                       <tr key={r.id}>
                         <td>{String(r.at).slice(11, 16)}</td>
                         <td><b>{r.name}</b></td>
-                        <td><span className="wr-pill rn-pill">{fmt(r.qty)} {r.unit}</span></td>
-                        <td>{baht(r.price)}</td>
+                        {editId === r.id ? (
+                          <td colSpan={2}><InlineNums fields={[{ key: 'qty', label: 'จำนวน', value: r.qty, suffix: r.unit }, { key: 'price', label: 'ราคา/หน่วย', value: r.price, suffix: '฿', positive: false }]}
+                            onCancel={() => setEditId(null)} onSave={(v) => saveEdit(r, v)} /></td>
+                        ) : <>
+                          <td><span className="wr-pill rn-pill">{fmt(r.qty)} {r.unit}</span>{canEdit && <EditBtn onClick={() => setEditId(r.id)} title="แก้จำนวน / ราคา" />}</td>
+                          <td>{baht(r.price)}</td>
+                        </>}
                         <td><b>{baht(r.total)}</b></td>
                         <td>{r.note || '—'}</td>
                         <td className="wr-staff">{r.staff || '—'}</td>

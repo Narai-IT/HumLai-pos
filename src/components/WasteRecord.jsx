@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Trash2, RefreshCw, X, Save, ChevronLeft, ChevronRight, Clock, Building2, ChefHat, ClipboardList, CalendarDays } from 'lucide-react';
 import { API_URL } from '../utils/api';
 import WasteBatchModal from './WasteBatchModal';
+import InlineNums, { EditBtn } from './InlineNums';
+import { postAction, editError } from '../utils/recordEdit';
 import { WASTE_TYPES, WASTE_ACTIONS } from './wasteTypes';
 import { printPrepSlip, prepPrintOn, setPrepPrintOn } from '../utils/prepSlipPrint';
 import './WasteRecord.css';
@@ -63,6 +65,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const [plans, setPlans] = useState([]);         // แผนเตรียมของวันที่กำลังดู (หน้าเตรียมเท่านั้น)
   const [planMode, setPlanMode] = useState(false); // หน้าต่าง = วางแผนล่วงหน้า (ไม่ใช่บันทึกที่เตรียมแล้ว)
   const [completing, setCompleting] = useState('');
+  const [editId, setEditId] = useState(null);       // แถวประวัติที่กำลังแก้จำนวน (หน้าทิ้งเท่านั้น)
   // สาขา = ใช้สาขาของผู้ใช้ที่ล็อกอิน ถ้ามี ไม่งั้น fallback เป็นค่าล่าสุดที่จำไว้ของเครื่องนี้
   const [branch, setBranch] = useState(() => loginBranch || localStorage.getItem('waste_branch') || '');
   const [form, setForm] = useState({ itemType: 'menu', itemName: '', category: '', qty: '', unit: 'จาน', note: '', date: thaiToday(), time: '', sourceCode: '' });
@@ -281,6 +284,17 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     const p = localParts(r.createdAt);
     return `ลงย้อนหลัง · บันทึก ${thDay(p.day).split(' ').slice(1, 3).join(' ')} ${p.time}`;
   };
+  // แก้จำนวนในประวัติ (หน้าทิ้ง): ย้อนหลังได้ไม่เกิน BACKDATE_DAYS วัน · วัตถุดิบคลัง POS ที่ตัดสต๊อกแล้วแก้ไม่ได้ (เซิร์ฟเวอร์ตรวจซ้ำ)
+  const editState = (r) => {
+    if (mode !== 'waste' || !r.id || r.day < addDays(thaiToday(), -BACKDATE_DAYS)) return '';
+    if (r.itemType === 'ingredient' && !r.sourceCode && (r.kind || 'waste') !== 'leftover') return 'stock';
+    return 'ok';
+  };
+  const saveQty = async (r, v) => {
+    const json = await postAction({ action: 'updateWasteRecord', id: r.id, qty: v.qty, staff: currentUser?.username || 'ไม่ระบุ' });
+    if (!json || json.success !== true) return editError(json);
+    setEditId(null); await fetchRecords(); return '';
+  };
   const cards = useMemo(() => {
     const m = new Map();
     const key = (name, unit) => name + '|' + unit;
@@ -399,6 +413,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                 <thead><tr><th>เวลา</th>{mode === 'waste' && <th>ประเภท</th>}<th>รายการ</th><th>จำนวน</th>{mode === 'waste' && <th>มูลค่า</th>}<th>หมายเหตุ</th><th>พนักงาน</th><th>สาขา</th></tr></thead>
                 <tbody>{dayRecords.map((r, i) => {
                   const back = backdated(r);
+                  const ed = editState(r);
                   return (
                     <tr key={r.id || i}>
                       <td>{r.time}</td>
@@ -406,7 +421,11 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                         <td><span className={`wr-kind ${k}`}>{WASTE_ACTIONS[k].label}{k === 'transfer' && r.toBranch ? ` → ${r.toBranch}` : ''}</span></td>
                       ); })()}
                       <td><b>{r.itemName}</b>{back && <span className="wr-tag">{back}</span>}</td>
-                      <td><span className="wr-pill">{fmtQty(r.qty)} {r.unit}</span></td>
+                      <td>{editId && editId === r.id
+                        ? <InlineNums fields={[{ key: 'qty', label: 'จำนวน', value: r.qty, suffix: r.unit }]} onCancel={() => setEditId(null)} onSave={(v) => saveQty(r, v)} />
+                        : <><span className="wr-pill">{fmtQty(r.qty)} {r.unit}</span>
+                          {ed === 'ok' && <EditBtn onClick={() => setEditId(r.id)} title="แก้จำนวน" />}
+                          {ed === 'stock' && <span className="wr-lock" title="วัตถุดิบนี้ตัดสต๊อกไปแล้ว แก้จำนวนไม่ได้ — ให้บันทึกเพิ่ม หรือแจ้งแอดมินปรับสต๊อก">🔒</span>}</>}</td>
                       {mode === 'waste' && <td>{r.value != null ? `฿${fmtQty(r.value)}` : '—'}</td>}
                       <td>{r.note || '—'}</td><td className="wr-staff">{r.staff || '—'}</td><td>{r.branch || '—'}</td>
                     </tr>

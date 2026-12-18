@@ -213,9 +213,9 @@ export async function handleGet(action, params) {
           `SELECT RowId, ${WASTE_COLS_KIND}${extra} FROM (SELECT TOP (1000) RowId, ${WASTE_COLS_KIND}${extra} FROM dbo.Waste
              WHERE ${kindSql} ORDER BY RowId DESC) t ORDER BY RowId ASC`,
           { kind });
-        const res = await sel(', CreatedAt, [Value], ToBranch').catch(() => sel(', CreatedAt, [Value]')).catch(() => sel(', CreatedAt')).catch(() => sel(''));
+        const res = await sel(', CreatedAt, [Value], ToBranch, SourceCode').catch(() => sel(', CreatedAt, [Value], ToBranch')).catch(() => sel(', CreatedAt, [Value]')).catch(() => sel(', CreatedAt')).catch(() => sel(''));
         return { success: true, records: res.recordset.map(r => ({ ...mapWaste(r), kind: r.kind || 'waste', toBranch: r.ToBranch || '', id: r.RowId, createdAt: r.CreatedAt instanceof Date ? r.CreatedAt.toISOString() : '',
-          value: r.Value === null || r.Value === undefined ? null : Number(r.Value) })) };
+          value: r.Value === null || r.Value === undefined ? null : Number(r.Value), sourceCode: r.SourceCode || '' })) };
       } catch {
         // ยังไม่ได้รัน sql:init (ไม่มีคอลัมน์ kind) → ทุกแถวคือการทิ้ง
         return { success: true, records: prep ? [] : await lastRows('Waste', WASTE_COLS, mapWaste) };
