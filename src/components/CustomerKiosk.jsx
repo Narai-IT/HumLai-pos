@@ -1329,8 +1329,14 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
           verifyToken || '', stage, takeawayMode ? { takeawayQr: true } : null)
       : Promise.resolve({ success: false, error: 'ระบบยังไม่พร้อม' });
   };
+  // ระบบร้านไม่รู้สาขาของ QR นี้ (ข้อความจากเซิร์ฟเวอร์) — สาขาเปลี่ยน (รายการสาขาโหลดเสร็จ) = ล้างแล้วส่งใหม่
+  const [branchProblem, setBranchProblem] = useState('');
+  useEffect(() => { setBranchProblem(''); }, [branchId]);
   // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก → บอกลูกค้า · คืน true ถ้าจัดการแล้ว
   const memberPayProblem = (res) => {
+    // ระบบร้านไม่รู้ว่า QR นี้เป็นของสาขาไหน → ไม่รับออเดอร์ (เดิมลงสาขาหลักเงียบ ๆ = ไปออกบิลที่อีกร้าน)
+    // ยังไม่ส่ง QR ให้โอน · รู้สาขาแล้ว (รายการสาขาโหลดเสร็จ) หน้านี้ส่งใหม่เอง
+    if (res && res.badBranch) { setBranchProblem(res.error || 'ไม่ทราบสาขา'); setQrLive(false); return true; }
     // ร้านปิดรับออเดอร์ QR ระหว่างที่ลูกค้ากำลังสั่ง → ขึ้นจอ "ปิดรับออเดอร์" (ตะกร้ายังอยู่ ร้านเปิดเมื่อไหร่สั่งต่อได้)
     if (res && res.kioskClosed) { setServerClosed(true); setPayError(res.error); return true; }
     // เซิร์ฟเวอร์ปฏิเสธเพราะเมนูสมาชิก (ล็อกอินหมดเวลา) → ล้างการล็อกอิน ระบบจะเอาเมนูสมาชิกออกและแจ้งลูกค้าเอง
@@ -1381,7 +1387,8 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
       }
     }, qrRetry ? 0 : 600);
     return () => { alive = false; clearTimeout(t); };
-  }, [screen, payStage, cartKey, payTotal, orderType, memberKey, qrRetry]);
+    // branchId: ส่งครั้งแรกตอนยังไม่รู้สาขา (โดนปฏิเสธ) → รู้สาขาแล้วส่งใหม่ทันที
+  }, [screen, payStage, cartKey, payTotal, orderType, memberKey, qrRetry, branchId]);
   useEffect(() => {
     if (screen === 'pay' || !qrLiveRef.current || payStage) return;
     if (paySessionRef.current && onCancelPayment) onCancelPayment(paySessionRef.current);
@@ -1913,7 +1920,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
 
   // ── ร้านปิดรับออเดอร์ QR (หน้าขาย › เพิ่มเติม › ปิดรับออเดอร์ QR) ──
   // ลูกค้าที่กำลังรอร้านยืนยันยอด/จ่ายเสร็จแล้ว เห็นหน้าเดิมต่อ · อยู่หน้า QR ชำระเงินแล้ว (อาจโอนไปแล้ว) ก็จ่ายต่อได้
-  if (qrClosedHere && !payStage && !(screen === 'pay' && qrLive)) {
+  if ((qrClosedHere || branchProblem) && !payStage && !(screen === 'pay' && qrLive)) {
     return (
       <div data-testid="kiosk-closed" style={{ minHeight: '100dvh', background: '#ffffff', width: '100%', maxWidth: 480, margin: '0 auto', padding: '1rem 1.25rem 2rem', boxSizing: 'border-box', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', color: '#0f172a', display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -1927,12 +1934,16 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
           {shopName && <div style={{ fontWeight: 800, color: '#64748b', fontSize: '0.95rem' }}>{shopName}</div>}
           <div style={{ fontSize: '3rem', lineHeight: 1 }} aria-hidden="true">🙏</div>
           <div style={{ fontSize: '1.35rem', fontWeight: 900, lineHeight: 1.35 }}>
-            {lang === 'th' ? 'ขออภัย ตอนนี้ร้านปิดรับออเดอร์ผ่าน QR ชั่วคราว' : 'QR ordering is paused for now'}
+            {qrClosedHere
+              ? (lang === 'th' ? 'ขออภัย ตอนนี้ร้านปิดรับออเดอร์ผ่าน QR ชั่วคราว' : 'QR ordering is paused for now')
+              : (lang === 'th' ? 'ขออภัย ระบบไม่ทราบว่า QR นี้เป็นของสาขาไหน' : 'We could not tell which branch this QR belongs to')}
           </div>
           <div style={{ fontSize: '1rem', color: '#475569', lineHeight: 1.5 }}>
-            {lang === 'th' ? 'กรุณาสั่งอาหารกับพนักงานได้เลย ขอบคุณที่รอค่ะ' : 'Please order with our staff. Thank you for your patience.'}
+            {qrClosedHere
+              ? (lang === 'th' ? 'กรุณาสั่งอาหารกับพนักงานได้เลย ขอบคุณที่รอค่ะ' : 'Please order with our staff. Thank you for your patience.')
+              : (lang === 'th' ? 'ยังไม่ต้องโอนเงิน · กรุณาสแกน QR ที่โต๊ะอีกครั้ง หรือสั่งกับพนักงาน' : 'Please do not transfer yet. Scan the QR on your table again, or order with our staff.')}
           </div>
-          <button onClick={() => { setServerClosed(false); window.location.reload(); }}
+          <button onClick={() => { setServerClosed(false); setBranchProblem(''); window.location.reload(); }}
             style={{ marginTop: '0.6rem', background: '#f97316', color: '#fff', border: 'none', borderRadius: 14, padding: '0.85rem 1.6rem', fontWeight: 800, fontSize: '1rem', cursor: 'pointer', fontFamily: 'inherit' }}>
             {lang === 'th' ? 'ลองอีกครั้ง' : 'Try again'}
           </button>

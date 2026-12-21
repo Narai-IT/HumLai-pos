@@ -11,7 +11,7 @@
 // id = sessionId ของหน้าลูกค้า (คงเดิมทุกครั้งที่กดซ้ำ) — handleKioskPaidOrder ใช้ sessionId กันบิลซ้ำอยู่แล้ว
 import { query } from './db.js';
 import { thaiTimeISO } from './time.js';
-import { branchForWrite } from './branch.js';
+import { kioskBranch } from './branch.js';
 import { handleKioskPaidOrder, itemOptionText, couponDetailOf, kioskOrderOfSession, saveTakeawayPayment } from './write.js';
 import { logActivity, staffOf } from './activity.js';
 import { memberOnlyProblem } from './memberOnly.js';
@@ -78,7 +78,10 @@ export async function kioskPaymentRequest(data) {
   const claimedTotal = Number(data.total);
   if (!Number.isFinite(claimedTotal) || claimedTotal < 0) return { success: false, error: 'ยอดชำระไม่ถูกต้อง' };
 
-  const branchId = await branchForWrite(data);
+  // สาขาต้องชัดเจน — ไม่รู้สาขา = ปฏิเสธ (หน้าลูกค้าส่งใหม่เองเมื่อรู้สาขาแล้ว) ไม่ลงสาขาหลักแทน
+  const kb = await kioskBranch(data);
+  if (kb.error) return { success: false, badBranch: true, error: kb.error };
+  const branchId = kb.id;
   // ราคาและยอดรวมคิดใหม่จากเมนูของสาขา ไม่ใช้ตัวเลขจากมือถือ (kioskPricing.js)
   // ยอด 0 ผ่านได้เมื่อราคาตามเมนูรวมได้ 0 จริง (เมนูราคา 0 / ป๊อปอัพฟรี / ของแถม / คูปองครอบคลุม) — ราคาที่ปลอมมาจะติดธงให้พนักงานเห็น
   const priced = await priceKioskOrder(sentItems, branchId, {
