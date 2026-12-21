@@ -52,6 +52,29 @@ const inTimeWindow = (ts, tFrom, tTo) => {
   return a < b ? (m >= a && m < b) : (m >= a || m < b);
 };
 
+// ช่องเลือกเวลาแบบ 24 ชม. เสมอ (input type="time" แสดง AM/PM ตามการตั้งค่า Windows) · ชั่วโมง 00–23 · นาทีทีละ 5
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0'));
+const timeSelStyle = { background: '#ffffff', border: '1px solid rgba(0,0,0,0.15)', borderRadius: 8, color: 'var(--text-main)', padding: '0.4rem 0.35rem', fontFamily: 'inherit', fontSize: '0.85rem', outline: 'none', cursor: 'pointer' };
+function TimeSelect24({ value, onChange, label }) {
+  const [h, m] = value ? value.split(':') : ['', ''];
+  const mins = m && !MINUTES.includes(m) ? [...MINUTES, m].sort() : MINUTES;
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }} aria-label={label}>
+      <select aria-label={`${label} (ชั่วโมง)`} value={h} onChange={e => onChange(`${e.target.value}:${m || '00'}`)} style={timeSelStyle}>
+        {!value && <option value="">--</option>}
+        {HOURS.map(x => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <strong style={{ color: 'var(--text-muted)' }}>:</strong>
+      <select aria-label={`${label} (นาที)`} value={m} onChange={e => onChange(`${h || '00'}:${e.target.value}`)} style={timeSelStyle}>
+        {!value && <option value="">--</option>}
+        {mins.map(x => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: 3 }}>น.</span>
+    </span>
+  );
+}
+
 const fmt  = (n) => (Number(n) || 0).toLocaleString('th-TH');
 const fmtD = (ts) => {
   if (!ts) return '—';
@@ -563,14 +586,14 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
             })}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: 'auto' }}>
-            <input type="time" aria-label="เวลาเริ่ม" value={tFrom} onChange={e => { setTFrom(e.target.value); if (e.target.value && !tTo) setTTo('23:59'); }} style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.15)', borderRadius: 8, color: 'var(--text-main)', padding: '0.4rem 0.65rem', fontFamily: 'inherit', fontSize: '0.85rem', outline: 'none' }} />
+            <TimeSelect24 label="เวลาเริ่ม" value={tFrom} onChange={v => { setTFrom(v); if (!tTo) setTTo('00:00'); }} />
             <span style={{ color: 'var(--text-muted)' }}>—</span>
-            <input type="time" aria-label="เวลาสิ้นสุด" value={tTo} onChange={e => { setTTo(e.target.value); if (e.target.value && !tFrom) setTFrom('00:00'); }} style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.15)', borderRadius: 8, color: 'var(--text-main)', padding: '0.4rem 0.65rem', fontFamily: 'inherit', fontSize: '0.85rem', outline: 'none' }} />
+            <TimeSelect24 label="เวลาสิ้นสุด" value={tTo} onChange={v => { setTTo(v); if (!tFrom) setTFrom('00:00'); }} />
             {timeOn && <button onClick={() => { setTFrom(''); setTTo(''); }} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.8rem', fontFamily: 'inherit', textDecoration: 'underline' }}>ล้าง</button>}
           </div>
           {timeOn && (
             <div data-testid="time-banner" style={{ flexBasis: '100%', fontSize: '0.82rem', color: '#92400e', background: 'rgba(234,179,8,0.12)', border: '1px solid rgba(234,179,8,0.35)', borderRadius: 8, padding: '0.4rem 0.75rem' }}>
-              ⏱ แสดงเฉพาะบิลเวลา <strong>{tFrom}–{tTo}</strong> น. {from === to ? '' : 'ของทุกวันในช่วงที่เลือก'}{hhmmToMin(tFrom) > hhmmToMin(tTo) ? ' (ข้ามเที่ยงคืน)' : ''} · รายงานปิดกะแสดงทั้งวันเหมือนเดิม
+              ⏱ แสดงเฉพาะบิลเวลา <strong>{tFrom}–{tTo === '00:00' ? '24:00' : tTo}</strong> น. {from === to ? '' : 'ของทุกวันในช่วงที่เลือก'}{hhmmToMin(tTo) > 0 && hhmmToMin(tFrom) > hhmmToMin(tTo) ? ' (ข้ามเที่ยงคืน)' : ''} · รายงานปิดกะแสดงทั้งวันเหมือนเดิม
             </div>
           )}
         </div>
