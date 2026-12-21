@@ -156,7 +156,7 @@ const ALWAYS_LOGIN = new Set(['setMenuSoldOut', 'setKioskClosed', 'voidBill', 'e
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
   'getWasteOptions',
   // เพิ่มเติม › รับของ (ไม่มี PO): ของเข้าสต๊อก + ราคาทุน — ต้องรู้ว่าใครรับ
-  'saveReceiveNoPo', 'getReceiveNoPo',
+  'saveReceiveNoPo', 'getReceiveNoPo', 'updateReceiveNoPo',
   // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
   'getSlipImage', 'getSlipChecks', 'getSlipReport', 'getSlipBill', 'getSlipStatus', 'claimSlipKitchen', 'releaseSlipKitchen',
   // QR กลับบ้าน: บันทึกยอดขายตอนลูกค้ามารับ — คนนอกห้ามยิงปิดบิลเอง

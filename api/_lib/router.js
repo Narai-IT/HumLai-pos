@@ -32,6 +32,7 @@ import { getOrderSheet, saveOrderCount, getOrderHistory, saveOrderPar } from './
 import { getWithdrawCost } from './withdrawCost.js';
 import { getWasteOptions, saveWasteBatch } from './wasteBatch.js';
 import { saveReceiveNoPo, getReceiveNoPo } from './receiveNoPo.js';
+import { updateWasteRecord, updateReceiveNoPo } from './recordEdit.js';
 import { getPrepItems, savePrepItem, savePrepWasteUnit, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, completePrepPlan } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
@@ -119,6 +120,8 @@ const POST_ACTIONS = {
   saveWasteRecord:         write.saveWasteRecord,
   saveWasteBatch,
   saveReceiveNoPo,
+  updateWasteRecord,
+  updateReceiveNoPo,
   savePrepRecord:          write.savePrepRecord,
   saveStockCount:          write.saveStockCount,
 
