@@ -4,10 +4,13 @@ import jsQR from 'jsqr';
 import { parseKShopPayload } from '../../utils/promptpay';
 import { DEFAULT_NOTE_OPTIONS } from '../../utils/popupConfig';
 import { API_URL } from '../../utils/api';
+import { DEFAULT_CARD_FEE } from '../../utils/cardFee';
 
 const DEFAULT_SETTINGS = {
   serviceCharge: { enabled: false, rate: 10 },
   vat: { enabled: false, rate: 7 },
+  // รับบัตรเครดิต/เดบิต + ค่าธรรมเนียมที่เก็บจากลูกค้า (%) → หน้าชำระเงิน / ใบแจ้งยอด (บัตร) / ใบเสร็จ
+  cardFee: DEFAULT_CARD_FEE,
   promptPayId: '',
   qrType: 'dynamic', // 'dynamic' | 'static' | 'kshop_dynamic'
   staticQrUrl: '/kshop_qr.png',
@@ -296,6 +299,39 @@ const ManageSettings = ({ users = [] }) => {
             </div>
           </div>
         </div>
+        {/* บัตรเครดิต/เดบิต + ค่าธรรมเนียมรูดบัตร */}
+        {(() => {
+          const cf = settings.cardFee || DEFAULT_CARD_FEE;
+          return (
+            <div data-testid="card-fee-setting" style={{ background: 'var(--bg-card)', border: '1px solid rgba(0,0,0,0.08)', borderRadius: '16px', padding: '1.5rem', marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
+                <div>
+                  <h3 style={{ color: 'var(--text-main)', margin: '0 0 0.3rem', fontSize: '1.05rem' }}>💳 รับบัตรเครดิต / เดบิต</h3>
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: 0 }}>
+                    เปิด = มีปุ่มบัตรในหน้าชำระเงิน และเลือกพิมพ์ใบแจ้งยอด (บัตร) ได้ · ค่าธรรมเนียมคิดจากยอดสุทธิหลังส่วนลด/เซอร์วิส/VAT · ใส่ 0 = ไม่ชาร์จ
+                  </p>
+                </div>
+                <ToggleBtn checked={!!cf.enabled} onChange={(v) => setSettings(prev => ({ ...prev, cardFee: { ...DEFAULT_CARD_FEE, ...prev.cardFee, enabled: v } }))} />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', opacity: cf.enabled ? 1 : 0.38, transition: 'opacity 0.2s', flexWrap: 'wrap' }}>
+                <label style={{ color: 'var(--text-muted)', fontSize: '0.9rem', whiteSpace: 'nowrap' }}>ค่าธรรมเนียมรูดบัตร</label>
+                <input
+                  type="number" min="0" max="20" step="0.1"
+                  value={cf.rate}
+                  onChange={(e) => { const r = Math.min(20, Math.max(0, parseFloat(e.target.value) || 0)); setSettings(prev => ({ ...prev, cardFee: { ...DEFAULT_CARD_FEE, ...prev.cardFee, rate: r } })); }}
+                  disabled={!cf.enabled}
+                  style={{ width: '90px', padding: '0.55rem 0.75rem', background: '#ffffff', border: '1px solid rgba(0,0,0,0.15)', borderRadius: '8px', color: 'var(--text-main)', fontSize: '1.05rem', textAlign: 'center', fontWeight: '700' }}
+                />
+                <span style={{ color: 'var(--text-muted)' }}>%</span>
+                {cf.enabled && (
+                  <span style={{ color: '#16a34a', fontSize: '0.82rem', fontWeight: '700' }}>
+                    ฿100 → +฿{(100 * (Number(cf.rate) || 0) / 100).toFixed(2)}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })()}
         {/* Preview */}
         {(settings.serviceCharge.enabled || settings.vat.enabled) && (
           <div style={{ background: 'rgba(234,179,8,0.08)', border: '1px solid rgba(234,179,8,0.25)', borderRadius: '14px', padding: '1.25rem', marginBottom: '1.5rem' }}>

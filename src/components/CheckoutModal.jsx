@@ -9,6 +9,7 @@ import { scopedSlipCss } from '../utils/print80mm';
 import { getReceiptHeader } from '../utils/printServer';
 import { logoHtml, taxBranchText } from '../utils/receiptStyle';
 import { menuCategoryLookup, discountAmount as calcDiscount } from '../utils/discount';
+import { cardFeeRate, cardFeeOf, fmtRate, cardBillSummary } from '../utils/cardFee';
 
 // discountAmount คิดมาแล้วจาก utils/discount (ส่วนลดเฉพาะหมวด ลดเฉพาะยอดของหมวดนั้น)
 const calcCharges = (subtotal, settings = {}, discountAmountIn = 0) => {
@@ -22,7 +23,7 @@ const calcCharges = (subtotal, settings = {}, discountAmountIn = 0) => {
   return { subtotal, discountAmount, afterDiscount, sc, vat, grand: afterDiscount + sc + vat };
 };
 
-// ร้านไม่รับบัตรเครดิต/เดบิต — ซ่อนการชำระด้วยบัตร (และแยกจ่ายโอน+บัตร) · เปลี่ยนเป็น true เพื่อเปิดกลับ
+// แยกจ่ายโอน+บัตร / Voucher+บัตร — ปิดไว้ (ปุ่มบัตรเปิดที่ หลังบ้าน › ตั้งค่าร้าน › รับบัตรเครดิต พร้อมค่าธรรมเนียม) · เปลี่ยนเป็น true เพื่อเปิดกลับ
 const CARD_ENABLED = false;
 // หน้าแสดง QR ให้ลูกค้าสแกนบนจอพนักงาน — ปิดไว้ ลูกค้าสแกน QR ในใบแจ้งยอดแทน · กด "เงินโอน" = ยืนยันรับเงินแล้ว
 const SHOW_STAFF_QR = false;
@@ -37,7 +38,9 @@ const CheckoutModal = ({
   // Voucher ที่ใช้ไว้ที่หน้าขาย (ปุ่ม Voucher) + รหัสการจอง → หน้านี้ใช้ต่อ ไม่ต้องยิงซ้ำ (แก้ไข/เพิ่ม/เอาออกที่หน้าขาย)
   initialVouchers = null, initialVoucherRef = null,
   // ปุ่มรับเงินสด — แสดงเฉพาะแคชเชียร์และแอดมิน/ผู้จัดการ (ร้านรับโอน/QR เป็นหลัก · พนักงานทั่วไปไม่เห็น)
-  allowCash = false
+  allowCash = false,
+  // พิมพ์ใบแจ้งยอด (บัตร) ให้ลูกค้าดูก่อนรูด — App.handlePrintPreBill (ไม่มี QR)
+  onPrintCardBill = null
 }) => {
   const [paymentStep, setPaymentStep] = useState('summary');
   // รับส่วนลดที่เลือกมาจากหน้าขายเป็นค่าตั้งต้น พนักงานจะได้ไม่ต้องเลือกซ้ำ
@@ -200,6 +203,13 @@ const CheckoutModal = ({
   const { subtotal, discountAmount, sc, vat, grand } = calcCharges(total, settings, discountFor(selectedDiscount));
   const hasCharges = sc > 0 || vat > 0;
   const hasDiscount = discountAmount > 0;
+  // ── บัตรเครดิต/เดบิต + ค่าธรรมเนียม (หลังบ้าน › ตั้งค่าร้าน) · null = ไม่รับบัตร ──
+  const cardRate = cardFeeRate(settings);
+  const cardOn = cardRate !== null;
+  const cardFee = cardOn ? cardFeeOf(grand, cardRate) : 0;
+  const cardTotal = Math.round((grand + cardFee) * 100) / 100;
+  const [cardBillMsg, setCardBillMsg] = useState('');
+  const [cardBillBusy, setCardBillBusy] = useState(false);
 
 
   const promptPayId = settings?.promptPayId || '004000001641684';
@@ -305,11 +315,6 @@ const CheckoutModal = ({
     if (rest === 'transfer' && SHOW_STAFF_QR) { setTransferDue(voucherShort); setPaymentStep('transfer'); } else setPaymentStep('success');
   };
 
-  const handleConfirmPayment = (method) => {
-    // เงินโอน: ยืนยันรับเงินแล้วไปหน้าใบเสร็จเลย (ไม่มีหน้าแนบสลิปแล้ว)
-    setPendingComplete({ method });
-    setPaymentStep('success');
-  };
 
   // เงินโอน/QR: กดยืนยันรับเงินแล้วบันทึกบิล + พิมพ์ใบเสร็จทันที ไม่ต้องผ่านหน้าพรีวิว
   // (หน้าพรีวิวยังไม่ได้บันทึกบิล — ปิดหน้าต่างทิ้งที่หน้านั้น = บิลไม่ถูกบันทึก)
@@ -333,6 +338,9 @@ const CheckoutModal = ({
   const paidMethod = (pendingComplete?.method || '') + (pd && pendingComplete?.method === 'แยกจ่าย'
     ? ' (' + Object.entries(pd).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${PAY_PART[k] || k} ฿${Number(v).toLocaleString()}`).join(' + ') + ')' : '');
   const voucherCodes = pd && pd.voucher > 0 ? vouchers.map(v => v.code).join(', ') : '';
+  // จ่ายบัตร: ค่าธรรมเนียมที่เก็บจริง → ยอดสุทธิในใบเสร็จ/ยอดบิล = ยอดรูดบัตร
+  const paidFee = pd && Number(pd.cardFee) > 0 ? Number(pd.cardFee) : 0;
+  const payTotal = Math.round((grand + paidFee) * 100) / 100;
   // แถววิธีชำระ — กระดาษกว้าง 32 ตัวอักษร แยกจ่ายจึงพิมพ์ทีละบรรทัด (บรรทัดเดียว "แยกจ่าย (Voucher ฿100 + โอน ฿68)" ยาวเกิน)
   const paymentRows = () => {
     const out = [];
@@ -368,7 +376,7 @@ const CheckoutModal = ({
     }).join('');
     const line = (k, v, cls = '') => `<div class="row ${cls}"><span>${k}</span><span>${v}</span></div>`;
     const rate = Number(h.vatRate) > 0 ? Number(h.vatRate) : 7;
-    const vatable = Math.round(grand * 100 / (100 + rate) * 100) / 100;
+    const vatable = Math.round(payTotal * 100 / (100 + rate) * 100) / 100;
     const m2 = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     // รายละเอียดที่แสดงตั้งได้ที่ หลังบ้าน > ใบเสร็จ · ใบกำกับภาษีอย่างย่อต้องมีชื่อผู้ขายเสมอ (ม.86/6)
     const showName = h.showName !== false || isAbb;
@@ -399,10 +407,11 @@ const CheckoutModal = ({
       ${hasDiscount ? line(`ส่วนลด ${esc(selectedDiscount?.name)}`, `-฿${discountAmount.toLocaleString()}`) : ''}
       ${sc > 0 ? line(`เซอร์วิสชาร์จ ${settings.serviceCharge.rate}%`, `+฿${sc.toLocaleString()}`) : ''}
       ${vat > 0 ? line(`VAT ${settings.vat.rate}%`, `+฿${vat.toLocaleString()}`) : ''}
+      ${paidFee > 0 ? line((hasDiscount || hasCharges) ? 'รวม' : 'ยอดอาหาร', `฿${m2(grand)}`) + line(`ค่าธรรมเนียมบัตร ${fmtRate(pd.cardFeeRate)}`, `+฿${m2(paidFee)}`) : ''}
       <div class="hr"></div>
-      <div class="row tot"><span>ยอดสุทธิ</span><span>฿${m2(grand)}</span></div>
+      <div class="row tot"><span>ยอดสุทธิ</span><span>฿${m2(payTotal)}</span></div>
       <div class="hr"></div>
-      ${isAbb ? `${line('มูลค่าสินค้าเสียภาษี', m2(vatable))}${line(`ภาษีมูลค่าเพิ่ม ${rate}%`, m2(Math.round((grand - vatable) * 100) / 100))}<div class="c sm">ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT Included)</div><div class="hr"></div>` : ''}
+      ${isAbb ? `${line('มูลค่าสินค้าเสียภาษี', m2(vatable))}${line(`ภาษีมูลค่าเพิ่ม ${rate}%`, m2(Math.round((payTotal - vatable) * 100) / 100))}<div class="c sm">ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT Included)</div><div class="hr"></div>` : ''}
       ${payHtml ? payHtml + '<div class="hr"></div>' : ''}
       <div class="c sm">${esc(h.footer) || 'ขอบคุณที่ใช้บริการ'}</div>
     `;
@@ -416,6 +425,10 @@ const CheckoutModal = ({
     if (hasDiscount) summary.push({ label: `ส่วนลด ${selectedDiscount?.name || ''}`.trim(), value: `-${money2(discountAmount)}` });
     if (sc > 0) summary.push({ label: `เซอร์วิสชาร์จ ${settings.serviceCharge.rate}%`, value: money2(sc) });
     if (vat > 0) summary.push({ label: `VAT ${settings.vat.rate}%`, value: money2(vat) });
+    if (paidFee > 0) {
+      summary.push({ label: summary.length ? 'รวม' : 'ยอดอาหาร', value: money2(grand) });
+      summary.push({ label: `ค่าธรรมเนียมบัตร ${fmtRate(pd.cardFeeRate)}`, value: money2(paidFee) });
+    }
     // วิธีชำระ / สมาชิก = group 'pay' → Print Server พิมพ์ต่อท้ายหลังส่วนภาษี (รุ่นเก่าพิมพ์ในสรุปยอดเหมือนเดิม)
     summary.push(...paymentRows());
     if (member) summary.push({ label: 'สมาชิก', value: `${member.id}${member.phone ? ' ' + maskPhone(member.phone) : ''}`, group: 'pay' });
@@ -433,7 +446,7 @@ const CheckoutModal = ({
         };
       }),
       summary,
-      total: money2(grand),
+      total: money2(payTotal),
       paid: true
     };
   };
@@ -452,7 +465,8 @@ const CheckoutModal = ({
     const usedVouchers = pc.details && pc.details.voucher > 0 ? { list: voucherAlloc(), ref: voucherRef.current } : null;
     // สแกน Voucher ไว้แต่สุดท้ายจ่ายวิธีอื่น → ปล่อยคืน
     if (!usedVouchers) vouchers.forEach(v => crmCall('crmVoucherRelease', { voucherId: v.id, ref: voucherRef.current, branchId }));
-    onComplete(grand, pc.method, pc.details, { print, receiptOrder: buildReceiptOrder(), buildReceiptHtml, member, discountAmount, discountName: selectedDiscount ? selectedDiscount.name : '', crmCoupon, vouchers: usedVouchers, memberSkipped: !member && memberOnlyInBill.length > 0 ? memberOnlyInBill : null });
+    const fee = pc.details && Number(pc.details.cardFee) > 0 ? Number(pc.details.cardFee) : 0;
+    onComplete(Math.round((grand + fee) * 100) / 100, pc.method, pc.details, { print, receiptOrder: buildReceiptOrder(), buildReceiptHtml, member, discountAmount, discountName: selectedDiscount ? selectedDiscount.name : '', crmCoupon, vouchers: usedVouchers, memberSkipped: !member && memberOnlyInBill.length > 0 ? memberOnlyInBill : null });
   };
 
   useEffect(() => {
@@ -461,7 +475,28 @@ const CheckoutModal = ({
     finalizeComplete(true);
   }, [autoFinish, pendingComplete]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const PriceBreakdown = ({ compact = false }) => (
+  // ใบแจ้งยอด (บัตร): รายการ + ค่าธรรมเนียม + ยอดรูดบัตร · ไม่มี QR
+  const printCardBill = async () => {
+    if (!onPrintCardBill || cardBillBusy) return;
+    const base = [];
+    if (hasDiscount || hasCharges) base.push({ label: 'ยอดอาหาร', value: money2(subtotal) });
+    if (hasDiscount) base.push({ label: `ส่วนลด ${selectedDiscount?.name || ''}`.trim(), value: `-${money2(discountAmount)}` });
+    if (sc > 0) base.push({ label: `เซอร์วิสชาร์จ ${settings.serviceCharge.rate}%`, value: money2(sc) });
+    if (vat > 0) base.push({ label: `VAT ${settings.vat.rate}%`, value: money2(vat) });
+    const r = buildReceiptOrder();
+    setCardBillBusy(true); setCardBillMsg('');
+    try {
+      const res = await onPrintCardBill({
+        orderNumber: tableNo ? `โต๊ะ ${tableNo}` : orderNumber,
+        customerDetails: r.customerDetails, items: r.items,
+        summary: cardBillSummary(base, grand, cardFee, cardRate),
+        total: money2(cardTotal), totalAmount: cardTotal, cardBill: true
+      });
+      setCardBillMsg(res && res.printed ? '✅ พิมพ์ใบแจ้งยอด (บัตร) แล้ว' : `❌ พิมพ์ไม่สำเร็จ${res && res.error ? `: ${res.error}` : ''}`);
+    } finally { setCardBillBusy(false); }
+  };
+
+  const PriceBreakdown = ({ compact = false, withCardFee = false }) => (
     <div style={{
       background: '#f8fafc', border: '1px solid #e2e8f0',
       borderRadius: '12px', padding: compact ? '0.85rem 1rem' : '1rem 1.25rem',
@@ -527,6 +562,18 @@ const CheckoutModal = ({
           <span style={{ color: '#0f172a' }}>{lang === 'th' ? 'รวมทั้งสิ้น' : 'Grand Total'}</span>
           <span style={{ color: '#ea580c', fontSize: '1.35rem', fontWeight: '900' }}>฿{grand.toLocaleString()}</span>
         </div>
+        {withCardFee && cardOn && (
+          <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#b45309', fontWeight: '700' }}>
+              <span>{lang === 'th' ? `ค่าธรรมเนียมบัตร ${fmtRate(cardRate)}` : `Card fee ${fmtRate(cardRate)}`}</span>
+              <span>+฿{money2(cardFee)}</span>
+            </div>
+            <div data-testid="card-total" style={{ display: 'flex', justifyContent: 'space-between', fontWeight: '900', fontSize: '1.15rem', borderTop: '1px dashed #cbd5e1', paddingTop: '0.45rem' }}>
+              <span>{lang === 'th' ? 'ยอดรูดบัตร' : 'Card total'}</span>
+              <span style={{ color: '#b45309', fontSize: '1.35rem' }}>฿{money2(cardTotal)}</span>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -706,9 +753,10 @@ const CheckoutModal = ({
                 </button>
               )}
 
-              {/* บัตรเครดิต — ปิดไว้ (ร้านไม่รับบัตร) · เปิดใหม่ได้ที่ CARD_ENABLED */}
-              {CARD_ENABLED && <button
-                onClick={() => setPaymentStep('card')}
+              {/* บัตรเครดิต/เดบิต — เปิดที่ หลังบ้าน › ตั้งค่าร้าน › รับบัตรเครดิต (ค่าธรรมเนียมเก็บจากลูกค้า) */}
+              {cardOn && <button
+                data-testid="pay-card"
+                onClick={() => { setCardBillMsg(''); setPaymentStep('card'); }}
                 style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: '#fffbeb', border: '2px solid #fef3c7', borderRadius: '14px', padding: '1rem 1.25rem', color: '#0f172a', cursor: 'pointer', textAlign: 'left', transition: 'all 0.18s', fontFamily: 'inherit', width: '100%' }}
                 onMouseOver={e => e.currentTarget.style.background = '#fef3c7'}
                 onMouseOut={e => e.currentTarget.style.background = '#fffbeb'}
@@ -719,6 +767,11 @@ const CheckoutModal = ({
                 <div>
                   <div style={{ fontWeight: '800', fontSize: '1.05rem', marginBottom: '2px', color: '#b45309' }}>{lang === 'th' ? 'บัตรเครดิต / เดบิต' : 'Credit / Debit Card'}</div>
                   <div style={{ color: '#d97706', fontSize: '0.85rem', fontWeight: '600' }}>{lang === 'th' ? 'รูดบัตร EDC ที่เคาน์เตอร์' : 'Swipe card at the counter'}</div>
+                  {cardFee > 0 && (
+                    <span style={{ display: 'inline-block', marginTop: '4px', background: '#fff', border: '1px solid #fcd34d', color: '#b45309', borderRadius: '8px', padding: '1px 7px', fontWeight: 800, fontSize: '0.78rem' }}>
+                      + {lang === 'th' ? 'ค่าธรรมเนียม' : 'fee'} {fmtRate(cardRate)} ฿{money2(cardFee)} → {lang === 'th' ? 'รูด' : 'charge'} ฿{money2(cardTotal)}
+                    </span>
+                  )}
                 </div>
               </button>}
 
@@ -1065,24 +1118,28 @@ const CheckoutModal = ({
               </h2>
               <button className="close-btn" onClick={() => setPaymentStep('payment_method')}><ArrowLeft size={22} color="#0f172a" /></button>
             </div>
-            <div style={{ textAlign: 'center', padding: '1rem 0' }}>
-              <div style={{ fontSize: '3.5rem', marginBottom: '0.75rem' }}>💳</div>
-              <h3 style={{ fontSize: '1.15rem', marginBottom: '0.75rem', color: '#0f172a', fontWeight: '800' }}>
-                {lang === 'th' ? 'กรุณารูดบัตรที่เคาน์เตอร์' : 'Swipe Card at Counter'}
-              </h3>
-              <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '12px', padding: '1rem', marginBottom: '1.25rem' }}>
-                <p style={{ color: '#92400e', fontWeight: '700', margin: '0 0 0.35rem' }}>{lang === 'th' ? '💳 เครื่อง EDC ที่เคาน์เตอร์' : '💳 EDC Machine at Counter'}</p>
-                <p style={{ color: '#b45309', fontSize: '0.85rem', margin: 0, fontWeight: '600' }}>{lang === 'th' ? 'นำบัตรไปรูดที่พนักงานแคชเชียร์' : 'Present card to the cashier'}</p>
-              </div>
-              <PriceBreakdown compact />
-              <p style={{ color: '#475569', fontSize: '0.88rem', marginBottom: '1.25rem', fontWeight: '600' }}>
-                {lang === 'th' ? 'บิลเลขที่:' : 'Bill No:'} <strong style={{ color: '#ea580c' }}>{orderNumber}</strong>
-              </p>
-              <button onClick={() => handleConfirmPayment('บัตรเครดิต')} className="confirm-btn" style={{ background: '#d97706', color: '#ffffff', width: '100%', fontWeight: '800' }}>
-                <CheckCircle size={18} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '6px' }} />
-                {lang === 'th' ? 'ยืนยันรับชำระบัตรแล้ว' : 'Confirm Card Payment Done'}
-              </button>
+            <PriceBreakdown compact withCardFee />
+            <div style={{ textAlign: 'center', background: '#fffbeb', border: '2px solid #fcd34d', borderRadius: '14px', padding: '0.75rem', margin: '0.25rem 0 0.75rem' }}>
+              <div style={{ color: '#92400e', fontWeight: 700, fontSize: '0.85rem' }}>{lang === 'th' ? 'กดยอดนี้ที่เครื่อง EDC' : 'Enter this amount on the EDC'}</div>
+              <div data-testid="card-edc" style={{ fontSize: '2.2rem', fontWeight: 900, color: '#b45309', lineHeight: 1.2 }}>฿{money2(cardTotal)}</div>
             </div>
+            {onPrintCardBill && (
+              <button type="button" onClick={printCardBill} disabled={cardBillBusy} className="confirm-btn"
+                style={{ width: '100%', background: '#fff', border: '2px solid #fcd34d', color: '#b45309', fontWeight: 800, marginBottom: '0.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+                <Printer size={18} /> {cardBillBusy ? (lang === 'th' ? 'กำลังพิมพ์…' : 'Printing…') : (lang === 'th' ? 'พิมพ์ใบแจ้งยอด (บัตร) ให้ลูกค้าดู' : 'Print card check bill')}
+              </button>
+            )}
+            {cardBillMsg && <div style={{ textAlign: 'center', fontSize: '0.85rem', fontWeight: 700, color: cardBillMsg.startsWith('✅') ? '#15803d' : '#dc2626', marginBottom: '0.6rem' }}>{cardBillMsg}</div>}
+            <button data-testid="card-confirm"
+              onClick={() => { setTransferDue(null); setPendingComplete({ method: 'บัตรเครดิต', details: { card: cardTotal, cardFee, cardFeeRate: cardRate } }); setPaymentStep('success'); setAutoFinish(true); }}
+              className="confirm-btn" style={{ background: '#d97706', color: '#ffffff', width: '100%', fontWeight: '800' }}>
+              <CheckCircle size={18} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '6px' }} />
+              {lang === 'th' ? 'ยืนยันรูดบัตรแล้ว' : 'Confirm Card Payment Done'}
+            </button>
+            <p style={{ color: '#64748b', fontSize: '0.8rem', margin: '0.6rem 0 0', fontWeight: 600, lineHeight: 1.5 }}>
+              {lang === 'th' ? 'บิลเลขที่' : 'Bill No'} <strong style={{ color: '#ea580c' }}>{orderNumber}</strong><br />
+              {lang === 'th' ? 'ลูกค้าเปลี่ยนใจไม่จ่ายบัตร → กด ← กลับ ค่าธรรมเนียมหายเอง' : 'Customer changes mind → tap ← back, the fee is dropped'}
+            </p>
           </>
         )}
 

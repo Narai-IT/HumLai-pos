@@ -44,26 +44,6 @@ export async function listTaxInvoices() {
   }
 }
 
-// รายการในใบกำกับจากแถวของบิล: แถวที่ขึ้นต้นด้วย ↳ คือตัวเลือกของรายการก่อนหน้า → ต่อท้ายชื่อ
-// Price ในตาราง Orders = ราคารวมของบรรทัด (ราคาต่อหน่วย × จำนวน)
-function invoiceItems(rows) {
-  const items = [];
-  for (const row of rows) {
-    const detail = String(row.ItemDetail || '').trim();
-    if (!detail) continue;
-    if (detail.startsWith('↳')) {
-      const last = items[items.length - 1];
-      const opt = detail.replace(/^↳\s*/, '');
-      if (last && opt) last.name += ` (${opt})`;
-      continue;
-    }
-    const qty = Number(row.Quantity) || 1;
-    const amount = round2(row.Price);
-    items.push({ name: detail, qty, unitPrice: round2(amount / qty), amount });
-  }
-  return items;
-}
-
 async function nextInvoiceNo(runner, prefix, yymm) {
   const base = `${prefix ? `${prefix}-` : ''}TX${yymm}-`;
   const res = await runner(
@@ -102,12 +82,9 @@ export async function issueTaxInvoice(data) {
 
   const total = round2(rows[0].TotalAmount);
   if (!(total > 0)) return { success: false, error: 'ยอดบิลเป็นศูนย์ ออกใบกำกับภาษีไม่ได้' };
-  const items = invoiceItems(rows);
-  // ส่วนลด / ค่าบริการ / VAT ที่บวกตอนคิดเงิน ไม่ได้อยู่ในแถวรายการ → ใส่เป็นบรรทัดปรับยอดให้รวมตรงกับบิล
-  const diff = round2(total - items.reduce((s, i) => s + i.amount, 0));
-  if (Math.abs(diff) >= 0.01) {
-    items.push({ name: diff < 0 ? 'ส่วนลด' : 'ค่าบริการ / ภาษีที่บวกตอนชำระ', qty: 1, unitPrice: diff, amount: diff, adjustment: true });
-  }
+  // ใบกำกับเต็มรูปไม่แจกแจงเมนู: บรรทัดเดียว "ค่าอาหารและเครื่องดื่ม" = ยอดบิลทั้งหมด
+  // (รวมส่วนลด/ค่าบริการ/ค่าธรรมเนียมรูดบัตรแล้ว) · adjustment = Print Server พิมพ์ชื่อ + ยอด ไม่มี "1x"
+  const items = [{ name: 'ค่าอาหารและเครื่องดื่ม', qty: 1, unitPrice: total, amount: total, adjustment: true }];
 
   const settings = (await getSettings().catch(() => null)) || {};
   const rateSetting = Number(settings.vat && settings.vat.rate);

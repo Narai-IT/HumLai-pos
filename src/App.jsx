@@ -1363,16 +1363,18 @@ function App() {
       } catch (e) { console.warn('reserve bill no skipped:', e); }
     }
     // QR สแกนจ่ายท้ายใบแจ้งยอด (QR ของสาขานี้ ใส่ยอดสุทธิให้แล้ว) · สร้างไม่ได้ก็พิมพ์ใบแจ้งยอดแบบเดิม แล้วเตือนว่าทำไมไม่มี QR
+    // ใบแจ้งยอด (บัตร) = ยอดรวมค่าธรรมเนียมบัตร จ่ายที่เครื่อง EDC → ไม่มี QR โอน
+    const cardBill = !!order.cardBill;
     let payQr = null;
     let qrProblem = '';
-    try { payQr = await makePayQr(checkoutSettings, order.totalAmount, getReceiptHeader()?.paper); } catch (e) { console.warn('pay QR skipped:', e); }
-    if (!payQr && Number(order.totalAmount) > 0) qrProblem = 'สร้างรูป QR ไม่ได้ — เช็กการตั้งค่า QR ที่ หลังบ้าน > ตั้งค่าร้าน (ถ้าใช้รูป QR คงที่ ลองอัปโหลดรูปใหม่)';
+    if (!cardBill) { try { payQr = await makePayQr(checkoutSettings, order.totalAmount, getReceiptHeader()?.paper); } catch (e) { console.warn('pay QR skipped:', e); } }
+    if (!cardBill && !payQr && Number(order.totalAmount) > 0) qrProblem = 'สร้างรูป QR ไม่ได้ — เช็กการตั้งค่า QR ที่ หลังบ้าน > ตั้งค่าร้าน (ถ้าใช้รูป QR คงที่ ลองอัปโหลดรูปใหม่)';
     const res = await printPreBill(payQr ? { ...order, payQr } : order);
     {
       const tblMatch = /โต๊ะ\s*(\S+)/.exec(String((order.customerDetails && order.customerDetails.name) || order.orderNumber || ''));
       logActivity({ kind: 'prebill', branchId: branchKey, tableNo: tblMatch ? tblMatch[1] : '', orderNumber: /^โต๊ะ/.test(String(order.orderNumber || '')) ? '' : order.orderNumber,
         amount: Number(order.totalAmount) || 0, staff: currentUser?.username || '',
-        detail: (payQr ? 'QR สแกนจ่าย' : 'ไม่มี QR') + (res.success ? '' : ' · พิมพ์ไม่สำเร็จ: ' + (res.error || '')) });
+        detail: (cardBill ? 'ใบแจ้งยอด (บัตร)' : payQr ? 'QR สแกนจ่าย' : 'ไม่มี QR') + (res.success ? '' : ' · พิมพ์ไม่สำเร็จ: ' + (res.error || '')) });
     }
     if (res.success) {
       if (payQr && res.serverVersion && versionBelow(res.serverVersion, '1.7.0')) {
@@ -1386,7 +1388,7 @@ function App() {
         setTimeout(() => setSaveAlert(cur => (cur && cur.type === 'warning' ? null : cur)), 12000);
         return { printed: true, qrProblem };
       }
-      setSaveAlert({ type: 'success', msg: '🧾 พิมพ์ใบแจ้งยอดให้ลูกค้าแล้ว' });
+      setSaveAlert({ type: 'success', msg: cardBill ? '💳 พิมพ์ใบแจ้งยอด (บัตร) ให้ลูกค้าแล้ว' : '🧾 พิมพ์ใบแจ้งยอดให้ลูกค้าแล้ว' });
       setTimeout(() => setSaveAlert(cur => (cur && cur.type === 'success' ? null : cur)), 4000);
       return { printed: true };
     }
@@ -2293,6 +2295,7 @@ function App() {
             menu={allMenu.length > 0 ? allMenu : liveMenu}
             // ปุ่มเงินสด: ตามตำแหน่ง (หลังบ้าน › ตำแหน่งและสิทธิ์ › รับเงินสด) · แอดมินเห็นเสมอ
             allowCash={can('pos.cash')}
+            onPrintCardBill={handlePrintPreBill}
           />
         </Suspense>
         </ChunkErrorBoundary>

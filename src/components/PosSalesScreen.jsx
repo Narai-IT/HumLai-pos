@@ -16,6 +16,7 @@ import { SALE_TYPES, sameTable, readTablesConfig, priceTypeForTable, saleTypesFo
 import { categoryVisibleFor, menuVisibleFor } from '../utils/categoryVisibility';
 import './PosSalesScreen.css';
 import { menuCategoryLookup, discountAmount as calcDiscount } from '../utils/discount';
+import { cardFeeRate, cardFeeOf, fmtRate, cardBillSummary } from '../utils/cardFee';
 
 // โต๊ะที่มีของค้างนานเกินเท่านี้ (นาที) จะขึ้นสีส้มเตือน
 const LATE_MINUTES = 90;
@@ -577,17 +578,28 @@ const PosSalesScreen = ({
 
   // ใบแจ้งยอดให้ลูกค้าตรวจก่อนจ่าย — รวมของที่ส่งครัวแล้ว + ของในตะกร้าที่ยังไม่ส่ง
   // (พิมพ์ใบแจ้งยอด/ให้ลูกค้าสแกนจ่ายก่อน แล้วค่อยกดส่งรายการอาหารเข้าครัวได้) · ยอดรวม/ส่วนลด/VAT คิดรวมตะกร้าอยู่แล้ว
-  const handlePrintPreBill = async () => {
+  // รับบัตร (หลังบ้าน › ตั้งค่าร้าน) → กดพิมพ์ใบแจ้งยอดแล้วถามก่อนว่าลูกค้าจ่ายอะไร
+  //   โอน/เงินสด = ใบแบบเดิม (มี QR · พิมพ์ได้ครั้งเดียวต่อยอด) · บัตร = ยอด + ค่าธรรมเนียมบัตร ไม่มี QR
+  const cardRate = cardFeeRate(settings);
+  const cardFee = cardRate !== null ? cardFeeOf(grandTotal, cardRate) : 0;
+  const cardTotal = Math.round((grandTotal + cardFee) * 100) / 100;
+  const [billPick, setBillPick] = useState(false);
+  const onPreBillClick = () => {
+    if (cardRate !== null && vouchers.length === 0 && (sentItems.length || cart.length)) setBillPick(true);
+    else handlePrintPreBill('normal');
+  };
+  const handlePrintPreBill = async (mode = 'normal') => {
+    const card = mode === 'card';
     if (sentItems.length === 0 && cart.length === 0) {
       alert(t('ยังไม่มีรายการในบิล', 'Nothing on the bill yet.'));
       return;
     }
     if (prebillBusy) return;
-    if (prebillLocked) {
+    if (!card && prebillLocked) {
       alert(t('พิมพ์ใบแจ้งยอดของยอดนี้ไปแล้ว (พิมพ์ได้ครั้งเดียว)\nมีรายการเพิ่ม/ยกเลิก/ส่วนลด ยอดเปลี่ยนแล้วจึงพิมพ์ใหม่ได้\nใบหาย ให้ผู้จัดการพิมพ์ซ้ำ', 'This check bill was already printed. Print again after the bill changes, or ask a manager.'));
       return;
     }
-    if (prebillPrinted && !window.confirm(t('ยอดนี้พิมพ์ใบแจ้งยอดไปแล้ว — พิมพ์ซ้ำ? (ผู้จัดการ)', 'Already printed — print again? (manager)'))) return;
+    if (!card && prebillPrinted && !window.confirm(t('ยอดนี้พิมพ์ใบแจ้งยอดไปแล้ว — พิมพ์ซ้ำ? (ผู้จัดการ)', 'Already printed — print again? (manager)'))) return;
     const sig = prebillSig, key = prebillKey;
     const m2 = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     // ยอดอาหาร แสดงเมื่อมีส่วนลด/ค่าบริการ/VAT (ไม่งั้นซ้ำกับยอดรวม)
@@ -616,15 +628,16 @@ const PosSalesScreen = ({
           subItems: o.Options ? String(o.Options).split(', ').filter(Boolean) : []
         };
       }), ...cartBillLines()],
-      summary,
-      total: amountDue.toLocaleString(),
-      totalAmount: amountDue   // ยอดตัวเลขสำหรับ QR สแกนจ่ายท้ายบิล (หัก Voucher แล้ว)
+      summary: card ? cardBillSummary(summary, grandTotal, cardFee, cardRate) : summary,
+      total: (card ? cardTotal : amountDue).toLocaleString(),
+      totalAmount: card ? cardTotal : amountDue,   // ยอดตัวเลขสำหรับ QR สแกนจ่ายท้ายบิล (หัก Voucher แล้ว) · บัตร = ยอดรูด ไม่มี QR
+      cardBill: card
     };
     setPrebillBusy(true);
     try {
       const res = await onPrintPreBill(order);
       // พิมพ์ไม่ออก = ไม่ล็อก กดพิมพ์ใหม่ได้
-      if (res && res.printed) { try { localStorage.setItem(key, sig); } catch { /* ไม่มีที่เก็บ */ } setPrebillTick(n => n + 1); }
+      if (res && res.printed && !card) { try { localStorage.setItem(key, sig); } catch { /* ไม่มีที่เก็บ */ } setPrebillTick(n => n + 1); }
     } finally { setPrebillBusy(false); }
   };
 
@@ -1264,7 +1277,7 @@ const PosSalesScreen = ({
               ) : (
                 <>
                   {/* ลำดับการใช้: พิมพ์ใบแจ้งยอด (ลูกค้าตรวจ/สแกนจ่าย) → ส่งรายการอาหารเข้าครัว → ชำระเงิน */}
-                  <button className="pos2-prebill" onClick={handlePrintPreBill} disabled={(sentItems.length === 0 && cart.length === 0) || !tableNumber || prebillLocked || prebillBusy}
+                  <button className="pos2-prebill" onClick={onPreBillClick} disabled={(sentItems.length === 0 && cart.length === 0) || !tableNumber || prebillLocked || prebillBusy}
                     title={prebillLocked
                       ? t('พิมพ์ใบแจ้งยอดของยอดนี้แล้ว — มีรายการเพิ่ม/ยกเลิก/ส่วนลด จึงพิมพ์ใหม่ได้ · ใบหายให้ผู้จัดการพิมพ์ซ้ำ', 'Already printed for this total')
                       : t('พิมพ์ใบแจ้งยอดให้ลูกค้าตรวจ/สแกนจ่าย — รวมรายการที่ยังไม่ส่งครัว', 'Print a check bill (includes unsent items)')}>
@@ -1272,6 +1285,28 @@ const PosSalesScreen = ({
                       ? <>🔒 {t('พิมพ์ใบแจ้งยอดแล้ว', 'Check bill printed')}{isAdmin ? t(' · พิมพ์ซ้ำ', ' · reprint') : ''}</>
                       : <>🧾 {prebillBusy ? t('กำลังพิมพ์…', 'Printing…') : t('พิมพ์ใบแจ้งยอด', 'Check bill')}{vouchers.length ? ` (QR ฿${amountDue.toLocaleString()})` : ''}</>}
                   </button>
+                  {billPick && (
+                    <div className="pos2-billpick-bg" onClick={() => setBillPick(false)}>
+                      <div className="pos2-billpick" role="dialog" aria-label={t('พิมพ์ใบแจ้งยอด', 'Check bill')} onClick={e => e.stopPropagation()}>
+                        <div className="pos2-billpick-hd">
+                          <b>🧾 {t('พิมพ์ใบแจ้งยอด', 'Check bill')} · {t('โต๊ะ', 'Table')} {tableNumber}</b>
+                          <button type="button" onClick={() => setBillPick(false)} aria-label={t('ปิด', 'Close')}>✕</button>
+                        </div>
+                        <p>{t('ลูกค้าจะจ่ายด้วยอะไร', 'How will the customer pay?')}</p>
+                        <button type="button" className="pos2-billpick-opt xfer" disabled={prebillLocked}
+                          onClick={() => { setBillPick(false); handlePrintPreBill('normal'); }}>
+                          <b>📱 {t('โอน / เงินสด', 'Transfer / cash')}</b>
+                          <span>{prebillLocked ? t('พิมพ์ใบแจ้งยอดของยอดนี้แล้ว', 'Already printed for this total')
+                            : `${t('ยอด', 'Total')} ฿${grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · ${t('มี QR สแกนจ่ายท้ายใบ', 'with pay QR')}`}</span>
+                        </button>
+                        <button type="button" className="pos2-billpick-opt card" data-testid="prebill-card"
+                          onClick={() => { setBillPick(false); handlePrintPreBill('card'); }}>
+                          <b>💳 {t('บัตรเครดิต', 'Credit card')}{cardRate > 0 ? ` (+${fmtRate(cardRate)})` : ''}</b>
+                          <span>{t('ยอด', 'Total')} ฿{cardTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{cardFee > 0 ? ` · ${t('แสดงค่าธรรมเนียมบัตร', 'shows card fee')}` : ''} · {t('ไม่มี QR', 'no QR')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <button className="pos2-send" onClick={onSendOrder} disabled={cart.length === 0 || !tableNumber}>
                     ✅ {t('ส่งรายการอาหาร', 'Send order')}
                   </button>
