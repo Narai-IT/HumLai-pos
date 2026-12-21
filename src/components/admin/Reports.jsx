@@ -34,6 +34,24 @@ const PRESETS = [
   { label: 'เดือนนี้', from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10), to: TODAY },
 ];
 
+// ช่วงเวลาในแต่ละวัน (ใช้ทุกวันในช่วงวันที่ที่เลือก) · '' = ทั้งวัน · เวลาจบไม่รวม (11:00–14:00 = ถึง 13:59)
+const TIME_PRESETS = [
+  { label: 'ทั้งวัน',  from: '',      to: '' },
+  { label: 'เช้า',     from: '06:00', to: '11:00' },
+  { label: 'กลางวัน', from: '11:00', to: '14:00' },
+  { label: 'บ่าย',     from: '14:00', to: '17:00' },
+  { label: 'เย็น',     from: '17:00', to: '22:00' },
+];
+const hhmmToMin = (s) => { const [h, m] = String(s || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+// เวลาของบิลอยู่ในช่วงไหม · ช่วงข้ามเที่ยงคืนได้ (22:00–02:00) · อ่านเวลาไม่ออก = นับรวม
+const inTimeWindow = (ts, tFrom, tTo) => {
+  if (!tFrom || !tTo || tFrom === tTo) return true;
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return true;
+  const m = d.getHours() * 60 + d.getMinutes(), a = hhmmToMin(tFrom), b = hhmmToMin(tTo);
+  return a < b ? (m >= a && m < b) : (m >= a || m < b);
+};
+
 const fmt  = (n) => (Number(n) || 0).toLocaleString('th-TH');
 const fmtD = (ts) => {
   if (!ts) return '—';
@@ -107,6 +125,8 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   const [tab,     setTab]     = useState('daily');
   const [from,    setFrom]    = useState(TODAY);
   const [to,      setTo]      = useState(TODAY);
+  const [tFrom,   setTFrom]   = useState('');   // ช่วงเวลา (HH:MM) · ว่าง = ทั้งวัน
+  const [tTo,     setTTo]     = useState('');
   const [loading, setLoading] = useState(false);
   const [data,    setData]    = useState(null);
   const [error,   setError]   = useState('');
@@ -179,11 +199,18 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   }, [from, to, branchFilter]);
 
   // ─── Derived ────────────────────────────────────────────────
+  // กรองช่วงเวลา: ทั้งบิลใช้เวลาเดียวกัน (เวลาแถวแรกของบิล = เวลาที่แสดงในรายงาน) รายการในบิลไม่ถูกตัดครึ่ง
+  const timeOn = !!(tFrom && tTo && tFrom !== tTo);
+  const billTime = {};
+  (data?.orders || []).forEach(r => { if (r.OrderNumber && !(r.OrderNumber in billTime)) billTime[r.OrderNumber] = r.Timestamp; });
+  const ordersT = timeOn
+    ? (data?.orders || []).filter(r => inTimeWindow(r.OrderNumber ? billTime[r.OrderNumber] : r.Timestamp, tFrom, tTo))
+    : (data?.orders || []);
   const payMap = {};
   (data?.payments || []).forEach(p => { payMap[p.orderNumber] = p; });
 
   const orderMap = {};
-  (data?.orders || []).forEach(r => {
+  ordersT.forEach(r => {
     if (!r.OrderNumber || r.Status === 'cancelled') return;
     if (!inBranch(r)) return;
     if (!orderMap[r.OrderNumber]) {
@@ -229,7 +256,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   const completedSet = new Set(completedOrders.map(o => o.orderNumber));
   const orderInfo = Object.fromEntries(completedOrders.map(o => [o.orderNumber, o]));
   const detailRows = [];
-  (data?.orders || []).forEach(r => {
+  ordersT.forEach(r => {
     if (!completedSet.has(r.OrderNumber) || !inBranch(r)) return;
     const detail = String(r.ItemDetail || '').trim();
     if (!detail) return;
@@ -258,7 +285,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   (data?.voids || []).forEach(v => { if (v.orderNumber) voidMap[v.orderNumber] = v; });
   const cancelledOrders = [];
   const seen = new Set();
-  (data?.orders || []).forEach(r => {
+  ordersT.forEach(r => {
     if (!inBranch(r)) return;
     if (r.Status === 'cancelled' && r.OrderNumber && !String(r.ItemDetail || '').startsWith('↳') && !seen.has(r.OrderNumber)) {
       seen.add(r.OrderNumber);
@@ -309,7 +336,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   });
 
   const ordersGroupedByNum = {};
-  (data?.orders || []).forEach(r => {
+  ordersT.forEach(r => {
     if (!r.OrderNumber || r.Status === 'cancelled') return;
     if (!inBranch(r)) return;
     if (!ordersGroupedByNum[r.OrderNumber]) ordersGroupedByNum[r.OrderNumber] = [];
@@ -440,7 +467,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const isKioskBill = (r) => r.staff === 'Self-Order';
   const discLines = [];
-  discRows.forEach(r => {
+  discRows.filter(r => !timeOn || inTimeWindow(r.timestamp, tFrom, tTo)).forEach(r => {
     const coupons = Array.isArray(r.coupons) ? r.coupons.filter(c => Number(c.amount) > 0) : [];
     if (coupons.length) coupons.forEach(c => discLines.push({ bill: r, name: c.title || 'คูปอง', code: c.code || '', amount: round2(c.amount), kind: 'coupon' }));
     else discLines.push({ bill: r, name: r.name || 'ส่วนลด', code: '', amount: round2(r.amount), kind: r.kind === 'coupon' ? 'coupon' : 'store' });
@@ -521,6 +548,31 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
             <RefreshCw size={14} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
             {loading ? 'กำลังโหลด...' : 'โหลดข้อมูล'}
           </button>
+        </div>
+        {/* ช่วงเวลาในแต่ละวัน — กรองทันทีไม่ต้องโหลดใหม่ */}
+        <div data-testid="time-filter" style={{ flexBasis: '100%', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem', borderTop: '1px dashed rgba(0,0,0,0.1)', paddingTop: '0.75rem' }}>
+          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}><Clock size={14} /> ช่วงเวลา</span>
+          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+            {TIME_PRESETS.map(p => {
+              const on = p.from ? (tFrom === p.from && tTo === p.to) : !timeOn;
+              return (
+                <button key={p.label} onClick={() => { setTFrom(p.from); setTTo(p.to); }} title={p.from ? `${p.from}–${p.to}` : 'ทั้งวัน'} style={{ padding: '0.35rem 0.8rem', borderRadius: 20, border: '1px solid', cursor: 'pointer', fontSize: '0.8rem', fontFamily: 'inherit', background: on ? 'rgba(234,179,8,0.18)' : 'rgba(0,0,0,0.02)', borderColor: on ? 'var(--accent)' : 'rgba(0,0,0,0.12)', color: on ? 'var(--text-main)' : 'var(--text-muted)' }}>
+                  {p.label}{p.from && <span style={{ opacity: 0.65, marginLeft: 4 }}>{p.from.slice(0, 2)}–{p.to.slice(0, 2)}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: 'auto' }}>
+            <input type="time" aria-label="เวลาเริ่ม" value={tFrom} onChange={e => { setTFrom(e.target.value); if (e.target.value && !tTo) setTTo('23:59'); }} style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.15)', borderRadius: 8, color: 'var(--text-main)', padding: '0.4rem 0.65rem', fontFamily: 'inherit', fontSize: '0.85rem', outline: 'none' }} />
+            <span style={{ color: 'var(--text-muted)' }}>—</span>
+            <input type="time" aria-label="เวลาสิ้นสุด" value={tTo} onChange={e => { setTTo(e.target.value); if (e.target.value && !tFrom) setTFrom('00:00'); }} style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.15)', borderRadius: 8, color: 'var(--text-main)', padding: '0.4rem 0.65rem', fontFamily: 'inherit', fontSize: '0.85rem', outline: 'none' }} />
+            {timeOn && <button onClick={() => { setTFrom(''); setTTo(''); }} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.8rem', fontFamily: 'inherit', textDecoration: 'underline' }}>ล้าง</button>}
+          </div>
+          {timeOn && (
+            <div data-testid="time-banner" style={{ flexBasis: '100%', fontSize: '0.82rem', color: '#92400e', background: 'rgba(234,179,8,0.12)', border: '1px solid rgba(234,179,8,0.35)', borderRadius: 8, padding: '0.4rem 0.75rem' }}>
+              ⏱ แสดงเฉพาะบิลเวลา <strong>{tFrom}–{tTo}</strong> น. {from === to ? '' : 'ของทุกวันในช่วงที่เลือก'}{hhmmToMin(tFrom) > hhmmToMin(tTo) ? ' (ข้ามเที่ยงคืน)' : ''} · รายงานปิดกะแสดงทั้งวันเหมือนเดิม
+            </div>
+          )}
         </div>
       </div>
 
