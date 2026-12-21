@@ -237,8 +237,8 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
   }, [data, payMap, branchFilter]);
 
   // Calculations for Summary — memoize ไว้ ไม่งั้นพิมพ์ค้นหา/สลับหน้าทีจะวนคำนวณใหม่ทั้งก้อนทุกครั้ง
-  const { totalSales, totalCash, totalXfer, totalCard, totalVoucher, totalBills } = useMemo(() => {
-    let totalSales = 0, totalCash = 0, totalXfer = 0, totalCard = 0, totalVoucher = 0;
+  const { totalSales, totalCash, totalXfer, totalCard, totalCardFee, totalVoucher, totalBills } = useMemo(() => {
+    let totalSales = 0, totalCash = 0, totalXfer = 0, totalCard = 0, totalCardFee = 0, totalVoucher = 0;
     bills.forEach(o => {
       totalSales += o.total;
       const sd = o.splitDetail && typeof o.splitDetail === 'object' ? o.splitDetail : null;
@@ -246,6 +246,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
         totalCash += Number(sd.cash) || 0;
         totalXfer += Number(sd.transfer) || 0;
         totalCard += Number(sd.card) || 0;
+        totalCardFee += Number(sd.cardFee) || 0;   // ค่าธรรมเนียมบัตรที่เก็บจากลูกค้า (รวมอยู่ในยอดบัตรแล้ว)
         totalVoucher += Number(sd.voucher) || 0;
       } else {
         const m = (o.paymentMethod || '').toLowerCase();
@@ -256,7 +257,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
         else totalCash += o.total;
       }
     });
-    return { totalSales, totalCash, totalXfer, totalCard, totalVoucher, totalBills: bills.length };
+    return { totalSales, totalCash, totalXfer, totalCard, totalCardFee, totalVoucher, totalBills: bills.length };
   }, [bills]);
 
   // Calculate Menu Breakdown including sub-items/popups — เป็นลูปหนักสุด (วนทุกแถวออเดอร์ x2) จึง memoize
@@ -663,6 +664,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
         ['ยอดเงินสด (บาท)', totalCash],
         ['ยอดเงินโอน (บาท)', totalXfer],
         ['ยอดบัตรเครดิต (บาท)', totalCard],
+        ...(totalCardFee > 0 ? [['  รวมค่าธรรมเนียมบัตรที่เก็บจากลูกค้า (บาท)', totalCardFee]] : []),
         ['ยอด Voucher (บาท)', totalVoucher],
         [],
         ['ยอดขายสะสมรายเมนู'],
@@ -1261,6 +1263,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
                         { label: '💵 เงินสด (Cash)', value: totalCash, color: '#22c55e' },
                         { label: '📱 เงินโอน / QR (Transfer)', value: totalXfer, color: '#38bdf8' },
                         { label: '💳 บัตรเครดิต (Card)', value: totalCard, color: '#f97316' },
+                        ...(totalCardFee > 0 ? [{ label: '　↳ รวมค่าธรรมเนียมบัตร', value: totalCardFee, color: '#fbbf24' }] : []),
                         { label: '🎟️ Voucher', value: totalVoucher, color: '#f472b6' }
                       ].map(row => (
                         <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', alignItems: 'center' }}>

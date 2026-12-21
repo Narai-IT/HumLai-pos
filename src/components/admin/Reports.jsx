@@ -271,7 +271,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   const incomeByDay = {};
   completedOrders.forEach(o => {
     const day = dayStr(o.timestamp);
-    if (!incomeByDay[day]) incomeByDay[day] = { day, total: 0, cash: 0, transfer: 0, card: 0, other: 0, count: 0 };
+    if (!incomeByDay[day]) incomeByDay[day] = { day, total: 0, cash: 0, transfer: 0, card: 0, cardFee: 0, other: 0, count: 0 };
     incomeByDay[day].total += o.total; incomeByDay[day].count++;
     const sd = o.splitDetail && typeof o.splitDetail === 'object' ? o.splitDetail : null;
     if (sd) {
@@ -279,6 +279,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
       incomeByDay[day].cash     += Number(sd.cash)     || 0;
       incomeByDay[day].transfer += Number(sd.transfer) || 0;
       incomeByDay[day].card     += Number(sd.card)     || 0;
+      incomeByDay[day].cardFee  += Number(sd.cardFee)  || 0;   // ค่าธรรมเนียมบัตร (รวมในยอดบัตรแล้ว)
       incomeByDay[day].other    += Number(sd.voucher)  || 0;   // Voucher → อื่นๆ
     } else {
       const m = (o.paymentMethod || '').toLowerCase();
@@ -293,6 +294,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
   const totalCash   = incomeRows.reduce((s, r) => s + r.cash, 0);
   const totalXfer   = incomeRows.reduce((s, r) => s + r.transfer, 0);
   const totalCard   = incomeRows.reduce((s, r) => s + r.card, 0);
+  const totalCardFee = incomeRows.reduce((s, r) => s + r.cardFee, 0);
   const totalBills  = incomeRows.reduce((s, r) => s + r.count, 0);
 
   // Tab: menu
@@ -587,6 +589,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
                     { label: '💵 เงินสด', value: `฿${fmt(totalCash)}`, color: '#22c55e' },
                     { label: '📱 เงินโอน / QR', value: `฿${fmt(totalXfer)}`, color: '#38bdf8' },
                     { label: '💳 บัตรเครดิต', value: `฿${fmt(totalCard)}`, color: '#f97316' },
+                    ...(totalCardFee > 0 ? [{ label: '↳ ค่าธรรมเนียมบัตร (รวมในยอดบัตร)', value: `฿${fmt(totalCardFee)}`, color: '#b45309' }] : []),
                   ].map(({ label, value, color }) => (
                     <div key={label} style={{ background: 'rgba(0,0,0,0.02)', border: '1px solid rgba(0,0,0,0.05)', borderRadius: 8, padding: '0.75rem 1rem' }}>
                       <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', marginBottom: 4 }}>{label}</div>
@@ -626,6 +629,7 @@ export default function Reports({ allMenu = [], isAdmin = false, branch = '', op
                   { label: 'เงินสด',      value: `฿${fmt(totalCash)}`,   color: '#22c55e' },
                   { label: 'โอน / QR',    value: `฿${fmt(totalXfer)}`,   color: '#38bdf8' },
                   { label: 'บัตรเครดิต', value: `฿${fmt(totalCard)}`,   color: '#f97316' },
+                  ...(totalCardFee > 0 ? [{ label: 'ค่าธรรมเนียมบัตร', value: `฿${fmt(totalCardFee)}`, color: '#b45309' }] : []),
                   { label: 'จำนวนบิล',   value: `${totalBills} บิล`,    color: 'var(--text-main)'   },
                 ].map(({ label, value, color }) => (
                   <div key={label} style={{ ...card, textAlign: 'center' }}>

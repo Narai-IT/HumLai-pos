@@ -108,6 +108,8 @@ export function editBlockReason(p) {
   try {
     const d = p.splitDetail ? JSON.parse(p.splitDetail) : null;
     if ((d && Number(d.voucher) > 0) || /voucher/i.test(String(p.paymentMethod || ''))) return 'บิลนี้จ่ายด้วย Voucher แก้ไขไม่ได้ ใช้ยกเลิกบิลแทน';
+    // จ่ายบัตรพร้อมค่าธรรมเนียม: ยอดรูดไปแล้วที่เครื่อง EDC แก้ยอดในระบบไม่ได้ → ยกเลิกบิล (และยกเลิกรายการที่เครื่อง EDC) แทน
+    if (d && Number(d.cardFee) > 0) return 'บิลนี้จ่ายบัตรพร้อมค่าธรรมเนียม แก้ไขไม่ได้ ใช้ยกเลิกบิลแทน';
   } catch { /* splitDetail ไม่ใช่ JSON */ }
   return '';
 }
