@@ -104,8 +104,19 @@ export async function issueTaxInvoice(data) {
   if (!(total > 0)) return { success: false, error: 'ยอดบิลเป็นศูนย์ ออกใบกำกับภาษีไม่ได้' };
   const items = invoiceItems(rows);
   // ส่วนลด / ค่าบริการ / VAT ที่บวกตอนคิดเงิน ไม่ได้อยู่ในแถวรายการ → ใส่เป็นบรรทัดปรับยอดให้รวมตรงกับบิล
-  const diff = round2(total - items.reduce((s, i) => s + i.amount, 0));
-  if (Math.abs(diff) >= 0.01) {
+  let diff = round2(total - items.reduce((s, i) => s + i.amount, 0));
+  // จ่ายบัตรพร้อมค่าธรรมเนียม (splitDetail.cardFee) → แยกเป็นบรรทัด "ค่าธรรมเนียมบัตร x%" ของตัวเอง
+  const pay = (await query(`SELECT TOP (1) splitDetail FROM dbo.PaymentSummary WHERE orderNumber = @no`, { no: orderNumber }).catch(() => ({ recordset: [] }))).recordset[0];
+  let sd = null;
+  try { sd = pay && pay.splitDetail ? JSON.parse(pay.splitDetail) : null; } catch { /* ไม่ใช่ JSON */ }
+  const cardFee = sd && Number(sd.cardFee) > 0 ? round2(sd.cardFee) : 0;
+  if (cardFee > 0 && diff >= cardFee - 0.01) {
+    diff = round2(diff - cardFee);
+    const rate = Number(sd.cardFeeRate);
+    const label = `ค่าธรรมเนียมบัตร${rate > 0 ? ` ${+rate.toFixed(2)}%` : ''}`;
+    if (Math.abs(diff) >= 0.01) items.push({ name: diff < 0 ? 'ส่วนลด' : 'ค่าบริการ / ภาษีที่บวกตอนชำระ', qty: 1, unitPrice: diff, amount: diff, adjustment: true });
+    items.push({ name: label, qty: 1, unitPrice: cardFee, amount: cardFee, adjustment: true });
+  } else if (Math.abs(diff) >= 0.01) {
     items.push({ name: diff < 0 ? 'ส่วนลด' : 'ค่าบริการ / ภาษีที่บวกตอนชำระ', qty: 1, unitPrice: diff, amount: diff, adjustment: true });
   }
 
