@@ -339,7 +339,11 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
   const menuAdjustment = totalSales - totalMenuRevenue;
 
   // รายการทิ้งของเสีย (Waste) ในช่วงเวลาเดียวกัน — รวมจำนวนต่อไอเทม + แยกตามสาขา
-  const { wasteRows, wasteTotalQty } = useMemo(() => {
+  // จำนวนที่ชั่งน้ำหนัก (กก.) บวกกันแล้วเลขทศนิยมเพี้ยน (41.4999999…) → ปัดเหลือ 3 ตำแหน่ง ตัด 0 ท้าย
+  // ยอดรวมแยกตามหน่วย (กก. กับ ชิ้น บวกกันไม่ได้)
+  const { wasteRows, wasteTotalText } = useMemo(() => {
+    const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+    const fq = (n) => r3(n).toLocaleString('en-US', { maximumFractionDigits: 3 });
     const map = {};
     (data?.waste || []).forEach(w => {
       const name = String(w.itemName || '').trim();
@@ -350,13 +354,16 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
       const key = name + '||' + unit;
       if (!map[key]) map[key] = { name, unit, qty: 0, branches: {} };
       const q = Number(w.qty) || 0;
-      map[key].qty += q;
-      if (branch) map[key].branches[branch] = (map[key].branches[branch] || 0) + q;
+      map[key].qty = r3(map[key].qty + q);
+      if (branch) map[key].branches[branch] = r3((map[key].branches[branch] || 0) + q);
     });
     const rows = Object.values(map)
-      .map(r => ({ ...r, branchText: Object.entries(r.branches).map(([b, q]) => `${b}: ${q}`).join(', ') }))
+      .map(r => ({ ...r, qtyText: fq(r.qty), branchText: Object.entries(r.branches).map(([b, q]) => `${b}: ${fq(q)}`).join(', ') }))
       .sort((a, b) => b.qty - a.qty);
-    return { wasteRows: rows, wasteTotalQty: rows.reduce((s, r) => s + r.qty, 0) };
+    const byUnit = {};
+    rows.forEach(r => { byUnit[r.unit] = r3((byUnit[r.unit] || 0) + r.qty); });
+    const wasteTotalText = Object.entries(byUnit).map(([u, q]) => `${fq(q)}${u ? ' ' + u : ''}`).join(' · ') || '0';
+    return { wasteRows: rows, wasteTotalText };
   }, [data, branchFilter]);
 
   // Filter bills by search query
@@ -715,10 +722,10 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
       // ชีตรายการทิ้ง (Waste) — สรุปต่อไอเทม + รายการดิบแยกสาขา/เวลา
       const wasteSummaryRows = [
         ['สรุปรายการทิ้ง (Waste)', '', '', ''],
-        ['รวมจำนวนที่ทิ้งทั้งหมด', wasteTotalQty, '', ''],
+        ['รวมจำนวนที่ทิ้งทั้งหมด', wasteTotalText, '', ''],
         [],
         ['ลำดับ', 'รายการ', 'จำนวนรวม', 'แยกตามสาขา'],
-        ...wasteRows.map((r, i) => [i + 1, r.name, `${r.qty}${r.unit ? ' ' + r.unit : ''}`, r.branchText || '—']),
+        ...wasteRows.map((r, i) => [i + 1, r.name, `${r.qtyText}${r.unit ? ' ' + r.unit : ''}`, r.branchText || '—']),
         [],
         ['รายการทิ้งทั้งหมด (รายตัว)'],
         ['วันเวลา', 'สาขา', 'รายการ', 'หมวด', 'จำนวน', 'หน่วย', 'หมายเหตุ', 'พนักงาน'],
@@ -728,7 +735,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
           .map(w => [
             (function () { try { return new Date(w.timestamp).toLocaleString('th-TH'); } catch { return w.timestamp; } })(),
             w.branch || '—', w.itemName || '', w.category || '—',
-            Number(w.qty) || 0, w.unit || '', w.note || '—', w.staff || '—'
+            Math.round((Number(w.qty) || 0) * 1000) / 1000, w.unit || '', w.note || '—', w.staff || '—'
           ]),
       ];
 
@@ -1343,7 +1350,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
                     <h4 style={{ margin: '0 0 0.85rem 0', fontSize: '0.9rem', fontWeight: 800, borderBottom: '1px solid rgba(239,68,68,0.2)', paddingBottom: '0.5rem', color: '#ef4444', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       🗑️ {lang === 'th' ? 'รายการที่ทิ้ง (Waste)' : 'Wasted Items'}
                       <span style={{ marginLeft: 'auto', fontSize: '0.82rem', fontWeight: 800 }}>
-                        {lang === 'th' ? 'รวม' : 'Total'} {wasteTotalQty}
+                        {lang === 'th' ? 'รวม' : 'Total'} {wasteTotalText}
                       </span>
                     </h4>
                     {wasteRows.length === 0 ? (
@@ -1366,7 +1373,7 @@ const SalesSummaryModal = ({ lang = 'th', initialMode = 'daily', allMenu = [], c
                               )}
                             </div>
                             <span style={{ color: '#ef4444', fontWeight: 900, flexShrink: 0, whiteSpace: 'nowrap' }}>
-                              {r.qty}{r.unit ? ` ${r.unit}` : ''}
+                              {r.qtyText}{r.unit ? ` ${r.unit}` : ''}
                             </span>
                           </div>
                         ))}
