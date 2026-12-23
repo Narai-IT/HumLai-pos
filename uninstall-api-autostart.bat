@@ -35,8 +35,8 @@ if exist "%OLDLNK%" (
 )
 
 echo กำลังปิด API Server ที่ทำงานอยู่...
-rem ปิดเฉพาะตัวที่รัน API Server — Print Server ในเครื่องเดียวกันต้องทำงานต่อได้
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='node.exe'\" | Where-Object { $_.CommandLine -match 'api-server-daemon\.vbs|sql-api-server\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+rem ปิดเฉพาะ API Server ของโฟลเดอร์นี้ — Print Server และ API ของระบบอื่นในเครื่องเดียวกัน ^(เช่น GolfPlanet ที่ใช้ชื่อไฟล์เดียวกัน^) ต้องทำงานต่อ
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stop-api.ps1" >nul
 
 echo.
 echo    เสร็จสิ้น - ต่อไปนี้ต้องเปิด start-api.bat เองทุกครั้ง
