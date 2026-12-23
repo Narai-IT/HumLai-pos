@@ -25,7 +25,7 @@ const serverTablesFor = (branchId) => {
 };
 
 // ลิงก์หน้าสั่งอาหารของโต๊ะ — ใช้ที่อยู่ของหน้าที่เปิดอยู่ (เปิดหลังบ้านจากที่อยู่ไหน QR ก็ชี้ที่อยู่นั้น)
-// ?b= = สาขาของโต๊ะนี้ ออเดอร์ที่ลูกค้าสั่งเองจะเข้าโต๊ะของสาขานี้ (QR เก่าที่ไม่มี b ยังใช้ได้ — ลงสาขาหลัก)
+// ?b= = สาขาของโต๊ะนี้ ออเดอร์ที่ลูกค้าสั่งเองจะเข้าโต๊ะของสาขานี้ (QR เก่าที่ไม่มี b ใช้ได้เฉพาะตอนเปิดใช้งานอยู่สาขาเดียว — หลายสาขาระบบไม่รับ ไม่เดาเป็นสาขาหลัก)
 const kioskLinkFor = (table, branchId) =>
   `${window.location.protocol}//${window.location.host}/kiosk?table=${encodeURIComponent(table.name)}${branchId ? `&b=${encodeURIComponent(branchId)}` : ''}`;
 const tableLabel = (name) => (isNaN(name) ? String(name) : `โต๊ะ ${name}`);

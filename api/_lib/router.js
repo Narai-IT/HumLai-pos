@@ -20,7 +20,7 @@ import { priceKioskOrder } from './kioskPricing.js';
 import { memberQuota, memberMenuToday, saveMemberMenuSettings, getMemberMenuSettings } from './memberMenu.js';
 import { getCrmKeys, saveCrmKey, testCrmKey, deleteCrmKey } from './crm.js';
 import { syncMenuToCrm, lookupMember, crmStatus, flushCrmQueue, memberWallet, reserveCoupon, releaseCoupon, redeemReward, cancelRedeem, sendMemberCode, checkMemberCode, joinLink, checkVoucher, releaseVoucher, verifyKioskMember } from './crm.js';
-import { branchForWrite, resolveBranchAlias, saveBranchAliases } from './branch.js';
+import { branchForWrite, kioskBranch, resolveBranchAlias, saveBranchAliases } from './branch.js';
 import { enqueuePrint, getPrintQueue, cancelPrintJob, getPrintAgentKey, claimPrintJobs, reportPrintJob, noteKitchenPoll, kitchenAutoPrintStatus, reportKitchenPrintFail, getKitchenPrintFails, dismissKitchenPrintFail } from './printQueue.js';
 import { getVoidableBills, voidBill, officeVoidBill } from './billVoid.js';
 import { editBill } from './billEdit.js';
@@ -46,7 +46,11 @@ const POST_ACTIONS = {
   // ยิงตรงจากภายนอก (หน้าลูกค้าตอนนี้ใช้ kioskPaymentRequest) — เมนูเฉพาะสมาชิกต้องล็อกอินสมาชิกเหมือนกัน
   // ราคาคิดใหม่จากเมนูของสาขาเหมือน kioskPaymentRequest — ทางนี้ออกบิลทันทีไม่มีพนักงานตรวจ ราคาไม่ตรงจึงปฏิเสธเลย
   kioskPaidOrder:          async (data) => {
-    const branchId = await branchForWrite(data);
+    // ไม่รู้สาขา = ปฏิเสธ ไม่ลงสาขาหลักแทน (branch.js kioskBranch)
+    const kb = await kioskBranch(data);
+    if (kb.error) return { success: false, badBranch: true, error: kb.error };
+    const branchId = kb.id;
+    data.branchId = branchId;
     const closed = await kioskClosedReason(branchId, { tableNumber: data.tableNumber });
     if (closed) return { success: false, kioskClosed: true, error: closed };
     const priced = await priceKioskOrder(data.items, branchId, { couponIds: data.couponIds, couponDiscount: data.couponDiscount, memberId: data.memberId, claimedTotal: data.total });

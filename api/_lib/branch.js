@@ -47,6 +47,24 @@ export async function branchForWrite(data) {
   return requestedBranch(data) || (await defaultBranchId()) || null;
 }
 
+// ── สาขาของออเดอร์ที่ลูกค้าสั่งเองผ่าน QR ── ห้ามเดาเป็นสาขาหลัก
+// เดิมไม่ระบุ/ระบุสาขาที่ไม่มีในระบบ → ลงสาขาหลัก (สาขาแรกในรายการ) เงียบ ๆ
+// ออเดอร์ที่ลูกค้าจ่ายแล้วจึงไปออกบิล/ใบครัว/ยอดขายที่อีกร้าน (เคยเกิด: QR ชั้น 4 ได้บิล TEST-… ของสาขาทดสอบ)
+// คืน { id } หรือ { error } · ยังไม่ได้ตั้งสาขาเลย (ติดตั้งใหม่) = แบบเดิม · มีสาขาเปิดอยู่สาขาเดียว + ไม่ระบุ = สาขานั้น
+export const KIOSK_BRANCH_ERROR = 'ไม่ทราบว่าเป็น QR ของสาขาไหน — กรุณาสแกน QR ที่โต๊ะอีกครั้ง หรือสั่งกับพนักงาน';
+export async function kioskBranch(data) {
+  let rows = null;
+  try { rows = (await query(`SELECT id, ISNULL(isActive, 1) AS active FROM dbo.Branches`)).recordset; } catch { rows = null; }
+  if (!rows || rows.length === 0) return { id: (await branchForWrite(data)) || null };
+  const asked = requestedBranch(data).toLowerCase();
+  if (asked) {
+    const hit = rows.find(r => String(r.id).trim().toLowerCase() === asked);
+    return hit ? { id: String(hit.id).trim() } : { error: KIOSK_BRANCH_ERROR };
+  }
+  const active = rows.filter(r => r.active !== false && r.active !== 0);
+  return active.length === 1 ? { id: String(active[0].id).trim() } : { error: KIOSK_BRANCH_ERROR };
+}
+
 // เงื่อนไขกรองสาขาต่อท้าย WHERE — ไม่ระบุสาขา = ไม่กรอง (พฤติกรรมเดิม)
 export const branchFilter = (branchId, column = 'BranchId') => (branchId ? ` AND ${column} = @branchId` : '');
 

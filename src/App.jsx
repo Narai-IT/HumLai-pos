@@ -407,7 +407,12 @@ function App() {
   // ปริ้นเตอร์จากเซิร์ฟเวอร์ (ทุกสาขา) — ใช้เฉพาะของสาขานี้ ดูเอฟเฟกต์ด้านล่าง
   const [serverPrinters, setServerPrinters] = useState(null);
   // สาขาที่ใช้เลือกผังโต๊ะและลิงก์ QR — ผู้ใช้ไม่ได้อยู่สาขาที่มีในรายการ ให้ถือเป็นสาขาหลัก
-  const tablesBranch = branchKey || defaultBranch;
+  // หน้าลูกค้าที่ลิงก์ระบุสาขาที่ยังไม่รู้จัก (รายการสาขายังโหลดไม่เสร็จ / รหัสผิด) → ไม่แสดงชื่อร้านและผังโต๊ะของสาขาหลักแทน
+  const tablesBranch = branchKey || (isKioskPath && activeBranch ? '' : defaultBranch);
+  // สาขาที่หน้าลูกค้าส่งไปกับออเดอร์/การจ่ายเงิน — ตรงรายการสาขา = รหัสนั้น
+  // ยังไม่ตรง (รายการสาขายังโหลดไม่เสร็จ หรือเป็นรหัสเดิมของ QR เก่า) → ส่งตามลิงก์ให้ API แปลงและตรวจเอง
+  // เดิมส่งค่าว่าง → API ลงสาขาหลัก (สาขาแรกในรายการ) = ออเดอร์ไปอยู่อีกสาขา
+  const kioskBranchId = branchKey || (isKioskPath ? activeBranch : '');
   const kioskPathRef = React.useRef(isKioskPath);
   kioskPathRef.current = isKioskPath;
   // ผังโต๊ะของสาขาสำหรับหน้าลูกค้า (เข้าจากหน้าแรกโดยไม่มีเลขโต๊ะ → ลูกค้าเลือกโต๊ะเอง)
@@ -449,13 +454,18 @@ function App() {
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
   }, []);
 
-  // พนักงานทุกสาขา + มีสาขาที่เปิดใช้งานอยู่สาขาเดียว → เลือกให้เลย ไม่ต้องกด
+  // พนักงานทุกสาขา (admin / แคชเชียร์ / บริการ ฯลฯ) ทำงานเป็นสาขาของเครื่องนี้เสมอ
+  // = สาขาที่เลือกไว้ที่หน้าแรก (ที่หน้าล็อกอินแสดง) · ไม่ได้เลือก + มีสาขาเปิดอยู่สาขาเดียว → สาขานั้น
+  // เดิมเลือกครั้งเดียวตอนล็อกอิน แล้วไม่ตามอีกเลย: เปลี่ยนสาขาของเครื่องระหว่างที่ยังล็อกอินอยู่
+  // (กดย้อนกลับไปหน้าแรกแล้วเลือกสาขาใหม่) → หน้าล็อกอินขึ้นสาขาใหม่ แต่หน้าขายยังทำงานเป็นสาขาเดิม
+  // (เคยเกิด: หน้าล็อกอินขึ้น "ชั้น 4" แต่หน้าขายเป็น "test" → ใบเสร็จ/ใบครัวไปเครื่องพิมพ์ของสาขาทดสอบ)
   React.useEffect(() => {
-    if (!currentUser || !isAllBranches(currentUser.branch)) return;
+    if (!currentUser || !(currentUser.allBranches || isAllBranches(currentUser.branch))) return;
     const active = branches.filter(b => b.isActive !== false);
-    // หรือเลือกสาขาของเครื่องนี้ไว้แล้วที่หน้าแรก → ใช้สาขานั้นเลย
-    const pick = active.length === 1 ? active[0] : active.find(b => String(b.id) === String(deviceBranch));
-    if (pick) setCurrentUser(u => ({ ...u, branch: String(pick.id), allBranches: true }));
+    const pick = active.find(b => String(b.id) === String(deviceBranch)) || (active.length === 1 ? active[0] : null);
+    if (pick && String(currentUser.branch) !== String(pick.id)) {
+      setCurrentUser(u => ({ ...u, branch: String(pick.id), allBranches: true }));
+    }
   }, [currentUser, branches, deviceBranch]);
 
   // โหลดรายการสาขาจากเซิร์ฟเวอร์ครั้งแรกเสร็จหรือยัง (หน้าแรกรอก่อนแสดง) — เซิร์ฟเวอร์ไม่ตอบ 8 วิ ก็ไปต่อ
@@ -1751,7 +1761,7 @@ function App() {
     });
     const payload = {
       action: 'kioskPaymentRequest',
-      branchId: branchKey,
+      branchId: kioskBranchId,
       tableNumber: String(targetTableNo || ''),
       dining: diningLabel || '',
       sessionId: String(paySessionId),
@@ -1785,6 +1795,8 @@ function App() {
         if (json && json.memberQuota) return { success: false, memberQuota: true, error: json.error };
         // ร้านปิดรับออเดอร์ QR (หน้าขาย › เพิ่มเติม) → หน้าลูกค้าขึ้นจอปิดรับ ไม่ต้องยิงซ้ำ
         if (json && json.kioskClosed) return { success: false, kioskClosed: true, error: json.error };
+        // API ไม่รู้ว่าเป็นสาขาไหน → ไม่ยิงซ้ำ (หน้าลูกค้าส่งใหม่เองเมื่อรู้สาขาแล้ว)
+        if (json && json.badBranch) return { success: false, badBranch: true, error: json.error };
         lastError = (json && json.error) || 'ส่งไม่สำเร็จ';
         if (/Unknown action/i.test(lastError)) break;
       } catch (e) {
@@ -1799,7 +1811,7 @@ function App() {
   const handleKioskPaymentCancel = async (paySessionId) => {
     try {
       await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, keepalive: true,
-        body: JSON.stringify({ action: 'kioskPaymentCancel', branchId: branchKey, sessionId: String(paySessionId) }) });
+        body: JSON.stringify({ action: 'kioskPaymentCancel', branchId: kioskBranchId, sessionId: String(paySessionId) }) });
     } catch { /* เน็ตหลุด — การ์ดหายเองเมื่อครบเวลา */ }
   };
 
@@ -1808,7 +1820,7 @@ function App() {
   const handleKioskVerifySlip = async (paySessionId, image) => {
     try {
       const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ action: 'kioskVerifySlip', branchId: branchKey, sessionId: String(paySessionId), image }) });
+        body: JSON.stringify({ action: 'kioskVerifySlip', branchId: kioskBranchId, sessionId: String(paySessionId), image }) });
       const json = await res.json().catch(() => null);
       return json || { success: false, error: 'ระบบร้านไม่ตอบ ลองใหม่อีกครั้ง' };
     } catch (e) {
@@ -1846,7 +1858,7 @@ function App() {
 
     const payload = {
       action: 'kioskPaidOrder',
-      branchId: branchKey,
+      branchId: kioskBranchId,
       tableNumber: String(targetTableNo),
       sessionId,
       items: cartForServer,
@@ -1890,7 +1902,7 @@ function App() {
           headers: { 'Content-Type': 'text/plain' },
           body: JSON.stringify({
             action: 'addTableOrder',
-            branchId: branchKey,
+            branchId: kioskBranchId,
             tableNumber: String(targetTableNo),
             sessionId,
             items: marked,
@@ -1992,15 +2004,26 @@ function App() {
             deviceBranch={deviceBranch}
             loaded={staticLoaded}
             lang={lang}
-            onStaff={(id) => { setDeviceBranch(id); navigate('/index'); }}
+            onStaff={(id) => {
+              // พนักงานที่ผูกสาขาเดียวยังล็อกอินค้างอยู่ แต่เครื่องเปลี่ยนไปอีกสาขา → ให้ล็อกอินใหม่
+              // ไม่งั้นหน้าขายทำงานเป็นสาขาของพนักงาน ไม่ใช่สาขาของเครื่อง (พนักงานทุกสาขาตามสาขาเครื่องเองอยู่แล้ว)
+              if (currentUser && currentUser !== DEFAULT_ADMIN && !currentUser.allBranches &&
+                  !isAllBranches(currentUser.branch) && String(currentUser.branch) !== String(id)) {
+                setAuthToken('');
+                setCurrentUser(null);
+                loginAtRef.current = null;
+              }
+              setDeviceBranch(id);
+              navigate('/index');
+            }}
             onCustomer={(id) => {
               setDeviceBranch(id);
               navigate(`/kiosk?b=${encodeURIComponent(id)}`);
             }}
           />
         } />
-        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} fullMenu={allMenu} categories={categories} allCategories={allCategories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
-        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} fullMenu={allMenu} categories={categories} allCategories={allCategories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={branchKey} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
+        <Route path="/kiosk" element={<CustomerKiosk liveMenu={liveMenu} fullMenu={allMenu} categories={categories} allCategories={allCategories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={kioskBranchId} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
+        <Route path="/self-order" element={<CustomerKiosk liveMenu={liveMenu} fullMenu={allMenu} categories={categories} allCategories={allCategories} settings={checkoutSettings} onSendOrder={handleKioskSendOrder} onRequestPayment={handleKioskPaymentRequest} onCancelPayment={handleKioskPaymentCancel} onCheckPayment={checkKioskPayment} onVerifySlip={handleKioskVerifySlip} lang={lang} tables={kioskTables} branchId={kioskBranchId} shopName={kioskShopName} kioskClosed={kioskClosed} />} />
 
         <Route path="/table-orders" element={
           !tableNumber ? <Navigate to="/index" replace /> :
@@ -2092,7 +2115,8 @@ function App() {
               kioskClosed={kioskClosed}
               qrTables={kioskTables}
               onKioskClosedChanged={(state) => { setKioskClosed(state || null); fetchStaticFromSheet(); }}
-            onOpenKiosk={() => window.open(`/kiosk?table=${tableNumber}`, '_blank')}
+            // ต้องมี &b= เสมอ — แท็บใหม่ไม่มีผู้ใช้ที่ล็อกอิน ไม่ส่งสาขาไป = ออเดอร์ไม่รู้ว่าเป็นของสาขาไหน
+            onOpenKiosk={() => window.open(`/kiosk?table=${encodeURIComponent(tableNumber || '')}${branchKey ? `&b=${encodeURIComponent(branchKey)}` : ''}`, '_blank')}
           />
         } />
 
