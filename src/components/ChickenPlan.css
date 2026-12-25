@@ -1,0 +1,54 @@
+/* แพลนข้าวมันไก่จากยอดขาย / คิดรอบสุดท้าย (ใช้ร่วมกับธีม .wr- ของหน้าบันทึกการเตรียม) */
+.cp-page { display: flex; flex-direction: column; font-size: 16px; line-height: 1.5; }
+.cp-page button:focus-visible, .cp-page input:focus-visible { outline: 3px solid #7c3aed; outline-offset: 2px; }
+.cp-body { flex: 1; width: 100%; max-width: 1180px; box-sizing: border-box; margin: 0 auto; padding: 14px 16px 24px; }
+.cp-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 32px; }
+.cp-head { display: flex; flex-direction: column; gap: 14px; } .cp-head .cp-line { align-items: center; }
+.cp-dayp { display: flex; align-items: center; gap: 10px; } .cp-dayp > div { min-width: 150px; text-align: center; line-height: 1.3; }
+.cp-dayp small { display: block; font-size: 14px; color: #57534e; } .cp-dayp b { color: #6d28d9; font-weight: 800; }
+.cp-big { line-height: 1.3; } .cp-big small { display: block; font-size: 14px; color: #57534e; } .cp-big b { font-size: 34px; line-height: 1.2; font-weight: 800; } .cp-big.v b { color: #6d28d9; } .cp-big span { color: #57534e; font-size: 15px; }
+.cp-modes, .cp-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .cp-modes { margin-left: auto; } .cp-chips span { font-size: 15px; color: #57534e; }
+.cp-btn { min-height: 44px; border-radius: 10px; padding: 0 16px; font: inherit; font-weight: 700; border: 1.5px solid #e2e8f0; background: #fff; color: #374151; cursor: pointer; white-space: nowrap; }
+.cp-btn.on { background: #ede9fe; border-color: #6d28d9; color: #5b21b6; font-weight: 800; }
+.cp-btn.chip { background: #fff7ed; border-color: #fdba74; color: #9a3412; } .cp-btn.chip.no { background: #f5f5f4; border-color: #d6d3d1; color: #57534e; text-decoration: line-through; }
+.cp-btn.main { min-height: 52px; padding: 0 24px; font-size: 17px; font-weight: 800; background: #6d28d9; border-color: #6d28d9; color: #fff; } .cp-btn.main:hover { background: #5b21b6; }
+.cp-btn:disabled, .cp-sq:disabled { opacity: 0.45; cursor: not-allowed; }
+.cp-target { display: flex; align-items: center; gap: 8px; } .cp-target input { width: 110px; }
+.cp-target input, .cp-in input { height: 44px; box-sizing: border-box; border: 1.5px solid #fdba74; border-radius: 10px; padding: 0 8px; text-align: right; font: inherit; font-weight: 700; background: #fff; color: inherit; }
+.cp-in { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 6px; font-size: 14px; } .cp-in input { width: 72px; font-size: 16px; }
+.cp-t small.cp-diff { flex-basis: 100%; text-align: right; font-weight: 700; color: #92400e; }
+.cp-sq { width: 44px; height: 44px; flex: none; border-radius: 10px; border: 1.5px solid #fdba74; background: #fff; color: #9a3412; font: inherit; font-weight: 800; font-size: 18px; display: grid; place-items: center; padding: 0; cursor: pointer; }
+.cp-h { margin: 0; font-size: 17px; font-weight: 800; color: #9a3412; } .cp-sub { margin: 0 0 8px; font-size: 14px; color: #57534e; }
+.cp-note { margin: 0; font-size: 15px; font-weight: 700; color: #92400e; } .cp-note.ok { color: #166534; }
+.cp-alert { margin: 0 0 14px; padding: 12px 14px; border-radius: 10px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-weight: 700; font-size: 15px; }
+.cp-foot { margin: 0; font-size: 14px; color: #57534e; }
+.cp-t { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.cp-t th { text-align: right; font-size: 13px; font-weight: 700; color: #9a3412; background: #fff7ed; padding: 8px 10px; border-bottom: 1px solid #fed7aa; vertical-align: bottom; }
+.cp-t td { text-align: right; padding: 10px; border-bottom: 1px solid #fdf0e3; vertical-align: middle; } .cp-t .l { text-align: left; }
+.cp-t tbody tr:last-child td { border-bottom: 0; } .cp-t tr.off td:not(.keep) { opacity: 0.4; }
+.cp-t small { display: block; font-size: 13px; line-height: 1.35; font-weight: 600; color: #57534e; } .cp-t small.cp-warn { color: #b91c1c; } .cp-t small.cp-old { color: #6d28d9; }
+.cp-pick { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; line-height: 1.35; cursor: pointer; } .cp-pick input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: #6d28d9; }
+.cp-name { font-weight: 700; line-height: 1.35; } .cp-how { font-size: 14px; line-height: 1.45; color: #57534e; } .cp-left { font-size: 18px; }
+.cp-step { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; } .cp-step-n { min-width: 82px; text-align: center; line-height: 1.2; font-size: 14px; }
+.cp-step-n b { font-size: 22px; font-weight: 800; color: #6d28d9; } .cp-step-n b.ok { color: #166534; } .cp-t .cp-step-n small { color: #92400e; }
+.cp-t .lb { display: none; }
+.cp-bar { position: sticky; bottom: 0; z-index: 4; background: #fff; border-top: 2px solid #c4b5fd; padding: 12px 18px; } .cp-bar > div { max-width: 1148px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.cp-bar-t { flex: 1 1 260px; line-height: 1.4; } .cp-bar-t span { display: block; font-size: 14px; color: #57534e; } .cp-bar-t .cp-err { color: #b91c1c; font-weight: 700; }
+
+/* การ์ดแผนแยกรอบ + สรุปรอบ ในหน้าบันทึกการเตรียม */
+.wr-rounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+.wr-round { border-radius: 10px; padding: 9px 14px; border: 1.5px solid #fed7aa; color: #9a3412; font-size: 14px; } .wr-round b { display: block; font-size: 17px; font-weight: 800; }
+.wr-round.ok { background: #f0fdf4; border-color: #86efac; color: #166534; } .wr-round.late { background: #fef2f2; border-color: #f87171; color: #b91c1c; }
+.wr-lastcta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; background: #f5f3ff; border-radius: 10px; padding: 12px 14px; margin-top: 12px; } .wr-lastcta p { margin: 0; flex: 1 1 280px; font-size: 15px; } .wr-lastcta b { display: block; }
+.wr-r3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0; font-size: 13px; line-height: 1.4; } .wr-r3 .wr-bar { margin: 0 0 2px; } .wr-r3 b { display: block; font-size: 15px; }
+.wr-item.plan .wr-r3 .wr-bar i { background: #8b5cf6; } .wr-r3 .wr-bar.zero { background: #f1f5f9; }
+.wr-item.late { background: #fef2f2; border-color: #f87171; } .wr-item.late .wr-q, .wr-item.late .wr-m { color: #b91c1c; }
+@media (max-width: 820px) {
+  .wr-rounds { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .wr-round { padding: 8px; font-size: 13px; line-height: 1.35; } .wr-round b { font-size: 15px; }
+  .wr-r3 { grid-template-columns: 1.3fr 0.9fr 1.1fr; gap: 4px; font-size: 12px; white-space: nowrap; }
+  .cp-modes { margin-left: 0; }
+  .cp-t, .cp-t tbody { display: block; } .cp-t thead { display: none; }
+  .cp-t tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; padding: 14px 0; border-bottom: 1px solid #fed7aa; } .cp-t tbody tr:last-child { border-bottom: 0; }
+  .cp-t td { padding: 0; border: 0; text-align: left; } .cp-t td.w { grid-column: 1 / -1; } .cp-t td.w.h:not(:empty) { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+  .cp-t .lb { display: block; font-size: 13px; color: #57534e; }
+}

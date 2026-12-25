@@ -33,7 +33,8 @@ import { getWithdrawCost } from './withdrawCost.js';
 import { getWasteOptions, saveWasteBatch } from './wasteBatch.js';
 import { saveReceiveNoPo, getReceiveNoPo } from './receiveNoPo.js';
 import { updateWasteRecord, updateReceiveNoPo } from './recordEdit.js';
-import { getPrepItems, savePrepItem, savePrepWasteUnit, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, completePrepPlan } from './prep.js';
+import { getChickenPlan } from './chickenPlan.js';
+import { getPrepItems, savePrepItem, savePrepWasteUnit, addPrepItems, deletePrepItem, sortPrepItems, getPrepReport, getPrepOffice, savePrepSource, getPrepPlans, savePrepPlan, savePrepPlans, completePrepPlan } from './prep.js';
 import { issueTaxInvoice, cancelTaxInvoice, reissueTaxInvoice, listTaxInvoices, listTaxCustomers, saveTaxCustomer, deleteTaxCustomer } from './taxInvoice.js';
 
 export const BUILD = '2026-11-10-print-queue';
@@ -180,6 +181,7 @@ const POST_ACTIONS = {
   sortPrepItems,
   savePrepSource,
   savePrepPlan,
+  savePrepPlans,
   completePrepPlan,
 
   deductStock,
@@ -279,6 +281,7 @@ async function handleExtraGet(action, params = {}, user = null) {
     case 'getPrepOffice':     return await getPrepOffice(params);
     case 'getBomOffice':      return await getBomOffice(params);
     case 'getPrepPlans':      return await getPrepPlans(params);
+    case 'getChickenPlan':    return await getChickenPlan(params);
     // resetAllSheetData / clearSalesData ไม่รับทาง GET แล้ว — ลิงก์เดียว (หรือตัวพรีวิวลิงก์ใน LINE) ไม่ควรลบข้อมูลได้ · ใช้ POST + แอดมินสำนักงานใหญ่
     // ของเดิมมี initSheets ไว้สร้างชีทที่ขาด — ตอนนี้โครงตารางสร้างด้วย db/schema.sql
     case 'initSheets':        return { success: true, message: 'โครงสร้างตารางสร้างด้วย db/schema.sql (npm run sql:init)' };

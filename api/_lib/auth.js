@@ -155,6 +155,8 @@ const ALWAYS_LOGIN = new Set(['setMenuSoldOut', 'setKioskClosed', 'voidBill', 'e
   'getWithdrawCost',
   // หน้าบันทึกการทิ้ง: รายการสินค้า+ราคาจากระบบเบิกของ
   'getWasteOptions',
+  // แพลนข้าวมันไก่จากยอดขาย: มียอดขายรายวันของสาขา
+  'getChickenPlan', 'savePrepPlans',
   // เพิ่มเติม › รับของ (ไม่มี PO): ของเข้าสต๊อก + ราคาทุน — ต้องรู้ว่าใครรับ
   'saveReceiveNoPo', 'getReceiveNoPo', 'updateReceiveNoPo',
   // รูปสลิปโอนเงินของลูกค้า (ชื่อ/เลขบัญชี) + จองพิมพ์ใบครัวของบิลที่สลิปผ่านอัตโนมัติ
@@ -203,7 +205,7 @@ async function noPinYet() {
 }
 
 // อ่านข้อมูลรายสาขาของหลังบ้าน — พนักงานสาขาเห็นเฉพาะสาขาตัวเองเสมอ (แม้ไม่ได้ส่ง ?branch= มา)
-const BRANCH_READS = new Set(['getKitchenPrintFails', 'getSlipChecks', 'getSlipReport', 'getSlipBill', 'getSlipStatus', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory', 'getWithdrawCost']);
+const BRANCH_READS = new Set(['getKitchenPrintFails', 'getSlipChecks', 'getSlipReport', 'getSlipBill', 'getSlipStatus', 'getSlipImage', 'getEmployees', 'getSchedule', 'getStockCountSheet', 'getRequisitions', 'getStockWaste', 'getMonthClose', 'getOrderSheet', 'getOrderHistory', 'getWithdrawCost', 'getChickenPlan']);
 
 const RANK = { staff: 1, cashier: 2, admin: 3 };
 const need = (action) => {
