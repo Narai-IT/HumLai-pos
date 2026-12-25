@@ -1,16 +1,22 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Trash2, RefreshCw, X, Save, ChevronLeft, ChevronRight, Clock, Building2, ChefHat, ClipboardList, CalendarDays } from 'lucide-react';
+import { Trash2, RefreshCw, X, Save, ChevronLeft, ChevronRight, Clock, Building2, ChefHat, ClipboardList, CalendarDays, BarChart3 } from 'lucide-react';
 import { API_URL } from '../utils/api';
 import WasteBatchModal from './WasteBatchModal';
 import InlineNums, { EditBtn } from './InlineNums';
 import { postAction, editError } from '../utils/recordEdit';
 import { WASTE_TYPES, WASTE_ACTIONS } from './wasteTypes';
 import { printPrepSlip, prepPrintOn, setPrepPrintOn } from '../utils/prepSlipPrint';
+import ChickenPlan from './ChickenPlan';
 import './WasteRecord.css';
 
 const WASTE_UNITS = ['จาน', 'แก้ว', 'ขวด', 'ชิ้น', 'ถ้วย', 'ที่', 'กรัม', 'กิโลกรัม', 'กก.', 'มล.', 'ลิตร', 'ถุง', 'แพ็ค', 'ฟอง', 'หม้อ', 'กระปุก', 'ตัว', 'แกลลอน', 'ถาด', 'กล่อง', 'รายการ'];
 const BACKDATE_DAYS = 7;   // ลงย้อนหลังได้ไม่เกิน 7 วัน (เซิร์ฟเวอร์ตรวจซ้ำ)
 const PLAN_AHEAD_DAYS = 14; // วางแผนเตรียมล่วงหน้าได้ไม่เกิน 14 วัน
+
+// รอบเตรียมของแผนจากยอดขาย (plan.rounds = [เปิดร้าน, บ่าย, สุดท้าย]) — due = ต้องพร้อมก่อนกี่โมง
+const ROUNDS = [{ name: 'เปิดร้าน', due: 11 }, { name: 'บ่าย', due: 14 }, { name: 'สุดท้าย', due: 17 }];
+const LAST_ROUND_FROM = 13;   // เริ่มเสนอ "คิดรอบสุดท้าย" ตั้งแต่บ่ายโมง
+const uptoRound = (plan, i) => Math.round(plan.rounds.slice(0, i + 1).reduce((s, x) => s + x, 0) * 1000) / 1000;
 
 // หน้าเดียวใช้ 3 แบบ: บันทึกการทิ้ง (waste) / การเตรียม (prep) / การนับสต็อก (count) — ธีมขาว-ส้มเหมือนกันทั้งหมด
 const MODES = {
@@ -65,6 +71,9 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const [plans, setPlans] = useState([]);         // แผนเตรียมของวันที่กำลังดู (หน้าเตรียมเท่านั้น)
   const [planMode, setPlanMode] = useState(false); // หน้าต่าง = วางแผนล่วงหน้า (ไม่ใช่บันทึกที่เตรียมแล้ว)
   const [completing, setCompleting] = useState('');
+  const [chicken, setChicken] = useState('');       // แพลนข้าวมันไก่จากยอดขาย: 'calc' ทั้งวัน / 'last' รอบสุดท้าย
+  const [clock, setClock] = useState(thaiClock);    // เวลาปัจจุบัน (ดูว่ารอบไหนเลยเวลาแล้ว)
+  useEffect(() => { if (mode !== 'prep') return undefined; const t = setInterval(() => setClock(thaiClock()), 60e3); return () => clearInterval(t); }, [mode]);
   const [editId, setEditId] = useState(null);       // แถวประวัติที่กำลังแก้จำนวน (หน้าทิ้งเท่านั้น)
   // สาขา = ใช้สาขาของผู้ใช้ที่ล็อกอิน ถ้ามี ไม่งั้น fallback เป็นค่าล่าสุดที่จำไว้ของเครื่องนี้
   const [branch, setBranch] = useState(() => loginBranch || localStorage.getItem('waste_branch') || '');
@@ -218,12 +227,14 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     setSaving(false);
   };
   // "เตรียมเสร็จแล้ว": ระบบบันทึกส่วนที่ยังขาดจากแผนเป็นการเตรียม แล้วปิดแผน
-  const completePlan = async (c) => {
-    const left = Math.max(0, c.plan.qty - c.total);
-    if (!window.confirm(left > 0 ? `${c.name}: บันทึกเตรียมเพิ่ม ${fmtQty(left)} ${c.unit} ให้ครบแผน ${fmtQty(c.plan.qty)} ${c.unit} แล้วปิดแผน?` : `ปิดแผน ${c.name} (เตรียมครบแล้ว)?`)) return;
+  // แผนแยกรอบ: round = บันทึกให้ครบถึงรอบนั้น (แผนปิดเองเมื่อครบทั้งวัน)
+  const completePlan = async (c, round) => {
+    const part = round !== undefined && uptoRound(c.plan, round) < c.plan.qty;
+    const left = Math.max(0, (part ? uptoRound(c.plan, round) : c.plan.qty) - c.total);
+    if (!window.confirm(part ? `${c.name}: บันทึกเตรียมเพิ่ม ${fmtQty(left)} ${c.unit} (รอบ${ROUNDS[round].name})?` : left > 0 ? `${c.name}: บันทึกเตรียมเพิ่ม ${fmtQty(left)} ${c.unit} ให้ครบแผน ${fmtQty(c.plan.qty)} ${c.unit} แล้วปิดแผน?` : `ปิดแผน ${c.name} (เตรียมครบแล้ว)?`)) return;
     setCompleting(c.plan.id);
     try {
-      const json = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'completePrepPlan', id: c.plan.id, staff: currentUser?.username || 'ไม่ระบุ' }) }).then(r => r.json()).catch(() => null);
+      const json = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'completePrepPlan', id: c.plan.id, ...(part ? { round } : {}), staff: currentUser?.username || 'ไม่ระบุ' }) }).then(r => r.json()).catch(() => null);
       if (!json || json.success !== true) window.alert(`ปิดแผนไม่สำเร็จ${json && json.error ? `: ${json.error}` : ''}`);
       else if (Number(json.added) > 0) sendPrepSlip({ itemName: c.name, unit: c.unit, qty: json.added, category: c.category, branch: branch.trim(),
         staff: currentUser?.username || 'ไม่ระบุ', timestamp: !c.plan.date || c.plan.date === thaiToday() ? `${thaiToday()}T${thaiClock()}:00+07:00` : `${c.plan.date}T12:00:00+07:00` }, { fromPlan: true }, json.daySeq);
@@ -333,6 +344,16 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
   const doneCount = cards.reduce((s, [, list]) => s + list.filter(c => c.times > 0).length, 0);
   const allCount = cards.reduce((s, [, list]) => s + list.length, 0);
   const isToday = day === thaiToday();
+  // สรุปรายรอบของแผนที่แยกรอบ: ขาดกี่รายการ เลยเวลาหรือยัง
+  const hour = Number(clock.slice(0, 2)) + Number(clock.slice(3)) / 60;
+  const roundCards = cards.flatMap(([, l]) => l).filter(c => c.plan && c.plan.rounds);
+  const lateRound = (c) => (isToday && c.plan && c.plan.rounds && !planDone(c) ? ([2, 1, 0].find(i => hour >= ROUNDS[i].due && c.plan.rounds[i] > 0 && c.total < uptoRound(c.plan, i)) ?? -1) : -1);
+  const nextRound = (c) => (c.plan.rounds ? [0, 1, 2].find(i => uptoRound(c.plan, i) > c.total) : undefined);
+
+  if (mode === 'prep' && chicken) return (
+    <ChickenPlan view={chicken} branch={branch.trim()} day={day} prepItems={prepItems} currentUser={currentUser} onBack={() => setChicken('')}
+      onSaved={(d, msg) => { setChicken(''); setPrintMsg(msg); setTimeout(() => setPrintMsg(''), 5000); if (d === day) loadPlans(); else setDay(d); }} />
+  );
 
   return (
     <div className="wr-page">
@@ -341,7 +362,8 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
         <button type="button" className="wr-back" onClick={onBack}><ChevronLeft size={20} /> {th ? 'กลับ' : 'Back'}</button>
         <h1 className="wr-title"><Icon size={24} /> {th ? M.title : M.titleEn}</h1>
         <button type="button" className="wr-btn ghost" onClick={fetchRecords} disabled={loading}><RefreshCw size={15} className={loading ? 'wr-spin' : ''} /> {th ? 'รีเฟรช' : 'Refresh'}</button>
-        {mode === 'prep' && <button type="button" className="wr-btn plan" onClick={() => openModal(null, true)}><CalendarDays size={17} /> วางแผนเตรียม</button>}
+        {usePrepList && <button type="button" className="wr-btn plan" onClick={() => setChicken('calc')} disabled={!branch.trim()}><BarChart3 size={17} /> แพลนข้าวมันไก่จากยอดขาย</button>}
+        {mode === 'prep' && <button type="button" className="wr-btn ghost" onClick={() => openModal(null, true)}><CalendarDays size={17} /> วางแผนเตรียม</button>}
         <button type="button" className="wr-btn" onClick={() => openModal()}><Icon size={17} /> {th ? M.newBtn : 'New'}</button>
       </header>
 
@@ -366,6 +388,16 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
               {mode === 'waste' && dayValue > 0 && <> · มูลค่าที่ทิ้ง <b>฿{fmtQty(dayValue)}</b></>}
             </span>
           </div>
+          {isToday && roundCards.length > 0 && (
+            <div className="wr-rounds">{ROUNDS.map((r, i) => {
+              const miss = roundCards.filter(c => c.plan.rounds[i] > 0 && !c.plan.doneAt && c.total < uptoRound(c.plan, i)).length; const late = hour >= r.due;
+              return <div key={r.name} className={`wr-round${!miss ? ' ok' : late ? ' late' : ''}`}>รอบ{r.name} ก่อน {r.due}:00<b>{!miss ? 'ครบแล้ว' : `${late ? 'ขาด' : 'เหลือทำ'} ${miss} รายการ`}</b></div>;
+            })}</div>
+          )}
+          {isToday && usePrepList && hour >= LAST_ROUND_FROM && branch.trim() && (
+            <div className="wr-lastcta"><p><b>ก่อนเริ่มรอบสุดท้าย เช็กของที่เหลือก่อน</b>หักยอดขายจริงของวันนี้ตามสูตร แล้วคิดว่าต้องทำเพิ่มเท่าไหร่</p>
+              <button type="button" className="wr-btn plan" onClick={() => setChicken('last')}>คิดรอบสุดท้าย</button></div>
+          )}
           {loading && !records.length ? <div className="wr-empty"><RefreshCw size={26} className="wr-spin" /><p>กำลังโหลด…</p></div>
             : !allCount ? <div className="wr-empty"><Icon size={38} /><p>{`ยังไม่มีการ${M.verb}${isToday ? 'วันนี้' : 'ในวันนี้'}`}</p></div>
               : cards.map(([cat, list]) => (
@@ -375,20 +407,27 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                     {list.map(c => {
                       const preset = c.item || { name: c.name, unit: c.unit, category: c.category, sourceType: c.plan && c.plan.sourceCode ? 'qcrd' : '', sourceId: c.plan ? c.plan.sourceCode : '' };
                       const done = planDone(c);
-                      const cls = c.plan ? (future ? ' plan' : done ? ' done' : '') : (c.times ? '' : ' none');
+                      const cls = c.plan ? (future ? ' plan' : done ? ' done' : lateRound(c) >= 0 ? ' late' : '') : (c.times ? '' : ' none');
                       const open = () => openModal(preset, future);
+                      const late = lateRound(c); const next = c.plan && !done ? nextRound(c) : undefined;
+                      const rounds = c.plan && c.plan.rounds && (
+                        <span className="wr-r3">{ROUNDS.map((r, i) => {
+                          const q = c.plan.rounds[i]; const got = future || done ? 100 : q > 0 ? Math.max(0, Math.min(100, (c.total - uptoRound(c.plan, i) + q) / q * 100)) : 0;
+                          return <span key={r.name}><span className={`wr-bar${q > 0 ? '' : ' zero'}`}><i style={{ width: `${q > 0 ? got : 0}%` }} /></span>{r.name}<b>{q > 0 ? fmtQty(q) : '–'}</b></span>;
+                        })}</span>
+                      );
                       return (
                         <div key={c.name + c.unit} role="button" tabIndex={0} className={`wr-item${cls}`} onClick={open} onKeyDown={e => { if (e.key === 'Enter') open(); }}>
                           <b>{c.name}</b>
                           {c.plan ? (future
-                            ? <><span className="wr-q">แผน {fmtQty(c.plan.qty)} <small>{c.unit}</small></span><span className="wr-m">วางแผนโดย {c.plan.createdBy || '-'}{c.plan.note ? ` · ${c.plan.note}` : ''}</span></>
+                            ? <><span className="wr-q">แผน {fmtQty(c.plan.qty)} <small>{c.unit}</small></span>{rounds}<span className="wr-m">วางแผนโดย {c.plan.createdBy || '-'}{c.plan.note ? ` · ${c.plan.note}` : ''}</span></>
                             : <>
                               <span className="wr-q">{fmtQty(c.total)} / {fmtQty(c.plan.qty)} <small>{c.unit}</small></span>
-                              <span className="wr-bar"><i style={{ width: `${Math.min(100, c.plan.qty ? c.total / c.plan.qty * 100 : 0)}%` }} /></span>
-                              <span className="wr-m">{done ? `ครบตามแผน ✔${c.plan.doneAt ? ` · ${c.plan.doneBy}` : ''}` : `เหลืออีก ${fmtQty(c.plan.qty - c.total)} ${c.unit}`}{c.last ? ` · ล่าสุด ${c.last.time}` : ''}</span>
+                              {rounds || <span className="wr-bar"><i style={{ width: `${Math.min(100, c.plan.qty ? c.total / c.plan.qty * 100 : 0)}%` }} /></span>}
+                              <span className="wr-m">{done ? `ครบตามแผน ✔${c.plan.doneAt ? ` · ${c.plan.doneBy}` : ''}` : late >= 0 ? `รอบ${ROUNDS[late].name}ยังขาด ${fmtQty(uptoRound(c.plan, late) - c.total)} ${c.unit} เลยเวลา ${ROUNDS[late].due}:00 แล้ว` : `เหลืออีก ${fmtQty(c.plan.qty - c.total)} ${c.unit}`}{c.last ? ` · ล่าสุด ${c.last.time}` : ''}</span>
                               {!done && canComplete && (
                                 <button type="button" className="wr-done-btn" disabled={completing === c.plan.id}
-                                  onClick={e => { e.stopPropagation(); completePlan(c); }}>✔ เตรียมเสร็จแล้ว</button>
+                                  onClick={e => { e.stopPropagation(); completePlan(c, next); }}>{next === undefined ? '✔ เตรียมเสร็จแล้ว' : `✔ เตรียมแล้ว +${fmtQty(uptoRound(c.plan, next) - c.total)} ${c.unit} (รอบ${ROUNDS[next].name})`}</button>
                               )}
                             </>)
                             : <>
@@ -555,6 +594,8 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                 <p className="wr-hint">สูตรจาก Office › QC/RD · ต้องใช้ = ต่อ 1 สูตร × จำนวนที่เตรียม (1 {selPrep.unit} = 1 สูตร)</p>
               </div>
             )}
+
+            {planMode && plans.some(pl => pl.rounds && pl.date === form.date && pl.name === form.itemName) && <p className="wr-hint">รายการนี้มีแผนแยกรอบอยู่ ถ้าแก้ยอดเองตรงนี้ จะเหลือเป็นยอดรวมทั้งวัน ไม่แยกรอบ</p>}
 
             <label className="wr-lbl">{th ? 'หมายเหตุ / สาเหตุ' : 'Note'}</label>
             <input className="wr-input" placeholder={M.notePh} value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} />

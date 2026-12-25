@@ -1138,6 +1138,10 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_PrepPlans' AND object_id = OBJECT_ID('dbo.PrepPlans'))
   CREATE UNIQUE INDEX UX_PrepPlans ON dbo.PrepPlans (Branch, PlanDate, ItemName, Unit);
 GO
+-- แผนจากหน้า "แพลนข้าวมันไก่จากยอดขาย" แยกตามรอบ [เปิดร้าน, บ่าย, สุดท้าย] รวมกัน = Qty (ว่าง = ไม่แยกรอบ)
+IF COL_LENGTH('dbo.PrepPlans', 'Rounds') IS NULL
+  ALTER TABLE dbo.PrepPlans ADD Rounds NVARCHAR(100) NULL;
+GO
 
 -- ─────────────────────────────────────────
 -- ตรวจสลิปอัตโนมัติ (EasySlip · api/_lib/slipVerify.js)
