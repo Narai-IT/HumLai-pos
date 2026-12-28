@@ -6,7 +6,9 @@ import InlineNums, { EditBtn } from './InlineNums';
 import { postAction, editError } from '../utils/recordEdit';
 import { WASTE_TYPES, WASTE_ACTIONS } from './wasteTypes';
 import { printPrepSlip, prepPrintOn, setPrepPrintOn } from '../utils/prepSlipPrint';
-import ChickenPlan from './ChickenPlan';
+import ChickenPlan, { DaySales, CardUse } from './ChickenPlan';
+import { settingsFrom } from '../utils/chickenPlan';
+import { matchPrepItems, stockRows } from '../utils/chickenPrep';
 import './WasteRecord.css';
 
 const WASTE_UNITS = ['จาน', 'แก้ว', 'ขวด', 'ชิ้น', 'ถ้วย', 'ที่', 'กรัม', 'กิโลกรัม', 'กก.', 'มล.', 'ลิตร', 'ถุง', 'แพ็ค', 'ฟอง', 'หม้อ', 'กระปุก', 'ตัว', 'แกลลอน', 'ถาด', 'กล่อง', 'รายการ'];
@@ -139,6 +141,33 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
     } catch { setPlans([]); }
   }, [mode, day, branch]);
   useEffect(() => { const t = setTimeout(loadPlans, 0); return () => clearTimeout(t); }, [loadPlans]);
+  // ยอดขายของวันที่ดู + ตัดตามสูตรว่าใช้ของไปเท่าไหร่ (โหลดใหม่เมื่อมีการบันทึก และทุก 5 นาทีถ้าเป็นวันนี้)
+  const [sale, setSale] = useState(null);
+  useEffect(() => {
+    const b = branch.trim();
+    if (!usePrepList || !b || day > thaiToday()) return undefined;
+    let live = true;
+    const load = async () => {
+      try {
+        const d = await fetch(`${API_URL}?action=getChickenPlan&day=${day}&branch=${encodeURIComponent(b)}`).then(r => r.json());
+        // พนักงานที่ผูกสาขาเดียวได้ยอดของสาขาตัวเองเสมอ — ช่องสาขาเป็นสาขาอื่น = ไม่แสดง
+        const same = d && d.success && d.day === day && [d.branch, d.branchName].some(x => String(x || '').toLowerCase() === b.toLowerCase());
+        if (live) setSale(same ? { ...d, key: `${b}|${day}` } : null);
+      } catch { /* ต่อไม่ได้ชั่วคราว: คงตัวเลขเดิมไว้ (มีเวลากำกับ) */ }
+    };
+    const t = setTimeout(load, 400); const every = day === thaiToday() ? setInterval(load, 5 * 60e3) : null;
+    return () => { live = false; clearTimeout(t); clearInterval(every); };
+  }, [usePrepList, branch, day, records]);
+  const daySale = sale && sale.key === `${branch.trim()}|${day}` ? sale : null;
+  const saleSettings = useMemo(() => settingsFrom(daySale ? daySale.office.settings : {}), [daySale]);
+  const useOf = useMemo(() => {
+    const out = new Map();
+    if (!daySale || !daySale.sale) return out;
+    for (const r of stockRows({ day: daySale.sale, settings: saleSettings, matched: matchPrepItems(prepItems, saleSettings, daySale.uses), waste: daySale.waste, carry: daySale.carry })) {
+      if (r.item) out.set(`${r.item.name}|${r.item.unit}`, r);
+    }
+    return out;
+  }, [daySale, saleSettings, prepItems]);
   const selPrep = usePrepList ? prepItems.find(i => i.name === form.itemName) : null;
   const prepGroups = useMemo(() => {
     const m = new Map();
@@ -388,6 +417,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
               {mode === 'waste' && dayValue > 0 && <> · มูลค่าที่ทิ้ง <b>฿{fmtQty(dayValue)}</b></>}
             </span>
           </div>
+          {daySale && <DaySales data={daySale} settings={saleSettings} isToday={isToday} dayText={thDay(day)} />}
           {isToday && roundCards.length > 0 && (
             <div className="wr-rounds">{ROUNDS.map((r, i) => {
               const miss = roundCards.filter(c => c.plan.rounds[i] > 0 && !c.plan.doneAt && c.total < uptoRound(c.plan, i)).length; const late = hour >= r.due;
@@ -416,6 +446,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                           return <span key={r.name}><span className={`wr-bar${q > 0 ? '' : ' zero'}`}><i style={{ width: `${q > 0 ? got : 0}%` }} /></span>{r.name}<b>{q > 0 ? fmtQty(q) : '–'}</b></span>;
                         })}</span>
                       );
+                      const use = !future && useOf.get(`${c.name}|${c.unit}`);
                       return (
                         <div key={c.name + c.unit} role="button" tabIndex={0} className={`wr-item${cls}`} onClick={open} onKeyDown={e => { if (e.key === 'Enter') open(); }}>
                           <b>{c.name}</b>
@@ -424,6 +455,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                             : <>
                               <span className="wr-q">{fmtQty(c.total)} / {fmtQty(c.plan.qty)} <small>{c.unit}</small></span>
                               {rounds || <span className="wr-bar"><i style={{ width: `${Math.min(100, c.plan.qty ? c.total / c.plan.qty * 100 : 0)}%` }} /></span>}
+                              {use && <CardUse r={use} />}
                               <span className="wr-m">{done ? `ครบตามแผน ✔${c.plan.doneAt ? ` · ${c.plan.doneBy}` : ''}` : late >= 0 ? `รอบ${ROUNDS[late].name}ยังขาด ${fmtQty(uptoRound(c.plan, late) - c.total)} ${c.unit} เลยเวลา ${ROUNDS[late].due}:00 แล้ว` : `เหลืออีก ${fmtQty(c.plan.qty - c.total)} ${c.unit}`}{c.last ? ` · ล่าสุด ${c.last.time}` : ''}</span>
                               {!done && canComplete && (
                                 <button type="button" className="wr-done-btn" disabled={completing === c.plan.id}
@@ -432,6 +464,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                             </>)
                             : <>
                               <span className="wr-q">{c.times ? fmtQty(c.total) : '—'} <small>{c.unit}</small></span>
+                              {use && <CardUse r={use} />}
                               {c.value != null && <span className="wr-val">฿{fmtQty(c.value)}</span>}
                               <span className="wr-m">{c.times ? `${c.times} ครั้ง · ล่าสุด ${c.last.time} ${c.last.staff || ''}${plans.length ? ' · นอกแผน' : ''}` : `ยังไม่ได้${M.verb}`}</span>
                             </>}

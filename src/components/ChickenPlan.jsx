@@ -5,7 +5,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { API_URL } from '../utils/api';
 import { settingsFrom, weekdayOf, addDays, WEEKDAYS } from '../utils/chickenPlan';
-import { matchPrepItems, planRows, spreadRounds, lastRound, weighed } from '../utils/chickenPrep';
+import { matchPrepItems, planRows, spreadRounds, lastRound, weighed, menuSales } from '../utils/chickenPrep';
 import './ChickenPlan.css';
 
 const TH_DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
@@ -95,6 +95,51 @@ const SaveBar = ({ title, sub, edited, onReset, error, disabled, saving, text, o
   </div></div>
 );
 
+// ── ยอดขายที่คำนวณได้ แยกเมนู ──
+const USES = [['boiled', 'ไก่ต้ม', 'กก.สุก'], ['fried', 'ไก่ทอด', 'กก.สุก'], ['liver', 'ตับ', 'กก.สุก'], ['rice', 'ข้าว', 'กก.สุก'], ['soup', 'ซุป', 'ลิตร']];
+const part = (n) => (n > 0 ? (n < 0.05 ? '<0.1' : fmt(n)) : '–');
+const NARROW = window.matchMedia('(max-width: 820px)').matches;   // มือถือ: พับไว้ก่อน แตะหัวข้อเพื่อเปิด
+const Sales = ({ title, sub, children }) => (
+  <details className="wr-card cp-sales" open={!NARROW}><summary><span className="cp-h">{title}</span></summary><p className="cp-sub">{sub}</p>{children}</details>
+);
+const OtherRows = ({ s, cols }) => [['other', 'เครื่องดื่มและเมนูอื่น', s.other], ['adjust', 'ส่วนลดและปรับยอดบิล', s.adjust]].filter(([, , v]) => Math.abs(v) >= 0.5)
+  .map(([k, label, v]) => <tr key={k}><td className="w l">{label}</td><td /><td><span className="lb">บาท</span>{fmt(v, 0)}</td>{Array.from({ length: cols }, (_, i) => <td key={i} />)}</tr>);
+
+// เมนู × จำนวน × กรัมต่อเสิร์ฟ (รวม = ยอดเสิร์ฟที่เอาไปคิดวัตถุดิบ)
+const MenuTable = ({ sales, sets, head }) => (
+  <table className="cp-t">
+    <thead><tr><th scope="col" className="l" style={{ width: '27%' }}>เมนู</th><th scope="col">{head}<br />(จาน)</th><th scope="col">ยอดขาย<br />(บาท)</th>{USES.map(([k, l, u]) => <th key={k} scope="col">{l}<br />({u})</th>)}</tr></thead>
+    <tbody>
+      {sales.menus.map(m => (
+        <tr key={m.key}><td className="w l cp-name">{m.label}</td><td><span className="lb">{head}</span><b>{fmt(m.qty)}</b></td><td><span className="lb">บาท</span>{fmt(m.baht, 0)}</td>
+          {USES.map(([k, l, u]) => <td key={k} className={m.uses[k] > 0 ? '' : 'nil'}><span className="lb">{l} ({u})</span>{part(m.uses[k])}</td>)}</tr>
+      ))}
+      <OtherRows s={sales} cols={USES.length} />
+      <tr className="sum"><td className="w l">รวม</td><td><span className="lb">เฉพาะชุด</span>{fmt(sets, 0)} ชุด</td><td><span className="lb">บาท</span>{fmt(sales.total, 0)}</td>
+        {USES.map(([k, l, u]) => <td key={k}><span className="lb">{l} ({u})</span>{part(sales.uses[k])}</td>)}</tr>
+    </tbody>
+  </table>
+);
+
+// ── ยอดขายของวันในหน้าบันทึกการเตรียม (WasteRecord) · data = getChickenPlan&day= ──
+export const DaySales = ({ data, settings, isToday, dayText }) => {
+  const day = data.sale; const sales = menuSales({ qty: day ? day.menu : {}, baht: [data.baht], settings });
+  return (
+    <details className="cp-day">
+      <summary><span>{isToday ? `ยอดขายวันนี้ ถึง ${data.now.slice(11)} น.` : `ยอดขาย ${dayText}`}</span><b>{fmt(day ? day.sets : 0, 0)}</b> ชุด <b>{fmt(sales.total, 0)}</b> บาท
+        <em>{data.openTables > 0 && `รวม ${data.openTables} โต๊ะที่ยังไม่ปิดบิล · `}แตะดูแยกเมนู</em></summary>
+      {sales.menus.length ? <MenuTable sales={sales} sets={day.sets} head="ขายแล้ว" /> : <p className="cp-sub">ยังไม่มียอดขายของเมนูข้าวมันไก่</p>}
+      <p className="cp-foot">ตัดตามสูตรข้าวมันไก่ของ Office: จำนวนจานคูณกรัมต่อเสิร์ฟ แล้วหารด้วย yield หรือขนาดสูตร{data.office.error ? ` · ตอนนี้ใช้ค่าตั้งต้น เพราะ${data.office.error}` : ''}</p>
+    </details>
+  );
+};
+// บนการ์ดรายการเตรียม: ขายไปแล้วใช้ไปเท่าไหร่ ควรเหลือเท่าไหร่ (r = แถวจาก stockRows)
+export const CardUse = ({ r }) => (
+  <span className="cp-use"><span>ขายใช้ไป<b>{fmt(r.used)}</b></span>
+    {r.left < -0.05 ? <span className="over">เกินที่เตรียม<b>{fmt(-r.left)}</b></span> : <span>ควรเหลือ<b>{fmt(Math.max(0, r.left))}</b></span>}
+    {(r.brought >= 0.05 || r.waste >= 0.05) && <small>{[r.brought >= 0.05 && `รวมยกมา ${fmt(r.brought)}`, r.waste >= 0.05 && `หักทิ้ง/โอน ${fmt(r.waste)}`].filter(Boolean).join(' · ')}</small>}</span>
+);
+
 // ── คำนวณแผนทั้งวัน ──
 function DayPlan({ data, settings, matched, branch, save, saving, saveError, itemBody, startDay }) {
   const today = data.now.slice(0, 10);
@@ -117,6 +162,7 @@ function DayPlan({ data, settings, matched, branch, save, saving, saveError, ite
   const leftover = data.leftover[addDays(day, -1)] || {};
   const carry = { ...Object.fromEntries(Object.entries(leftover).map(([k, v]) => [k, Math.round(v * 100) / 100])), ...carryIn };
   const { plan, rows } = planRows({ days: data.days, planDate: day, excluded, settings, mode, target, carry, matched });
+  const sales = plan && menuSales({ qty: plan.menu, baht: plan.base.list.map(d => data.baht?.[d.date]), scale: plan.sets / plan.avgSets / plan.base.list.length, settings });
   const oldOf = (r) => (r.item && had.day === day ? had.plans.find(p => p.name === r.item.name && p.unit === r.item.unit) : null);
   const list = rows.map(r => { const qty = edit[r.key] ?? r.calc; return { ...r, qty, on: !!r.item && !off[r.key], old: oldOf(r), rounds: spreadRounds(r.rounds, qty - r.calc) }; });
   const picked = list.filter(r => r.on && r.qty > 0);
@@ -154,11 +200,16 @@ function DayPlan({ data, settings, matched, branch, save, saving, saveError, ite
           {chips.length > 0 && <div className="cp-chips"><span>เฉลี่ยจากวัน{wd}ที่ผ่านมา แตะเพื่อตัดวันพิเศษออก</span>
             {chips.map(d => { const on = !excluded.includes(d.date); return (
               <button key={d.date} type="button" className={`cp-btn chip${on ? '' : ' no'}`} aria-pressed={on} onClick={() => { setExcluded(on ? [...excluded, d.date] : excluded.filter(x => x !== d.date)); setEdit({}); }}>
-                {shortDay(d.date)} {fmt(d.sets, 0)} ชุด{!on && data.office.excluded.includes(d.date) ? ' (Office ตัดออก)' : ''}</button>
+                {shortDay(d.date)} {fmt(d.sets, 0)} ชุด · {fmt(d.revenue, 0)} บาท{!on && data.office.excluded.includes(d.date) ? ' (Office ตัดออก)' : ''}</button>
             ); })}</div>}
           {note && <p className="cp-note">{note}</p>}
           {fromLog && <p className="cp-note ok">ช่องเหลือยกมาใส่ให้จากของเหลือที่ลงไว้เมื่อ {shortDay(addDays(day, -1))} แก้ได้</p>}
         </section>
+        {sales && (
+          <Sales title={`ยอดขายที่คำนวณได้ ${fmt(sales.total, 0)} บาท`} sub="จำนวนนี้คูณกรัมต่อเสิร์ฟของแต่ละเมนู ได้เป็นยอดเสิร์ฟที่ใช้คิดวัตถุดิบด้านล่าง">
+            <MenuTable sales={sales} sets={plan.sets} head="คาดว่าขาย" />
+          </Sales>
+        )}
         {GROUPS.map(([title, sub], g) => {
           const rs = list.filter(r => r.group === g);
           return rs.length > 0 && (
@@ -208,6 +259,8 @@ function LastRound({ data, settings, matched, branch, save, saving, saveError, i
     carry: data.leftover[addDays(today, -1)] || {}, counted, pace, now: Number(clock.slice(0, 2)) + Number(clock.slice(3)) / 60 });
   if (!r) return <main className="cp-body"><p className="cp-alert">ยังไม่มียอดขายย้อนหลังให้เฉลี่ย คิดรอบสุดท้ายไม่ได้</p></main>;
 
+  const sold = data.today ? data.today.menu : {};
+  const sales = menuSales({ qty: sold, baht: [data.baht?.[today]], settings });
   const list = r.rows.map(x => {
     const p = x.item && plans.find(q => q.name === x.item.name && q.unit === x.item.unit);
     const was = p && p.rounds ? p.rounds[2] : null;
@@ -223,14 +276,26 @@ function LastRound({ data, settings, matched, branch, save, saving, saveError, i
       <main className="cp-body">
         <OfficeNote data={data} />
         <section className="wr-card cp-line">
-          <div className="cp-big"><small>วันนี้ ขายไปแล้วถึง {clock} น.</small><div><b>{fmt(r.sold, 0)}</b> ชุด</div>
+          <div className="cp-big"><small>วันนี้ ขายไปแล้วถึง {clock} น.</small><div><b>{fmt(r.sold, 0)}</b> ชุด <span>{fmt(data.today ? data.today.revenue : 0, 0)} บาท</span></div>
             <small>ปกติถึงเวลานี้ {fmt(r.expected, 0)} ชุด {r.ratio === null ? 'ยังเร็วไปที่จะเทียบ' : pct ? `ขาย${pct > 0 ? 'ดี' : 'ต่ำ'}กว่าปกติ ${Math.abs(pct)}%` : 'ขายตามปกติ'}{data.openTables ? ` · รวม ${data.openTables} โต๊ะที่ยังไม่ปิดบิล` : ''}</small></div>
-          <div className="cp-big v"><small>คาดว่าขายต่อจนปิดร้าน</small><div><b>{fmt(r.restSets, 0)}</b> ชุด</div>
+          <div className="cp-big v"><small>คาดว่าขายต่อจนปิดร้าน</small><div><b>{fmt(r.restSets, 0)}</b> ชุด <span>ประมาณ {fmt(r.restRevenue, 0)} บาท</span></div>
             <small>{r.plan.base.basis === 'same' ? `เฉลี่ยจากวัน${WEEKDAYS[weekdayOf(today)]}ที่ผ่านมา` : 'เฉลี่ยจากวันที่มีข้อมูล'}</small></div>
           <div className="cp-modes">
             {[[true, 'ปรับตามยอดขายวันนี้'], [false, 'ใช้ค่าเฉลี่ยเดิม']].map(([v, label]) => <button key={label} type="button" className={`cp-btn${pace === v ? ' on' : ''}`} aria-pressed={pace === v} onClick={() => { setPace(v); setFix({}); }}>{label}</button>)}
           </div>
         </section>
+        <Sales title={`ยอดขายวันนี้ ${fmt(sales.total, 0)} บาท`} sub="ขายแล้ว ใช้คิดของที่ใช้ไปตามสูตร · คาดว่าขายต่อ ใช้คิดของที่ต้องใช้ถึงปิดร้าน">
+          <table className="cp-t">
+            <thead><tr><th scope="col" className="l" style={{ width: '34%' }}>เมนู</th><th scope="col">ขายแล้ว<br />(จาน)</th><th scope="col">ยอดขาย<br />(บาท)</th><th scope="col">คาดว่าขายต่อ<br />(จาน)</th></tr></thead>
+            <tbody>
+              {settings.menus.filter(m => sold[m.key] > 0 || r.rest[m.key] >= 0.05).map(m => { const s = sales.menus.find(x => x.key === m.key); return (
+                <tr key={m.key}><td className="w l cp-name">{m.label}</td><td><span className="lb">ขายแล้ว</span><b>{dash(sold[m.key])}</b></td><td><span className="lb">บาท</span>{s ? fmt(s.baht, 0) : '–'}</td><td><span className="lb">คาดว่าขายต่อ</span>{part(r.rest[m.key])}</td></tr>
+              ); })}
+              <OtherRows s={sales} cols={1} />
+              <tr className="sum"><td className="w l">รวม</td><td><span className="lb">เฉพาะชุด</span>{fmt(r.sold, 0)} ชุด</td><td><span className="lb">บาท</span>{fmt(sales.total, 0)}</td><td><span className="lb">คาดว่าขายต่อ</span>{fmt(r.restSets, 0)} ชุด</td></tr>
+            </tbody>
+          </table>
+        </Sales>
         {GROUPS.slice(0, 2).map(([title], g) => (
           <section key={title} className="wr-card">
             <h2 className="cp-h">{title}</h2>
