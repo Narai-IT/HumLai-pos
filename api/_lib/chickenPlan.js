@@ -117,20 +117,23 @@ const saleRows = (rows, menuNames, openedAt) => {
   return out;
 };
 
+// day = ขอเฉพาะวันนั้นวันเดียว (การ์ดในหน้าบันทึกการเตรียม: ยอดขายของวัน + ใช้ไปตามสูตร) · ไม่ใส่ = ย้อนหลัง 28 วันสำหรับคิดแพลน
 export async function getChickenPlan(params = {}) {
   const branch = await findBranch(params.branch);
   if (!branch) return { success: false, error: `ไม่พบสาขา "${str(params.branch)}" ในรายการสาขา แก้ช่องสาขาให้ตรงรหัสสาขา (เช่น UHC)` };
   const now = new Date(Date.now() + 7 * 3600e3).toISOString();
   const today = now.slice(0, 10); const from = addDays(today, -HISTORY_DAYS); const yesterday = addDays(today, -1);
+  const one = str(params.day);
+  if (one && (!/^\d{4}-\d{2}-\d{2}$/.test(one) || Number.isNaN(Date.parse(one)) || addDays(one, 0) !== one || one > today)) return { success: false, error: 'วันที่ไม่ถูกต้อง' };
 
   const aliases = await getBranchAliases();
   const ids = [branch.id, ...Object.entries(aliases).filter(([, to]) => to.toLowerCase() === branch.id.toLowerCase()).map(([k]) => k)];
   const names = [...new Set([...ids, branch.name].filter(Boolean))];
-  const logP = { from: new Date(`${from}T00:00:00Z`), to: new Date(`${today}T23:59:59.999Z`) };
+  const logP = { from: new Date(`${one && one <= from ? addDays(one, -1) : from}T00:00:00Z`), to: new Date(`${today}T23:59:59.999Z`) };
   const [office, sales, open, menu, logs, prep] = await Promise.all([
     readOffice(branch.id),
-    readSales(ids, from, today),
-    readOpenTables(ids, today),
+    readSales(ids, one || from, one || today),
+    one && one !== today ? [] : readOpenTables(ids, today),
     query(`SELECT name FROM dbo.Menu`).then(r => new Set(r.recordset.map(x => str(x.name)).filter(Boolean))),
     query(`SELECT itemName, qty, unit, itemType, kind, CONVERT(varchar(19), TsLocal, 120) AS at FROM dbo.Waste
       WHERE kind IN ('prep', 'waste', 'transfer', 'leftover') AND LTRIM(RTRIM(branch)) IN (${inList(names, 'n', logP)}) AND TsLocal BETWEEN @from AND @to`, logP).then(r => r.recordset),
@@ -170,10 +173,13 @@ export async function getChickenPlan(params = {}) {
     for (const l of list) if (!last[l.itemName] || l.at > last[l.itemName]) last[l.itemName] = l.at;
     return rawOfLogs(list.filter(l => l.at === last[l.itemName]).map(clean), items, settings);
   };
+  const wasteOf = (d) => rawOfLogs(logs.filter(l => (l.kind === 'waste' || l.kind === 'transfer') && on(l, d)).map(clean), items, settings, menuKeyOf);
+  const info = { success: true, branch: branch.id, branchName: branch.name, now: now.slice(0, 16), uses, openTables: new Set(open.map(t => str(t.TableNumber))).size,
+    office: { settings: office.settings, excluded: office.excluded, error: office.error } };
+  if (one) return { ...info, day: one, sale: one === today ? todayDay : days[one] || null, baht: baht[one] || {}, waste: wasteOf(one), carry: leftover(addDays(one, -1)) };
   return {
-    success: true, branch: branch.id, branchName: branch.name, now: now.slice(0, 16), days, today: todayDay, baht, openTables: new Set(open.map(t => str(t.TableNumber))).size, uses,
-    waste: rawOfLogs(logs.filter(l => (l.kind === 'waste' || l.kind === 'transfer') && on(l, today)).map(clean), items, settings, menuKeyOf),
-    leftover: { [yesterday]: leftover(yesterday), [today]: leftover(today) },
-    office: { settings: office.settings, excluded: office.excluded, error: office.error }
+    ...info, days, today: todayDay, baht,
+    waste: wasteOf(today),
+    leftover: { [yesterday]: leftover(yesterday), [today]: leftover(today) }
   };
 }

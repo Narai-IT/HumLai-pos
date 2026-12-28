@@ -96,6 +96,21 @@ const MIN_EXPECTED = 10;
 const RATIO_MIN = 0.5; const RATIO_MAX = 2;
 
 /**
+ * ของที่ใช้ไปตามสูตรของวันหนึ่ง หน่วยของรายการเตรียมใน POS · day = สรุปของวันนั้นจาก summarizeDays (ไม่มียอด = null)
+ *   left (ควรเหลือ) = brought (ยกมา) + have (เตรียมแล้ว) − used (ขายไป × สูตร) − waste (ทิ้ง/โอน) · ติดลบ = ใช้เกินที่บันทึกเตรียม
+ */
+export function stockRows({ day, settings, matched, waste = {}, carry = {} }) {
+  const used = needOf(day ? day.menu : {}, settings).raw;
+  return [...INGREDIENTS, ...SAUCES].map((it, i) => {
+    const m = matched[it.key]; const group = i < INGREDIENTS.length ? 0 : 1;
+    const per = m ? m.raw : it.key === 'boiled' ? num(settings.boiledBatchKg) || 1 : 1;
+    const have = (!day ? 0 : group ? sauceQty(day, it) : num(day.prep[it.key])) / per;
+    const brought = num(carry[it.key]) / per; const gone = num(waste[it.key]) / per; const u = used[it.key] / per;
+    return { key: it.key, group, label: it.label, unit: m ? m.item.unit : it.batchUnit || it.unit, item: m ? m.item : null, per, have, brought, used: u, waste: gone, left: brought + have - u - gone };
+  });
+}
+
+/**
  * คิดรอบสุดท้ายจากของที่เหลือ (จำนวนในแถวเป็นหน่วยของรายการเตรียมใน POS)
  *   ควรเหลือ = ยกมา + เตรียมแล้ววันนี้ − ใช้ตามสูตรจากยอดขายจริงวันนี้ − ทิ้ง/โอน  (นับจริง = ใช้ค่าที่นับแทน)
  *   ทำเพิ่ม  = ที่ต้องใช้ตั้งแต่ตอนนี้ถึงปิดร้าน (รวมเผื่อขาด) − ของที่เหลือ  ปัดขึ้นทีละครึ่ง
@@ -118,20 +133,13 @@ export function lastRound({ days, planDate, excluded, settings, matched, today, 
   const ratio = expected >= MIN_EXPECTED ? sold / expected : null;
   const k = pace && ratio !== null ? Math.min(RATIO_MAX, Math.max(RATIO_MIN, ratio)) : 1;
 
-  const used = needOf(today ? today.menu : {}, settings).raw;
   const need = needOf(Object.fromEntries(Object.entries(rest).map(([m, q]) => [m, q * k])), settings).raw;
   const up = 1 + num(settings.buffer) / 100;
-  const rows = [...plan.items, ...plan.sauces].map((it, i) => {
-    const m = matched[it.key];
-    const per = m ? m.raw : it.key === 'boiled' ? num(settings.boiledBatchKg) || 1 : 1;
-    const madeRaw = !today ? 0 : i < plan.items.length ? num(today.prep[it.key]) : sauceQty(today, it);
-    const have = madeRaw / per; const brought = num(carry[it.key]) / per; const gone = num(waste[it.key]) / per; const u = used[it.key] / per;
-    const left = brought + have - u - gone;
+  const rows = stockRows({ day: today, settings, matched, waste, carry }).map(it => {
     const c = counted[it.key]; const isCounted = c !== undefined && c !== '' && Number.isFinite(Number(c));
-    const stock = isCounted ? Math.max(0, Number(c)) : Math.max(0, left);
-    const want = (need[it.key] / per) * up;
-    return { key: it.key, group: i < plan.items.length ? 0 : 1, label: it.label, unit: m ? m.item.unit : it.batchUnit || it.unit, item: m ? m.item : null, per,
-      have, brought, used: u, waste: gone, left, isCounted, stock, want, calc: ceilStep(want - stock, STEP) };
+    const stock = isCounted ? Math.max(0, Number(c)) : Math.max(0, it.left);
+    const want = (need[it.key] / it.per) * up;
+    return { ...it, isCounted, stock, want, calc: ceilStep(want - stock, STEP) };
   });
   return { plan, rows, sold, expected, restSets: restSets * k, restRevenue: restSets * k * plan.perSet, rest: Object.fromEntries(Object.entries(rest).map(([m, q]) => [m, q * k])), ratio, k };
 }

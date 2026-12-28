@@ -105,6 +105,41 @@ const Sales = ({ title, sub, children }) => (
 const OtherRows = ({ s, cols }) => [['other', 'เครื่องดื่มและเมนูอื่น', s.other], ['adjust', 'ส่วนลดและปรับยอดบิล', s.adjust]].filter(([, , v]) => Math.abs(v) >= 0.5)
   .map(([k, label, v]) => <tr key={k}><td className="w l">{label}</td><td /><td><span className="lb">บาท</span>{fmt(v, 0)}</td>{Array.from({ length: cols }, (_, i) => <td key={i} />)}</tr>);
 
+// เมนู × จำนวน × กรัมต่อเสิร์ฟ (รวม = ยอดเสิร์ฟที่เอาไปคิดวัตถุดิบ)
+const MenuTable = ({ sales, sets, head }) => (
+  <table className="cp-t">
+    <thead><tr><th scope="col" className="l" style={{ width: '27%' }}>เมนู</th><th scope="col">{head}<br />(จาน)</th><th scope="col">ยอดขาย<br />(บาท)</th>{USES.map(([k, l, u]) => <th key={k} scope="col">{l}<br />({u})</th>)}</tr></thead>
+    <tbody>
+      {sales.menus.map(m => (
+        <tr key={m.key}><td className="w l cp-name">{m.label}</td><td><span className="lb">{head}</span><b>{fmt(m.qty)}</b></td><td><span className="lb">บาท</span>{fmt(m.baht, 0)}</td>
+          {USES.map(([k, l, u]) => <td key={k} className={m.uses[k] > 0 ? '' : 'nil'}><span className="lb">{l} ({u})</span>{part(m.uses[k])}</td>)}</tr>
+      ))}
+      <OtherRows s={sales} cols={USES.length} />
+      <tr className="sum"><td className="w l">รวม</td><td><span className="lb">เฉพาะชุด</span>{fmt(sets, 0)} ชุด</td><td><span className="lb">บาท</span>{fmt(sales.total, 0)}</td>
+        {USES.map(([k, l, u]) => <td key={k}><span className="lb">{l} ({u})</span>{part(sales.uses[k])}</td>)}</tr>
+    </tbody>
+  </table>
+);
+
+// ── ยอดขายของวันในหน้าบันทึกการเตรียม (WasteRecord) · data = getChickenPlan&day= ──
+export const DaySales = ({ data, settings, isToday, dayText }) => {
+  const day = data.sale; const sales = menuSales({ qty: day ? day.menu : {}, baht: [data.baht], settings });
+  return (
+    <details className="cp-day">
+      <summary><span>{isToday ? `ยอดขายวันนี้ ถึง ${data.now.slice(11)} น.` : `ยอดขาย ${dayText}`}</span><b>{fmt(day ? day.sets : 0, 0)}</b> ชุด <b>{fmt(sales.total, 0)}</b> บาท
+        <em>{data.openTables > 0 && `รวม ${data.openTables} โต๊ะที่ยังไม่ปิดบิล · `}แตะดูแยกเมนู</em></summary>
+      {sales.menus.length ? <MenuTable sales={sales} sets={day.sets} head="ขายแล้ว" /> : <p className="cp-sub">ยังไม่มียอดขายของเมนูข้าวมันไก่</p>}
+      <p className="cp-foot">ตัดตามสูตรข้าวมันไก่ของ Office: จำนวนจานคูณกรัมต่อเสิร์ฟ แล้วหารด้วย yield หรือขนาดสูตร{data.office.error ? ` · ตอนนี้ใช้ค่าตั้งต้น เพราะ${data.office.error}` : ''}</p>
+    </details>
+  );
+};
+// บนการ์ดรายการเตรียม: ขายไปแล้วใช้ไปเท่าไหร่ ควรเหลือเท่าไหร่ (r = แถวจาก stockRows)
+export const CardUse = ({ r }) => (
+  <span className="cp-use"><span>ขายใช้ไป<b>{fmt(r.used)}</b></span>
+    {r.left < -0.05 ? <span className="over">เกินที่เตรียม<b>{fmt(-r.left)}</b></span> : <span>ควรเหลือ<b>{fmt(Math.max(0, r.left))}</b></span>}
+    {(r.brought >= 0.05 || r.waste >= 0.05) && <small>{[r.brought >= 0.05 && `รวมยกมา ${fmt(r.brought)}`, r.waste >= 0.05 && `หักทิ้ง/โอน ${fmt(r.waste)}`].filter(Boolean).join(' · ')}</small>}</span>
+);
+
 // ── คำนวณแผนทั้งวัน ──
 function DayPlan({ data, settings, matched, branch, save, saving, saveError, itemBody, startDay }) {
   const today = data.now.slice(0, 10);
@@ -172,18 +207,7 @@ function DayPlan({ data, settings, matched, branch, save, saving, saveError, ite
         </section>
         {sales && (
           <Sales title={`ยอดขายที่คำนวณได้ ${fmt(sales.total, 0)} บาท`} sub="จำนวนนี้คูณกรัมต่อเสิร์ฟของแต่ละเมนู ได้เป็นยอดเสิร์ฟที่ใช้คิดวัตถุดิบด้านล่าง">
-            <table className="cp-t">
-              <thead><tr><th scope="col" className="l" style={{ width: '27%' }}>เมนู</th><th scope="col">คาดว่าขาย<br />(จาน)</th><th scope="col">ยอดขาย<br />(บาท)</th>{USES.map(([k, l, u]) => <th key={k} scope="col">{l}<br />({u})</th>)}</tr></thead>
-              <tbody>
-                {sales.menus.map(m => (
-                  <tr key={m.key}><td className="w l cp-name">{m.label}</td><td><span className="lb">คาดว่าขาย</span><b>{fmt(m.qty)}</b></td><td><span className="lb">บาท</span>{fmt(m.baht, 0)}</td>
-                    {USES.map(([k, l, u]) => <td key={k} className={m.uses[k] > 0 ? '' : 'nil'}><span className="lb">{l} ({u})</span>{part(m.uses[k])}</td>)}</tr>
-                ))}
-                <OtherRows s={sales} cols={USES.length} />
-                <tr className="sum"><td className="w l">รวม</td><td><span className="lb">เฉพาะชุด</span>{fmt(plan.sets, 0)} ชุด</td><td><span className="lb">บาท</span>{fmt(sales.total, 0)}</td>
-                  {USES.map(([k, l, u]) => <td key={k}><span className="lb">{l} ({u})</span>{part(sales.uses[k])}</td>)}</tr>
-              </tbody>
-            </table>
+            <MenuTable sales={sales} sets={plan.sets} head="คาดว่าขาย" />
           </Sales>
         )}
         {GROUPS.map(([title, sub], g) => {
