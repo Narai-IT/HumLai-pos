@@ -92,7 +92,7 @@ async function readSales(ids, from, to) {
 async function readOpenTables(ids, day) {
   const p = { day: `${day}%` };
   try {
-    return (await query(`SELECT TableNumber, ItemName, Quantity, [Options], LEFT([Timestamp], 19) AS at FROM dbo.TableOrders
+    return (await query(`SELECT TableNumber, ItemName, ItemPrice, Quantity, [Options], LEFT([Timestamp], 19) AS at FROM dbo.TableOrders
       WHERE BranchId IN (${inList(ids, 'b', p)}) AND ISNULL([Status], '') NOT IN ('paid', 'cancelled') AND [Timestamp] LIKE @day`, p)).recordset;
   } catch { return []; }
 }
@@ -142,13 +142,22 @@ export async function getChickenPlan(params = {}) {
   const rows = saleRows(sales, menu, office.openedAt);
   for (const t of open) {
     const base = { tableID: str(t.TableNumber), postTime: str(t.at).replace('T', ' ') }; const q = num(t.Quantity) || 1;
-    rows.push({ ...base, nameThai: str(t.ItemName), quantity: q });
+    rows.push({ ...base, nameThai: str(t.ItemName), quantity: q, grossPrice: num(t.ItemPrice) * q });
     for (const it of setItemsOf(str(t.Options).split('|')[0], menu)) rows.push({ ...base, nameThai: it.name, quantity: q * it.qty });
   }
   const preps = logs.filter(l => l.kind === 'prep' && (!office.openedAt || l.at.slice(0, 10) >= office.openedAt));
   const days = summarizeDays(rows, preps.map(l => ({ tableID: 'เตรียม', postTime: l.at, quantity: num(l.qty), nameThai: str(l.unit) ? `${str(l.itemName)} (${str(l.unit)})` : str(l.itemName) })), settings);
   const todayDay = days[today] || null;
   delete days[today];   // วันนี้ยังขายไม่จบ เอามาเฉลี่ยไม่ได้
+
+  // ยอดเงินรายวันแยกเมนู (ตารางยอดขายในหน้าแพลน) — other = เมนูที่ไม่มีในสูตร · adjust = ส่วนลด/ค่าธรรมเนียมของบิล
+  const baht = {};
+  for (const r of rows) {
+    if (!r.grossPrice || /เตรียม|ทิ้ง/.test(r.tableID)) continue;
+    const day = baht[r.postTime.slice(0, 10)] = baht[r.postTime.slice(0, 10)] || {};
+    const k = r.nameThai ? menuKeyOf(r.nameThai) || 'other' : 'adjust';
+    day[k] = (day[k] || 0) + r.grossPrice;
+  }
 
   const uses = {};
   for (const l of preps) { const k = `${str(l.itemName)}|${str(l.unit)}`; uses[k] = (uses[k] || 0) + 1; }
@@ -162,7 +171,7 @@ export async function getChickenPlan(params = {}) {
     return rawOfLogs(list.filter(l => l.at === last[l.itemName]).map(clean), items, settings);
   };
   return {
-    success: true, branch: branch.id, branchName: branch.name, now: now.slice(0, 16), days, today: todayDay, openTables: new Set(open.map(t => str(t.TableNumber))).size, uses,
+    success: true, branch: branch.id, branchName: branch.name, now: now.slice(0, 16), days, today: todayDay, baht, openTables: new Set(open.map(t => str(t.TableNumber))).size, uses,
     waste: rawOfLogs(logs.filter(l => (l.kind === 'waste' || l.kind === 'transfer') && on(l, today)).map(clean), items, settings, menuKeyOf),
     leftover: { [yesterday]: leftover(yesterday), [today]: leftover(today) },
     office: { settings: office.settings, excluded: office.excluded, error: office.error }

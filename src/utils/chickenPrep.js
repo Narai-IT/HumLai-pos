@@ -2,7 +2,7 @@
 // ใช้ร่วมกันทั้งหน้าเว็บ (components/ChickenPlan.jsx) และ API (api/_lib/chickenPlan.js) — ตัวคิดเลขล้วน ๆ
 //
 // "raw" ในไฟล์นี้ = หน่วยเดียวกับ needOf().raw ของสูตร (ไก่ต้ม/ไก่ทอด/ตับ = กก.ดิบ · ข้าว/ซุป = หม้อ · น้ำจิ้ม = หน่วยที่คีย์)
-import { INGREDIENTS, SAUCES, buildPlan, extraPlan, needOf, prepOf, ceilStep, sauceQty } from './chickenPlan.js';
+import { INGREDIENTS, SAUCES, ROUNDS, buildPlan, extraPlan, needOf, prepOf, ceilStep, sauceQty } from './chickenPlan.js';
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const STEP = 0.5;
@@ -55,17 +55,25 @@ function howText(it, s) {
 export function planRows({ days, planDate, excluded, settings, mode, target, carry, matched }) {
   const plan = buildPlan({ days, planDate, excluded, settings, mode, target, carry });
   if (!plan) return { plan: null, rows: [] };
+  // ยอดที่ต้องใช้สะสมถึงแต่ละรอบ (raw รวมเผื่อขาด ยังไม่ปัด) — ปัดครั้งเดียวในหน่วยของรายการเตรียม
+  // เอายอดที่สูตรปัดเป็น กก.ดิบ แล้วมาแปลงหน่วยแล้วปัดอีกรอบไม่ได้ จะเกินจริง (ตับไก่ต้มลงเป็น กก.สุก)
+  const up = 1 + num(settings.buffer) / 100; const scale = plan.sets / plan.avgSets / plan.base.list.length;
+  const upto = {}; const needs = ROUNDS.map(r => {
+    for (const d of plan.base.list) for (const [h, by] of Object.entries(d.hours)) {
+      if (Number(h) >= r.from && Number(h) < r.to) for (const [k, q] of Object.entries(by)) upto[k] = (upto[k] || 0) + q * scale * up;
+    }
+    return needOf(upto, settings).raw;
+  });
   const row = (it, group) => {
     const kg = it.key === 'boiled' ? num(settings.boiledBatchKg) || 1 : 1;
     const m = matched[it.key]; const per = m ? m.raw : kg;
-    let cum = 0; let made = 0;
-    const rounds = plan.rounds.map(r => {
-      cum += r.cook[it.key] * kg;
-      const upto = ceilStep(cum / per, STEP); const cook = upto - made;
+    let made = 0;
+    const rounds = needs.map(n => {
+      const upto = Math.max(made, ceilStep(Math.max(0, n[it.key] - it.carry) / per, STEP)); const cook = upto - made;
       made = upto; return cook;
     });
     return { key: it.key, group, label: it.label, unit: m ? m.item.unit : it.batchUnit || it.unit, item: m ? m.item : null,
-      calc: made, rounds, how: howText(it, settings), canCarry: true, carryUnit: it.batchUnit && it.batchUnit !== 'หม้อ' ? 'กก.ดิบ' : it.batchUnit || it.unit };
+      calc: made, rounds, how: howText(it, settings) + (m && per !== kg ? ` → ลงเป็น ${fmt(Math.max(0, it.need - it.carry) / per)} ${m.item.unit}` : ''), canCarry: true, carryUnit: it.batchUnit && it.batchUnit !== 'หม้อ' ? 'กก.ดิบ' : it.batchUnit || it.unit };
   };
   const extra = extraPlan(days, planDate, excluded, plan.sets).map(e => {
     const m = matched[e.key];
@@ -125,7 +133,23 @@ export function lastRound({ days, planDate, excluded, settings, matched, today, 
     return { key: it.key, group: i < plan.items.length ? 0 : 1, label: it.label, unit: m ? m.item.unit : it.batchUnit || it.unit, item: m ? m.item : null, per,
       have, brought, used: u, waste: gone, left, isCounted, stock, want, calc: ceilStep(want - stock, STEP) };
   });
-  return { plan, rows, sold, expected, restSets: restSets * k, ratio, k };
+  return { plan, rows, sold, expected, restSets: restSets * k, restRevenue: restSets * k * plan.perSet, rest: Object.fromEntries(Object.entries(rest).map(([m, q]) => [m, q * k])), ratio, k };
+}
+
+/**
+ * ยอดขายแยกเมนูที่เอาไปแตกเป็นวัตถุดิบ
+ * qty = { key: จำนวน } · baht = [ยอดเงินรายเมนูของแต่ละวัน] (จาก API) · scale = ตัวคูณให้เป็นยอดเดียวกับ qty
+ * → { menus: [{ key, label, set, qty, baht, uses: { boiled, fried, liver (กก.สุก), rice (กก.สุก), soup (ลิตร) } }], other, adjust, total, uses }
+ * other = เมนูที่ไม่มีในสูตร (เครื่องดื่ม …) · adjust = ส่วนลด/ค่าธรรมเนียมที่บิล · รวมทุกบรรทัด = ยอดขายที่จ่ายจริง
+ */
+export function menuSales({ qty, baht = [], scale = 1, settings }) {
+  const money = (k) => baht.reduce((t, d) => t + num(d && d[k]), 0) * scale;
+  const pick = (c) => Object.fromEntries(INGREDIENTS.map(i => [i.key, c[i.key]]));
+  const menus = settings.menus.filter(m => num(qty[m.key]) > 0).map(m => ({
+    key: m.key, label: m.label, set: !!m.set, qty: qty[m.key], baht: money(m.key), uses: pick(needOf({ [m.key]: qty[m.key] }, settings).cooked)
+  })).sort((a, b) => Number(b.set) - Number(a.set) || b.qty - a.qty);
+  const other = money('other'); const adjust = money('adjust');
+  return { menus, other, adjust, total: menus.reduce((t, m) => t + m.baht, 0) + other + adjust, uses: pick(needOf(qty, settings).cooked) };
 }
 
 /** น้ำหนักที่ชั่งได้จริงหน้าร้านของจำนวน raw */
