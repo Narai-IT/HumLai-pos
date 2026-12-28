@@ -32,7 +32,8 @@
 .cp-step { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; } .cp-step-n { min-width: 82px; text-align: center; line-height: 1.2; font-size: 14px; }
 .cp-step-n b { font-size: 22px; font-weight: 800; color: #6d28d9; } .cp-step-n b.ok { color: #166534; } .cp-t .cp-step-n small { color: #92400e; }
 .cp-t .lb { display: none; }
-.cp-t tr.sum td { font-weight: 800; background: #fff7ed; } .cp-t td.nil { color: #78716c; }
+.cp-t tr.sum td { font-weight: 800; background: #fff7ed; } 
+.cp-t tr.batch td { color: #6d28d9; background: #f5f3ff; } .cp-t td.nil { color: #78716c; }
 .cp-sales summary { cursor: pointer; min-height: 32px; } .cp-sales summary .cp-h { display: inline; }
 .cp-bar { position: sticky; bottom: 0; z-index: 4; background: #fff; border-top: 2px solid #c4b5fd; padding: 12px 18px; } .cp-bar > div { max-width: 1148px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
 .cp-bar-t { flex: 1 1 260px; line-height: 1.4; } .cp-bar-t span { display: block; font-size: 14px; color: #57534e; } .cp-bar-t .cp-err { color: #b91c1c; font-weight: 700; }
@@ -60,6 +61,6 @@
   .cp-t tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; padding: 14px 0; border-bottom: 1px solid #fed7aa; } .cp-t tbody tr:last-child { border-bottom: 0; }
   .cp-t td { padding: 0; border: 0; text-align: left; } .cp-t td.w { grid-column: 1 / -1; } .cp-t td.w.h:not(:empty) { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
   .cp-btn.chip { white-space: normal; text-align: left; padding: 8px 14px; }
-  .cp-t td.nil, .cp-sales .cp-t td:empty, .cp-day .cp-t td:empty { display: none; } .cp-t tr.sum { background: #fff7ed; }
+  .cp-t td.nil, .cp-sales .cp-t td:empty, .cp-day .cp-t td:empty { display: none; } .cp-t tr.sum { background: #fff7ed; } .cp-t tr.batch { background: #f5f3ff; }
   .cp-t .lb { display: block; font-size: 13px; color: #57534e; }
 }

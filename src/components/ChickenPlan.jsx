@@ -117,6 +117,8 @@ const MenuTable = ({ sales, sets, head }) => (
       <OtherRows s={sales} cols={USES.length} />
       <tr className="sum"><td className="w l">รวม</td><td><span className="lb">เฉพาะชุด</span>{fmt(sets, 0)} ชุด</td><td><span className="lb">บาท</span>{fmt(sales.total, 0)}</td>
         {USES.map(([k, l, u]) => <td key={k}><span className="lb">{l} ({u})</span>{part(sales.uses[k])}</td>)}</tr>
+      <tr className="sum batch"><td className="w l">คิดเป็นสูตร<small>จากยอดขาย ยังไม่รวมเผื่อขาด</small></td><td /><td />
+        {USES.map(([k, l]) => { const b = sales.batches[k]; return <td key={k}><span className="lb">{l}</span>{b.n > 0 ? <>{part(b.n)} {b.unit}<small>{b.per}</small></> : '–'}</td>; })}</tr>
     </tbody>
   </table>
 );

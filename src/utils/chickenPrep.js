@@ -147,7 +147,7 @@ export function lastRound({ days, planDate, excluded, settings, matched, today, 
 /**
  * ยอดขายแยกเมนูที่เอาไปแตกเป็นวัตถุดิบ
  * qty = { key: จำนวน } · baht = [ยอดเงินรายเมนูของแต่ละวัน] (จาก API) · scale = ตัวคูณให้เป็นยอดเดียวกับ qty
- * → { menus: [{ key, label, set, qty, baht, uses: { boiled, fried, liver (กก.สุก), rice (กก.สุก), soup (ลิตร) } }], other, adjust, total, uses }
+ * → { menus: [{ key, label, set, qty, baht, uses: { boiled, fried, liver (กก.สุก), rice (กก.สุก), soup (ลิตร) } }], other, adjust, total, uses, batches (uses คิดเป็นสูตร) }
  * other = เมนูที่ไม่มีในสูตร (เครื่องดื่ม …) · adjust = ส่วนลด/ค่าธรรมเนียมที่บิล · รวมทุกบรรทัด = ยอดขายที่จ่ายจริง
  */
 export function menuSales({ qty, baht = [], scale = 1, settings }) {
@@ -156,8 +156,15 @@ export function menuSales({ qty, baht = [], scale = 1, settings }) {
   const menus = settings.menus.filter(m => num(qty[m.key]) > 0).map(m => ({
     key: m.key, label: m.label, set: !!m.set, qty: qty[m.key], baht: money(m.key), uses: pick(needOf({ [m.key]: qty[m.key] }, settings).cooked)
   })).sort((a, b) => Number(b.set) - Number(a.set) || b.qty - a.qty);
+  // น้ำหนักเสิร์ฟรวม → จำนวนสูตร (ยังไม่เผื่อขาด ไม่ปัด) · ไก่ทอด/ตับไม่มีขนาดสูตร = กก.ดิบ
+  const all = needOf(qty, settings); const kg = num(settings.boiledBatchKg) || 1;
+  const batches = {
+    boiled: { n: all.raw.boiled / kg, unit: 'สูตร', per: `สูตรละ ${fmt(kg)} กก.ดิบ` }, fried: { n: all.raw.fried, unit: 'กก.ดิบ', per: `yield ${settings.yields.fried}%` },
+    liver: { n: all.raw.liver, unit: 'กก.ดิบ', per: `yield ${settings.yields.liver}%` }, rice: { n: all.raw.rice, unit: 'สูตร', per: `สูตรละ ${fmt(settings.riceCookedKg)} กก.สุก` },
+    soup: { n: all.raw.soup, unit: 'สูตร', per: `สูตรละ ${fmt(settings.soupPotL)} ลิตร` }
+  };
   const other = money('other'); const adjust = money('adjust');
-  return { menus, other, adjust, total: menus.reduce((t, m) => t + m.baht, 0) + other + adjust, uses: pick(needOf(qty, settings).cooked) };
+  return { menus, other, adjust, total: menus.reduce((t, m) => t + m.baht, 0) + other + adjust, uses: pick(all.cooked), batches };
 }
 
 /** น้ำหนักที่ชั่งได้จริงหน้าร้านของจำนวน raw */
