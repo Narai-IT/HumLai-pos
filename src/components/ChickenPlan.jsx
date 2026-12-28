@@ -135,9 +135,17 @@ export const DaySales = ({ data, settings, isToday, dayText }) => {
     </details>
   );
 };
+// บนการ์ดที่มีแผนแยกรอบ: แผน / ทำแล้ว / ขายใช้ไป ของแต่ละรอบ · made = ที่เตรียมแล้วนับเข้ารอบตามลำดับ (วันล่วงหน้า = ไม่มี)
+export const CardRounds = ({ names, plan, made, usedBy, late, pct }) => (
+  <span className="wr-r3"><span />{names.map(n => <span key={n} className="hd">{n}</span>)}
+    <span />{plan.map((q, i) => <span key={i} className={`wr-bar${q > 0 ? '' : ' zero'}`}><i style={{ width: `${pct[i]}%` }} /></span>)}
+    <span>แผน</span>{plan.map((q, i) => <b key={i}>{dash(q)}</b>)}
+    {made && <><span>ทำแล้ว</span>{made.map((q, i) => <b key={i} className={plan[i] <= 0 && !q ? 'nil' : q >= plan[i] ? 'ok' : i <= late ? 'miss' : 'todo'}>{plan[i] > 0 || q ? fmt(q, 2) : '–'}</b>)}</>}
+    {made && usedBy && <><span>ขายใช้ไป</span>{usedBy.map((q, i) => <b key={i} className="use">{part(q)}</b>)}</>}</span>
+);
 // บนการ์ดรายการเตรียม: ขายไปแล้วใช้ไปเท่าไหร่ ควรเหลือเท่าไหร่ (r = แถวจาก stockRows)
 export const CardUse = ({ r }) => (
-  <span className="cp-use"><span>ขายใช้ไป<b>{fmt(r.used)}</b></span>
+  <span className="cp-use"><span>ขายใช้ไปรวม<b>{fmt(r.used)}</b></span>
     {r.left < -0.05 ? <span className="over">เกินที่เตรียม<b>{fmt(-r.left)}</b></span> : <span>ควรเหลือ<b>{fmt(Math.max(0, r.left))}</b></span>}
     {(r.brought >= 0.05 || r.waste >= 0.05) && <small>{[r.brought >= 0.05 && `รวมยกมา ${fmt(r.brought)}`, r.waste >= 0.05 && `หักทิ้ง/โอน ${fmt(r.waste)}`].filter(Boolean).join(' · ')}</small>}</span>
 );

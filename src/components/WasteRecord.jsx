@@ -6,7 +6,7 @@ import InlineNums, { EditBtn } from './InlineNums';
 import { postAction, editError } from '../utils/recordEdit';
 import { WASTE_TYPES, WASTE_ACTIONS } from './wasteTypes';
 import { printPrepSlip, prepPrintOn, setPrepPrintOn } from '../utils/prepSlipPrint';
-import ChickenPlan, { DaySales, CardUse } from './ChickenPlan';
+import ChickenPlan, { DaySales, CardUse, CardRounds } from './ChickenPlan';
 import { settingsFrom } from '../utils/chickenPlan';
 import { matchPrepItems, stockRows } from '../utils/chickenPrep';
 import './WasteRecord.css';
@@ -19,6 +19,13 @@ const PLAN_AHEAD_DAYS = 14; // วางแผนเตรียมล่วง�
 const ROUNDS = [{ name: 'เปิดร้าน', due: 11 }, { name: 'บ่าย', due: 14 }, { name: 'สุดท้าย', due: 17 }];
 const LAST_ROUND_FROM = 13;   // เริ่มเสนอ "คิดรอบสุดท้าย" ตั้งแต่บ่ายโมง
 const uptoRound = (plan, i) => Math.round(plan.rounds.slice(0, i + 1).reduce((s, x) => s + x, 0) * 1000) / 1000;
+
+// ที่เตรียมแล้วทั้งวัน แบ่งเข้ารอบตามลำดับ (ครบรอบแรกก่อนค่อยไปรอบถัดไป) ส่วนที่ทำเกินแผนอยู่รอบสุดท้ายที่มีแผน
+const madeByRound = (plan, total) => {
+  let left = total; const out = plan.rounds.map(q => { const x = Math.min(q, left); left = Math.round((left - x) * 1000) / 1000; return x; });
+  const last = [2, 1, 0].find(i => plan.rounds[i] > 0) ?? 2; out[last] = Math.round((out[last] + left) * 1000) / 1000;
+  return out;
+};
 
 // หน้าเดียวใช้ 3 แบบ: บันทึกการทิ้ง (waste) / การเตรียม (prep) / การนับสต็อก (count) — ธีมขาว-ส้มเหมือนกันทั้งหมด
 const MODES = {
@@ -433,20 +440,17 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
               : cards.map(([cat, list]) => (
                 <div key={cat}>
                   <div className="wr-cat">{cat}</div>
-                  <div className="wr-grid">
+                  <div className={`wr-grid${roundCards.length ? ' by-round' : ''}`}>
                     {list.map(c => {
                       const preset = c.item || { name: c.name, unit: c.unit, category: c.category, sourceType: c.plan && c.plan.sourceCode ? 'qcrd' : '', sourceId: c.plan ? c.plan.sourceCode : '' };
                       const done = planDone(c);
                       const cls = c.plan ? (future ? ' plan' : done ? ' done' : lateRound(c) >= 0 ? ' late' : '') : (c.times ? '' : ' none');
                       const open = () => openModal(preset, future);
                       const late = lateRound(c); const next = c.plan && !done ? nextRound(c) : undefined;
-                      const rounds = c.plan && c.plan.rounds && (
-                        <span className="wr-r3">{ROUNDS.map((r, i) => {
-                          const q = c.plan.rounds[i]; const got = future || done ? 100 : q > 0 ? Math.max(0, Math.min(100, (c.total - uptoRound(c.plan, i) + q) / q * 100)) : 0;
-                          return <span key={r.name}><span className={`wr-bar${q > 0 ? '' : ' zero'}`}><i style={{ width: `${q > 0 ? got : 0}%` }} /></span>{r.name}<b>{q > 0 ? fmtQty(q) : '–'}</b></span>;
-                        })}</span>
-                      );
                       const use = !future && useOf.get(`${c.name}|${c.unit}`);
+                      const made = c.plan && c.plan.rounds && madeByRound(c.plan, c.total);
+                      const rounds = made && <CardRounds names={ROUNDS.map(r => r.name)} plan={c.plan.rounds} made={future ? null : made} usedBy={use ? use.usedBy : null} late={late}
+                        pct={c.plan.rounds.map((q, i) => (!(q > 0) ? 0 : future ? 100 : Math.min(100, made[i] / q * 100)))} />;
                       return (
                         <div key={c.name + c.unit} role="button" tabIndex={0} className={`wr-item${cls}`} onClick={open} onKeyDown={e => { if (e.key === 'Enter') open(); }}>
                           <b>{c.name}</b>
@@ -474,7 +478,7 @@ const WasteRecord = ({ currentUser, lang = 'th', branch: loginBranch = '', onBac
                   </div>
                 </div>
               ))}
-          {allCount > 0 && <p className="wr-note">{usePrepList ? 'การ์ดเส้นประ = ยังไม่ได้เตรียม · ' : ''}กด ‹ › ดูวันอื่น · แตะการ์ดเพื่อ{M.verb}รายการนั้นเพิ่ม</p>}
+          {allCount > 0 && <p className="wr-note">{usePrepList ? 'การ์ดเส้นประ = ยังไม่ได้เตรียม · ' : ''}กด ‹ › ดูวันอื่น · แตะการ์ดเพื่อ{M.verb}รายการนั้นเพิ่ม{!future && roundCards.length > 0 && useOf.size > 0 ? ' · ขายใช้ไปของรอบเปิดร้าน = ขายถึง 14:00 · บ่าย = 14:00–17:00 · สุดท้าย = หลัง 17:00' : ''}</p>}
         </section>
 
         <section className="wr-card wr-flat">

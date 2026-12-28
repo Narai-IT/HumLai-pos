@@ -98,15 +98,21 @@ const RATIO_MIN = 0.5; const RATIO_MAX = 2;
 /**
  * ของที่ใช้ไปตามสูตรของวันหนึ่ง หน่วยของรายการเตรียมใน POS · day = สรุปของวันนั้นจาก summarizeDays (ไม่มียอด = null)
  *   left (ควรเหลือ) = brought (ยกมา) + have (เตรียมแล้ว) − used (ขายไป × สูตร) − waste (ทิ้ง/โอน) · ติดลบ = ใช้เกินที่บันทึกเตรียม
+ *   usedBy = used แยกตามช่วงขายที่แต่ละรอบต้องรองรับ [ถึง 14:00, 14:00–17:00, หลัง 17:00] (ช่วงเดียวกับที่ใช้คิดแผน) รวมกัน = used
  */
 export function stockRows({ day, settings, matched, waste = {}, carry = {} }) {
   const used = needOf(day ? day.menu : {}, settings).raw;
+  const byRound = ROUNDS.map(r => {
+    const menu = {};
+    for (const [h, by] of Object.entries(day ? day.hours : {})) if (Number(h) >= r.from && Number(h) < r.to) for (const [k, q] of Object.entries(by)) menu[k] = (menu[k] || 0) + q;
+    return needOf(menu, settings).raw;
+  });
   return [...INGREDIENTS, ...SAUCES].map((it, i) => {
     const m = matched[it.key]; const group = i < INGREDIENTS.length ? 0 : 1;
     const per = m ? m.raw : it.key === 'boiled' ? num(settings.boiledBatchKg) || 1 : 1;
     const have = (!day ? 0 : group ? sauceQty(day, it) : num(day.prep[it.key])) / per;
     const brought = num(carry[it.key]) / per; const gone = num(waste[it.key]) / per; const u = used[it.key] / per;
-    return { key: it.key, group, label: it.label, unit: m ? m.item.unit : it.batchUnit || it.unit, item: m ? m.item : null, per, have, brought, used: u, waste: gone, left: brought + have - u - gone };
+    return { key: it.key, group, label: it.label, unit: m ? m.item.unit : it.batchUnit || it.unit, item: m ? m.item : null, per, have, brought, used: u, usedBy: byRound.map(x => x[it.key] / per), waste: gone, left: brought + have - u - gone };
   });
 }
 
