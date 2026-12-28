@@ -639,6 +639,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
   // slipOn = สาขานี้เปิดใช้ (รู้จากการถามสถานะ) · slip = หน้าต่างผลตรวจ { phase: checking|failed|error, preview, reason, checks, noRetry }
   const [slipOn, setSlipOn] = useState(false);
   const [slip, setSlip] = useState(null);
+  const [slipSentFor, setSlipSentFor] = useState('');   // รายการที่ร้านได้รับสลิปแล้ว รอธนาคาร/พนักงานยืนยัน (ไม่นับสลิปที่ตรวจไม่ผ่าน)
   const slipInputRef = useRef(null);
 
   // ข้อความใต้ปุ่มบันทึกรูป QR ('saved' | 'error' | '')
@@ -1454,6 +1455,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
       const r = res.slip || {};
       // ธนาคารยังไม่ยืนยันรายการ (เช่น กรุงไทย) → ระบบตรวจซ้ำเองเบื้องหลัง ลูกค้ารอเฉย ๆ ไม่ต้องแนบใหม่
       if (r.result === 'waiting') bankToldRef.current = paySessionRef.current;
+      setSlipSentFor(r.result === 'waiting' || r.result === 'error' ? paySessionRef.current : '');
       setSlip({ phase: r.result === 'waiting' ? 'bank' : r.result === 'error' ? 'error' : 'failed', preview: image, reason: r.reason || '', checks: r.checks || null });
       return;
     }
@@ -1471,9 +1473,10 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
   const hiddenAtRef = useRef(0);
   const lateNudgedRef = useRef('');
   const nudgeWanted = screen === 'pay' && !payStage && slipOn && qrLive && payTotal > 0 && !slip
-    && !!paySessionRef.current && slipTriedFor !== paySessionRef.current;
+    && !!paySessionRef.current && slipTriedFor !== paySessionRef.current && slipSentFor !== paySessionRef.current;
   const nudgeWantedRef = useRef(false);
   nudgeWantedRef.current = nudgeWanted;
+  const slipSent = !!slipSentFor && slipSentFor === paySessionRef.current;
   useEffect(() => { if (!nudgeWanted) setSlipNudge(''); }, [nudgeWanted]);
   useEffect(() => {
     if (!nudgeWanted) return undefined;
@@ -1520,10 +1523,12 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
       // เปิดหน้าใหม่ (เช่นกลับจากแอปธนาคาร) ระหว่างที่ธนาคารยังไม่ยืนยันสลิป → บอกลูกค้าอีกครั้งว่าระบบตรวจอยู่ ไม่ต้องแนบใหม่ (ครั้งเดียวต่อรายการ)
       if (st.slip && st.slip.result === 'waiting' && st.status === 'pending' && bankToldRef.current !== paySessionRef.current) {
         bankToldRef.current = paySessionRef.current;
+        setSlipSentFor(paySessionRef.current);
         setSlip(prev => prev || { phase: 'bank', preview: null, reason: st.slip.reason || '', checks: null });
       }
       // ระบบตรวจซ้ำสลิปที่รอธนาคาร → ครบเวลาแล้วยังไม่ผ่าน/ไม่ผ่าน = อัปเดตหน้าต่างผลตรวจ
       if (st.slip && st.slip.result !== 'waiting' && st.slip.result !== 'passed') {
+        if (st.slip.result === 'failed') setSlipSentFor('');
         setSlip(prev => (prev && prev.phase === 'bank'
           ? { ...prev, phase: st.slip.result === 'error' ? 'error' : 'failed', reason: st.slip.result === 'error' ? (langRef.current === 'th' ? 'ธนาคารยังไม่ยืนยันรายการ พนักงานจะตรวจยอดให้' : 'The bank has not confirmed yet — our staff will check it.') : (st.slip.reason || ''), checks: st.slip.checks || null }
           : prev));
@@ -2515,7 +2520,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
       <div style={{ fontSize: '1.6rem' }} aria-hidden="true">⏰</div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 900, color: '#92400e', fontSize: '0.98rem' }}>{th ? 'ยังไม่ได้แนบสลิป' : 'Slip not attached yet'}</div>
-        <div style={{ color: '#a16207', fontSize: '0.8rem', lineHeight: 1.4, fontWeight: 600 }}>{th ? 'โอนแล้วแนบสลิป อาหารจะเข้าครัวทันที' : 'Paid? Attach the slip to send your order to the kitchen.'}</div>
+        <div style={{ color: '#a16207', fontSize: '0.8rem', lineHeight: 1.4, fontWeight: 600 }}>{th ? 'ถ้าไม่แนบสลิป ออเดอร์จะไม่เข้าครัว' : 'No slip attached = order not sent to the kitchen'}</div>
       </div>
       <button type="button" onClick={openSlipPicker} data-testid="slip-nudge-attach"
         style={{ border: 'none', borderRadius: 11, padding: '10px 12px', fontWeight: 900, color: '#fff', background: '#d97706', fontSize: '0.88rem', whiteSpace: 'nowrap', fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -2833,6 +2838,17 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
         {renderTopBar(th ? 'ชำระเงิน' : 'Payment', <ShoppingBag size={22} color="#ea580c" style={{ flexShrink: 0 }} />, true)}
         {renderSteps(2)}
         <div style={{ padding: '0.5rem 1rem 1rem' }}>
+          {/* ข้อความสำคัญที่สุดของหน้านี้ — อยู่บนสุดก่อนสรุปรายการ (เดิมอยู่ใต้ QR ตัวเล็ก ลูกค้าไม่เห็น) */}
+          {slipOn && payTotal > 0 && !slipSent && (
+            <div role="note" data-testid="slip-required" style={{ background: '#fef2f2', border: '2px solid #dc2626', borderRadius: 14, padding: '0.75rem 0.85rem', marginBottom: '0.75rem', textAlign: 'center' }}>
+              <div style={{ color: '#b91c1c', fontWeight: 900, fontSize: 'clamp(1rem, 4.7vw, 1.2rem)', lineHeight: 1.35 }}>
+                {th ? 'ถ้าไม่แนบสลิป ออเดอร์จะไม่เข้าครัว' : 'No slip attached = order not sent to the kitchen'}
+              </div>
+              <div style={{ color: '#7f1d1d', fontWeight: 700, fontSize: '0.86rem', lineHeight: 1.45, marginTop: '0.15rem' }}>
+                {th ? 'โอนแล้ว กลับมากด "แนบสลิปโอนเงิน" ด้านล่าง' : 'After paying, come back and tap "Attach transfer slip" below'}
+              </div>
+            </div>
+          )}
           {/* สรุปรายการ — กดกลับไปแก้ไขตะกร้าได้ */}
           <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '0.7rem 0.9rem', marginBottom: '0.75rem', fontSize: '0.88rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 900, marginBottom: '0.3rem' }}>
@@ -2976,11 +2992,11 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
               ⚠️ {payError}
             </div>
           )}
-          <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.78rem', margin: '0.6rem 0 0', lineHeight: 1.45 }}>
-            {slipOn && payTotal > 0
-              ? (th ? 'สแกน QR แล้วโอนตามยอด จากนั้นกด "แนบสลิปโอนเงิน" — ระบบตรวจสลิปและส่งอาหารเข้าครัวทันที' : 'Pay with the QR, then tap "Attach transfer slip" — we verify it and send your order to the kitchen right away.')
-              : (th ? 'สแกน QR แล้วโอนตามยอด พนักงานเห็นยอดเงินเข้าแล้วจะยืนยันและส่งอาหารเข้าครัวให้ — ไม่ต้องกดอะไรเพิ่ม' : 'Pay with the QR. Once our staff see your payment, they confirm and send your order to the kitchen — nothing else to tap.')}
-          </p>
+          {!(slipOn && payTotal > 0) && (
+            <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.78rem', margin: '0.6rem 0 0', lineHeight: 1.45 }}>
+              {th ? 'สแกน QR แล้วโอนตามยอด พนักงานเห็นยอดเงินเข้าแล้วจะยืนยันและส่งอาหารเข้าครัวให้ — ไม่ต้องกดอะไรเพิ่ม' : 'Pay with the QR. Once our staff see your payment, they confirm and send your order to the kitchen — nothing else to tap.'}
+            </p>
+          )}
         </div>
 
         {slip && renderSlipSheet()}
@@ -2995,7 +3011,7 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
             </button>
           ) : (
             // ไม่มีปุ่มแจ้งโอน — ร้านเห็นรายการนี้ตั้งแต่เปิดหน้า QR พนักงานกดยืนยันเมื่อเงินเข้า หน้านี้เปลี่ยนเป็นใบเสร็จเอง
-            // ร้านเปิดตรวจสลิปอัตโนมัติ → มีปุ่มแนบสลิปเพิ่ม (ไม่แนบก็รอพนักงานยืนยันได้เหมือนเดิม)
+            // ร้านเปิดตรวจสลิปอัตโนมัติ → มีปุ่มแนบสลิปเพิ่ม (พนักงานยังยืนยันเองได้ถ้าลูกค้าแนบไม่ได้ แต่ไม่บอกเป็นทางเลือกให้ลูกค้า)
             <>
             {slipOn && qrLive && (
               <>
@@ -3012,10 +3028,14 @@ const CustomerKiosk = ({ liveMenu: rawMenu = [], fullMenu: rawFullMenu = null, c
               <div style={{ fontSize: '0.86rem', lineHeight: 1.45, color: qrLive ? '#166534' : '#92400e', fontWeight: 700 }}>
                 {qrLive
                   ? (slipOn
-                    ? (th ? 'ไม่สะดวกแนบสลิป? โอนแล้วรอพนักงานยืนยันได้ หน้านี้จะเปลี่ยนเป็นใบเสร็จเอง' : 'No slip? After paying, wait for our staff to confirm — this page turns into your receipt.')
+                    ? (slipSent
+                      ? (th ? 'ได้รับสลิปแล้ว รอยืนยันยอด — หน้านี้จะเปลี่ยนเป็นใบเสร็จเอง' : 'Slip received — this page turns into your receipt once confirmed.')
+                      : (th ? 'รอสลิปโอนเงิน — แนบแล้วหน้านี้จะเปลี่ยนเป็นใบเสร็จเอง' : 'Waiting for your slip — once attached, this page turns into your receipt.'))
                     : (th ? 'รอร้านยืนยันยอดเงิน — โอนแล้วรอสักครู่ หน้านี้จะเปลี่ยนเป็นใบเสร็จเอง' : 'Waiting for the shop to confirm — after paying, this page turns into your receipt.'))
                   : (th ? 'กำลังส่งรายการไปที่ร้าน...' : 'Sending your order to the shop...')}
-                <div style={{ fontWeight: 600, opacity: 0.8, fontSize: '0.76rem' }}>{th ? 'กรุณาอย่าปิดหน้านี้ · รอนานเกิน 5 นาที แจ้งพนักงานได้เลย' : 'Please keep this page open · Waiting over 5 min? Call our staff.'}</div>
+                <div style={{ fontWeight: 600, opacity: 0.8, fontSize: '0.76rem' }}>{slipOn && qrLive && !slipSent
+                  ? (th ? 'กรุณาอย่าปิดหน้านี้ · แนบสลิปไม่ได้ แจ้งพนักงานได้เลย' : 'Please keep this page open · Trouble attaching? Call our staff.')
+                  : (th ? 'กรุณาอย่าปิดหน้านี้ · รอนานเกิน 5 นาที แจ้งพนักงานได้เลย' : 'Please keep this page open · Waiting over 5 min? Call our staff.')}</div>
               </div>
             </div>
             </>
